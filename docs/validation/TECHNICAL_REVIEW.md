@@ -4,7 +4,7 @@
 **Agente / sesión:** OpenCode — revisión técnica de solo lectura  
 **Alcance:** contraste de los diez documentos de producto y diseño con el repositorio de laboratorio `mastra-whatsapp-poc` y sus dependencias instaladas.  
 **Carácter:** informe de preparación; no implementa producto, no modifica el laboratorio ni ejecuta pruebas pagadas o despliegues.  
-**Estado:** revisión entregada · aprobación del responsable pendiente.
+**Estado:** revisión entregada y aprobada por el responsable; evidencia histórica de PR-01/PR-02 (no constituye validación ejecutada de VAL-01 a VAL-11).
 
 ---
 
@@ -186,7 +186,7 @@ La inspección estática de las versiones fijadas confirma que `Memory` persiste
 
 - El resumen del smoke puede leerse como si la RLS cubriera todo el proyecto; la migración solo la aplica a `smoke_*` y el informe final aclara la brecha. Conviene mantener esa distinción explícita en cada referencia.
 - `docs/development/HANDOFF.md` estaba desactualizado respecto de esta revisión (indicaba la revisión como pendiente); se actualiza al cierre de esta sesión.
-- El directorio de producto no es todavía un repositorio Git (`no .git`) y no existe `README.md`; no hay rama, commits ni historial de producto que verificar.
+- En la fecha original de esta revisión, el directorio de producto no era todavía un repositorio Git (`no .git`) y no existía `README.md`. Actualización 2026-12-17: `gradia-chat` ya está inicializado en rama `main` con historial y remoto `origin`, se creó `README.md` y BL-A01 se implementó en local; el estado operativo y los commits de BL-A01 se registran en `docs/development/HANDOFF.md`.
 - `IMPLEMENTATION_PLAN.md` §4 menciona `smoke/src/...` como abreviatura; la ruta real es `experiments/cloudrun-smoke/backend/src/...`.
 
 **Impacto:** riesgo de que un agente interprete como validado algo que solo es evidencia parcial o copie dependencias equivocadas. No cambia el alcance ni bloquea A01 si se corrige la trazabilidad.
@@ -222,14 +222,14 @@ Leyenda: **RD** reutilizar patrón/función; **RA** adaptar antes de usar; **EX*
 
 ## 5. Registro de validaciones VAL-01 a VAL-11
 
-Los IDs `VAL-*` agrupan las validaciones de los cuatro documentos técnicos según `IMPLEMENTATION_PLAN.md` §3. Los IDs originales se conservan para trazabilidad. El momento límite es una **puerta lógica por BL**, no una fecha calendario inventada. Ninguna validación se declara `validada` en esta revisión: todas permanecen `Pendiente` porque no se ejecutaron pruebas nuevas.
+Los IDs `VAL-*` agrupan las validaciones de los cuatro documentos técnicos según `IMPLEMENTATION_PLAN.md` §3. Los IDs originales se conservan para trazabilidad. El momento límite es una **puerta lógica por BL**, no una fecha calendario inventada. En la revisión original ninguna validación se declaró `validada`: todas permanecieron `Pendiente` porque no se ejecutaron pruebas nuevas. Las actualizaciones locales del 2026-12-17 registran evidencia parcial en las filas afectadas, pero ninguna validación cambia a `validada` sin revisión y aprobación.
 
 | Grupo | IDs de origen | Momento límite | Estado | Evidencia actual y brecha principal | Prueba propuesta |
 |---|---|---|---|---|---|
-| **VAL-01** — Build y reutilización | V-10, PS-V01, PS-V05 | Revisión antes de A01; build local cuando se autorice | **Pendiente** | SHA, package.json, lockfiles y matriz inspeccionados; no existe repositorio de producto ni build ejecutado. Riesgo de confundir dependencias de raíz con las del backend del smoke. | T01 |
+| **VAL-01** — Build y reutilización | V-10, PS-V01, PS-V05 | Revisión antes de A01; build local cuando se autorice | **Pendiente** | Revisión: SHA, package.json, lockfiles y matriz inspeccionados, sin repositorio de producto ni build ejecutado. Actualización local A01: repositorio creado, workspace con lockfile único, `npm run typecheck` y `npm run build` pasan; commits registrados en `main`. Falta revisión y reproducibilidad en entorno limpio o CI. | T01 |
 | **VAL-02** — Fronteras y permisos | V-03, MD-V02, CE-V04, PS-V02, PS-V03 | Diseño antes de A01; comprobar con cada recurso A01/A04/A05 | **Pendiente** | RLS/grants solo en `smoke_*`; conexión runtime privilegiada; sin roles de producto; `MastraServer` y `/api/working-memory` montados; sin prueba de acceso directo ni de objetos nativos. | T02, T07 |
 | **VAL-03** — Esquemas y políticas | V-02, MD-V06, CE-V03 | Antes de A02/A03/A05/A06 según componente | **Pendiente** | WM y contrato semántico con enums Senses; catálogos Demo B; no hay dos dominios comerciales distintos ni políticas dinámicas probadas. | T05 |
-| **VAL-04** — Historial y WM | V-01, MD-V01, CE-V01, CE-V02 | Spike antes de consolidar A05/A07; exclusión concurrente antes de A08; ampliar B01 | **Pendiente** | `commercialAgent.generate()` persiste antes de las guardas; no hay prueba de candidato bloqueado, fallo incierto, aceptación tardía, mensaje humano, reinicio ni worker vencido. | T03 |
+| **VAL-04** — Historial y WM | V-01, MD-V01, CE-V01, CE-V02 | Spike antes de consolidar A05/A07; exclusión concurrente antes de A08; ampliar B01 | **Pendiente** | Revisión: `commercialAgent.generate()` persiste antes de las guardas; sin pruebas de estados, mensajes humanos, reinicio ni concurrencia. Actualización 2026-12-17: spike local ejecutado (`docs/validation/VAL-04_MEMORY_SPIKE.md`, 11/11 pruebas con modelo/canal falsos); recomendación M2 y coordinación de aplicación pendiente para WM. | T03 |
 | **VAL-05** — Grounding y salida | CE-V05 | Antes de A05/A06/A09 | **Pendiente** | El smoke tiene guardas de fugas concretas, pero no grounding general de importes/afirmaciones críticas ni recomposición sin doble efecto en dos dominios. | T05 |
 | **VAL-06** — RAG | V-06, MD-V05, CE-V06 | Antes de A04; medir relevancia y costo antes de A09 | **Pendiente** | Embeddings usados vía OpenRouter sin garantía contractual; sin fragmentación, revisión, desactivación, job antiguo ni presupuesto confirmado. | T06 |
 | **VAL-07** — Trabajo durable y despacho | V-04, MD-V04, CE-V08, PS-V06 | Diseñar antes de A04 si la indexación requiere jobs; validar antes de A08; ampliar B01 | **Pendiente** | Control Plane transaccional sin cola de turnos, lease/fence, recuperación commit/publicación ni Send Gate; Cloud Tasks/Scheduler no autorizado ni medido. | T04 |
@@ -246,14 +246,14 @@ Los IDs `VAL-*` agrupan las validaciones de los cuatro documentos técnicos seg�
 
 | ID | Decisión | Momento / recomendación |
 |---|---|---|
-| **D-01** | Elección entre **M1** (proyección nativa de mensajes efectivos) y **M2** (contexto efectivo explícito + WM nativa) para el historial del motor. | Después de T03/VAL-04, antes de consolidar A05/A07. Recomendación: autorizar el spike comparativo ahora; elegir M1 si una API soportada satisface todas las invariantes y, si no, M2 según `CONVERSATION_ENGINE_DESIGN.md` §8.3 sin crear una segunda memoria. |
+| **D-01** | Elección entre **M1** (proyección nativa de mensajes efectivos) y **M2** (contexto efectivo explícito + WM nativa) para el historial del motor. | Spike T03/VAL-04 ejecutado en local: M2 recomendado en `docs/validation/VAL-04_MEMORY_SPIKE.md`; aprobación de D-01 y coordinación de WM pendientes antes de A05/A07. No crear una segunda memoria. |
 | **D-02** | Modelo de roles SQL y RLS: separación migration/provisioning vs runtime no propietario; políticas de dominio y tratamiento de objetos nativos. | Aprobar el principio para A01 y validarlo con T02/T07. No usar la conexión privilegiada del smoke como runtime ni copiar `revoke` globales sin análisis. En A04/A05 extender la prueba a Mastra/PgVector. |
 | **D-03** | Mecanismo de ejecución durable y presupuesto: PostgreSQL como fuente de verdad + Cloud Tasks/Scheduler o alternativa equivalente. | Antes de A08; diseñar antes de A04 solo si la indexación lo requiere. Autorizar T04 local primero; cualquier recurso remoto/servicio con costo requiere propuesta de costo y autorización específica. |
 | **D-04** | Implementación real de identidad y autorización de producto: tres roles, pertenencia a un tenant, matriz de permisos y superadministrador sin acceso automático a conversaciones. | Requerido en A01. Aprobar la matriz funcional y el procedimiento de inicialización de dos negocios sintéticos; no reutilizar usuarios/credenciales del smoke. |
 | **D-05** | Proveedor/modelo/dimensión de embeddings, estrategia de fragmentación y política de vigencia. | Antes de A04 y medición antes de A09. Recomendación: no fijar OpenRouter por herencia del smoke; confirmar disponibilidad, costo y tratamiento de datos. |
 | **D-06** | Contrato real de Zernio y entorno de prueba autorizado (número/credenciales de prueba, límites y costo). | Antes de A08; sin contrato verificado no iniciar la integración. |
 | **D-07** | Políticas de negocio y umbrales: rúbrica Golden, límites de inferencia/contexto, latencia/capacidad, presupuesto, motivos/prioridades de tickets y procedimiento de crisis, retención/borrado, backups y correo. | VAL-03/05/09/10/11 en sus puertas. Para A01 solo se requiere la política de datos sintéticos, secretos y mínimos de acceso; el resto no debe adelantarse ni inventarse. |
-| **D-08** | Autorización de repositorio y entorno de A01: inicialización Git de `gradia-chat`, lockfile/versiones de producto, proyecto de base de datos/entorno sintético y techo de gasto. | Inmediatamente después de aprobar esta revisión. Si no se autorizan recursos remotos todavía, A01 puede avanzar en local pero su aceptación de despliegue/persistencia externa quedará `Pendiente de validación`. |
+| **D-08** | Autorización de repositorio y entorno de A01: inicialización Git de `gradia-chat`, lockfile/versiones de producto, proyecto de base de datos/entorno sintético y techo de gasto. | Repositorio Git inicializado y A01 implementado en local aislado con datos sintéticos; commits locales en `main`, sin recursos remotos autorizados todavía. La aceptación de despliegue/persistencia externa queda `Pendiente de validación` hasta autorizar entorno y revisar la evidencia. |
 
 ---
 

@@ -7,7 +7,7 @@
 
 gradIA chat es un CRM conversacional multitenant con un asistente de IA para WhatsApp. El repositorio de producto es independiente del laboratorio `mastra-whatsapp-poc`, que está **cerrado** y se conserva en `D:\git\ai\mine\mastra-test\mastra-whatsapp-poc` únicamente como referencia de lectura y reutilización autorizada.
 
-Estado vigente: la documentación está preparada; el diseño está **pendiente de revisión técnica** y la implementación **no ha comenzado**. No existe todavía código fuente, dependencias instaladas ni infraestructura provisionada. El estado operativo se mantiene en `docs/development/HANDOFF.md`.
+Estado vigente (2026-12-17): revisión técnica aprobada; **BL-A01** está implementado y probado en local aislado con datos sintéticos y permanece **Pendiente de validación** (revisión y validación de despliegue y persistencia externa), con implementación y evidencia registradas en `main` (commits `5452822` y `452cd39`). **BL-A02 no se ha iniciado.** No se han provisionado recursos remotos ni ejecutado Evals pagadas. El spike local de VAL-04 recomienda M2 para historial efectivo y deja pendiente la coordinación concurrente de Working Memory antes de A05/A08. El estado operativo y la evidencia se mantienen en `docs/development/HANDOFF.md`.
 
 ## 2. Documentación de referencia
 

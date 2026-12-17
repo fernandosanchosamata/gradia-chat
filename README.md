@@ -1,0 +1,77 @@
+# gradIA chat
+
+CRM conversacional multitenant con un asistente de IA para WhatsApp (MVP de Gradia Labs).
+
+> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01** está implementado y probado en local con datos sintéticos, registrado en commits en `main` (`5452822`, `452cd39`), pero permanece **Pendiente de validación** por revisión y por la validación de despliegue/persistencia externa no autorizada. **BL-A02 no se ha iniciado.** No hay recursos remotos provisionados ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md).
+
+## Documentación
+
+- [`AGENTS.md`](AGENTS.md): reglas operativas permanentes para agentes.
+- [`docs/product/`](docs/product/): alcance, requisitos funcionales, flujos, backlog y RNF.
+- [`docs/design/`](docs/design/): arquitectura, modelo de datos, motor conversacional, estructura e implementación.
+- [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md): estado actual, evidencia, bloqueos y siguiente acción.
+- [`docs/validation/TECHNICAL_REVIEW.md`](docs/validation/TECHNICAL_REVIEW.md): revisión técnica PR-01/PR-02.
+- [`docs/validation/VAL-04_MEMORY_SPIKE.md`](docs/validation/VAL-04_MEMORY_SPIKE.md): evidencia del spike T03/VAL-04 de Mastra Memory y Working Memory.
+
+## Estructura
+
+```text
+apps/backend/            API Hono modular, autenticación y autorización, acceso PostgreSQL
+apps/frontend/           Aplicación React/Vite mínima (login y vistas por rol)
+supabase/migrations/     Migración M01 de identidad, tenants, roles, grants y RLS
+scripts/check/           Aplicador local de migraciones con checksum y ledger
+scripts/seed/            Seed sintético idempotente para dos negocios
+docs/                    Documentación de producto, diseño, validación y handoff
+```
+
+## Requisitos
+
+- Node.js 24 (`v24.22.1` verificado) y npm 11 (`11.19.1` verificado).
+- Docker y Supabase CLI (`3.6.0` verificado) con la pila local autorizada.
+- PostgreSQL 17 local de Supabase (`17.12` verificado) para integración y el spike VAL-04.
+- `psql` no es necesario para los scripts; usan `pg`/Node.
+
+## Configuración local aislada
+
+Los valores reales viven solo en archivos `.env.local` ignorados por Git. No copiar secretos a documentación, pruebas, commits ni logs. Usar únicamente datos sintéticos.
+
+1. Copiar las plantillas y completar valores locales generados:
+   - `.env.example` → `.env.local`
+   - `apps/backend/.env.example` → `apps/backend/.env.local` (si se ejecuta el backend directamente con su propio entorno)
+   - `apps/frontend/.env.example` → `apps/frontend/.env.local`
+2. Iniciar Supabase local y aplicar la migración M01 con el aplicador del repositorio:
+   ```bash
+   supabase start
+   npm ci
+   npm run migrate:local
+   npm run seed:local
+   ```
+   El runtime del backend usa el rol no privilegiado `gradia_runtime` (`DATABASE_URL`), mientras que migración y seed usan `MIGRATION_DATABASE_URL`. En entornos no locales, `DATABASE_SSL=verify-full` es el comportamiento esperado.
+
+## Comandos principales
+
+```bash
+npm run dev:backend        # API local
+npm run dev:frontend       # frontend local
+npm run typecheck          # backend y frontend
+npm run build              # build backend y frontend
+npm test                   # unitarias y contrato (deterministas, sin costo)
+npm run test:integration   # integración/seguridad local + spike VAL-04
+npm run test:val04         # solo spike T03/VAL-04
+npm run migrate:local      # migración local con ledger y advisory lock
+npm run seed:local         # seed sintético idempotente
+```
+
+Las pruebas de integración y el spike requieren la pila local y `.env.local`. El spike VAL-04 usa PostgreSQL, Mastra Memory/PostgresStore reales en un esquema aislado, y modelo LLM y canal falsos deterministas: **no realiza llamadas pagadas a proveedores**.
+
+## Seguridad y alcance
+
+- Datos exclusivamente sintéticos; sin pacientes, clientes ni conversaciones reales.
+- Secretos fuera del repositorio, la imagen y el frontend; `.env.local` ignorado por Git.
+- Acceso multitenant resuelto en servidor con JWT de Supabase, tres roles, membresía de un tenant por usuario, RLS y permisos SQL de mínimo privilegio.
+- No se montan `MastraServer`, `/api/smoke/*` ni `/api/working-memory`.
+- Dependencias actualizadas con autorización: `vite@8.4.4` y `zod@4.6.7`; `npm audit` reporta **0 vulnerabilidades**. No se ejecutó `npm audit fix --force`. Ver `HANDOFF.md`.
+
+## Próximos pasos
+
+Revisar la evidencia local y los commits de BL-A01; decidir la autorización del entorno para su aceptación. No iniciar BL-A02 hasta resolver las condiciones de A01. Para el motor, la recomendación del spike VAL-04 es **M2** para el historial efectivo, con la coordinación de exclusión de Working Memory pendiente de diseño/prueba antes de A05/A07/A08.

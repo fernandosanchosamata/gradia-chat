@@ -47,6 +47,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A01 — Fundamentos del producto y acceso multitenant
 
 **Depende de:** preparación previa aprobada.  
+**Estado:** Pendiente de validación (implementación y pruebas locales sintéticas completadas y registradas en `main`; falta revisión y validación de despliegue/persistencia externa; evidencia en `docs/development/HANDOFF.md` y `docs/validation/VAL-04_MEMORY_SPIKE.md`).
 **Resultado:** una aplicación desplegable con persistencia externa, acceso autenticado y dos negocios sintéticos aislados.
 
 - Preparar la estructura de producto y su entorno de desarrollo y pruebas; reutilizar la configuración de infraestructura validada cuando corresponda.
@@ -381,7 +382,7 @@ Para cada entregable:
 
 | ID | Entregable | Prioridad | Dependencias directas para validación | Estado |
 |---|---|---|---|---|
-| BL-A01 | Fundamentos y acceso multitenant | P0 | Preparación previa | Pendiente |
+| BL-A01 | Fundamentos y acceso multitenant | P0 | Preparación previa (revisión aprobada) | Pendiente de validación |
 | BL-A02 | Configuración persistente | P0 | A01 | Pendiente |
 | BL-A03 | Catálogo y consulta | P0 | A01 | Pendiente |
 | BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente |
