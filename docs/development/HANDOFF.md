@@ -4,7 +4,7 @@
 - **Agente / sesión:** OpenCode — revisión técnica de solo lectura (PR-01/PR-02)
 - **Etapa / BL actual:** Preparación previa a BL-A01; ningún BL iniciado
 - **Rama y último commit relevante:** `main` · `8744871` (commit inicial) · `440e56b` (revisión técnica)
-- **Estado del working tree:** sin cambios de código pendientes; `HANDOFF.md` se registra en su propio commit
+- **Estado del working tree:** limpio; rama `main` sincronizada con `origin/main`
 - **Estado del trabajo:** revisión técnica entregada · aprobación del responsable pendiente · implementación no iniciada
 
 ## Objetivo de la sesión
@@ -27,7 +27,7 @@ Ejecutar PR-01/PR-02 en modo de solo lectura: contrastar los diez documentos de 
 - **Aprobación pendiente:** el responsable debe aprobar esta revisión y decidir si autoriza el inicio de BL-A01.
 - **Decisiones abiertas:** M1/M2 de historial efectivo; modelo de roles SQL/RLS y objetos nativos; mecanismo durable (Cloud Tasks/Scheduler o equivalente) y presupuesto; proveedor/modelo/dimensión de embeddings; contrato Zernio; políticas/umbrales de calidad, crisis, retención y operación; entorno y techo de gasto de A01.
 - **Sin validaciones ejecutadas:** no se ejecutaron builds, migraciones, pruebas de integración, carga ni Evals; no se creó infraestructura ni se generaron costos.
-- **Sin remoto configurado:** el repositorio es local (rama `main`); no hay remoto ni push todavía.
+- **Remoto configurado:** `origin` en `https://github.com/fernandosanchosamata/gradia-chat` (privado); rama `main` publicada.
 - **`README.md` ausente:** el árbol objetivo lo prevé, pero no se creó en esta tarea.
 - **Riesgo de interpretación:** los resultados históricos del smoke (49/49 y 6/6) acreditan viabilidad parcial, no preparación para producción ni cumplimiento de VAL-02/04/07/08.
 
