@@ -1,0 +1,473 @@
+# gradIA chat — Backlog de implementación del MVP
+
+**Versión:** 1.0  
+**Fecha:** 2026-12-17  
+**Estado:** Propuesta de orden de implementación para revisión arquitectónica.  
+**Referencias:** `PRODUCT_SCOPE.md`, `FUNCTIONAL_REQUIREMENTS.md` y `BUSINESS_FLOWS.md` (v1.0).
+
+## 1. Objetivo
+
+Organizar los requisitos funcionales aprobados en entregas incrementales, con dependencias explícitas y resultados verificables. El backlog sirve como entrada para el diseño de arquitectura y modelo de datos y, posteriormente, como guía de implementación para los agentes de programación.
+
+**Conversation Engine First:** el primer objetivo es conseguir conversaciones comerciales de calidad con Mastra dentro de gradIA chat. No se construirá primero un CRM administrativo completo. La configuración inicial de negocios, asistentes, catálogo, conocimiento y conexiones puede realizarse mediante datos de inicialización controlados; sus formularios se incorporarán al cierre del MVP.
+
+Senses Psicólogos será el primer caso de uso, no una dependencia del núcleo genérico. Se utilizarán datos sintéticos y canales autorizados de prueba hasta que se cumplan las condiciones para un piloto real.
+
+## 2. Convenciones de trabajo
+
+- `BL-A01`, `BL-B01` y `BL-C01` identifican entregables del backlog; no sustituyen los IDs `RF-*` de requisitos ni `BF-*` de flujos.
+- **P0:** núcleo conversacional y fundamentos bloqueantes. **P1:** atención humana y seguridad operativa. **P2:** cierre funcional y administrativo. Las tres prioridades son necesarias para completar el MVP; no son una clasificación de importancia de las reglas de seguridad.
+- Las dependencias indican entregables que deben estar disponibles para validar la historia, no necesariamente tareas que impidan comenzar trabajo preparatorio en paralelo.
+- Los criterios de aceptación detallados de cada RF y las alternativas de cada BF siguen siendo obligatorios. Este documento agrupa, no reemplaza, esas especificaciones.
+- Estado inicial de todos los entregables del producto: **Pendiente**. Los resultados del laboratorio y del smoke test son evidencia de viabilidad y reutilización, no evidencia de que el producto esté implementado.
+- No se asignan fechas, horas, puntos de historia ni costos de implementación sin estimar a partir del diseño y del inventario real de código.
+
+## 3. Roadmap y puertas de avance
+
+| Etapa | Prioridad | Entrega | Condición de avance |
+|---|---|---|---|
+| A — Núcleo conversacional | P0 | Motor Mastra, configuración por tenant, catálogo, RAG, control comercial básico, WhatsApp textual y bandeja mínima. | Conversaciones de prueba coherentes, aisladas, persistentes y evaluadas; cero fallos bloqueantes conocidos del alcance A. |
+| B — Atención humana | P1 | Derivaciones, tickets, control manual, reactivación, imágenes y escalamiento seguro. | Intervención humana y acciones durables verificadas, sin respuestas automáticas indebidas ni duplicados. |
+| C — Cierre del MVP | P2 | Formularios administrativos, contactos, bandeja ampliada, conexión WhatsApp, ventana de atención y correo. | Aceptación funcional completa y verificación de seguridad, privacidad y operación antes de autorizar un piloto. |
+
+### 3.1. Preparación previa al desarrollo (no constituye una cuarta etapa funcional)
+
+Antes de crear el producto:
+
+- Cerrar y documentar el smoke test (aunque esto ya quedo cerrado) y revisar `FINAL_REPORT.md` y `REUSABILITY_MATRIX.md` del laboratorio cuando estén disponibles.
+- Consolidar los cinco documentos funcionales, incluido `NON_FUNCTIONAL_REQUIREMENTS.md`.
+- Diseñar arquitectura y modelo de datos a partir de estos documentos; resolver las decisiones abiertas identificadas en la sección 9.
+- Seleccionar el código y las pruebas reutilizables del laboratorio. Mantener `mastra-whatsapp-poc` independiente y crear `gradia-chat` después de aprobar el diseño.
+- Confirmar los recursos, secretos, entornos y presupuesto autorizados para el producto. No reutilizar por defecto credenciales, datos o recursos del smoke test ni de clientes.
+
+La preparación no requiere construir funcionalidades adicionales del PoC ni repetir todos sus experimentos.
+
+## 4. Etapa A — Núcleo conversacional (P0)
+
+### BL-A01 — Fundamentos del producto y acceso multitenant
+
+**Depende de:** preparación previa aprobada.  
+**Resultado:** una aplicación desplegable con persistencia externa, acceso autenticado y dos negocios sintéticos aislados.
+
+- Preparar la estructura de producto y su entorno de desarrollo y pruebas; reutilizar la configuración de infraestructura validada cuando corresponda.
+- Habilitar identidad de negocio, pertenencia de usuarios, tres roles, resolución autorizada de tenant y datos de inicialización.
+- Admitir un asistente y una conexión por negocio; no implementar todavía formularios de alta ni roles personalizados.
+
+**Aceptación:** dos usuarios de negocios distintos acceden únicamente a sus datos; credenciales inválidas, permisos insuficientes e identificadores manipulados se rechazan. El superadministrador no obtiene acceso automático a conversaciones privadas. La persistencia sobrevive a reinicios.  
+**RF:** RF-TEN-01, RF-TEN-02, RF-TEN-03, RF-TEN-04, RF-TEN-05, RF-TEN-06.  
+**BF:** BF-01, BF-02. **AI:** AI-03 (parcial; se completa con los demás módulos).
+
+### BL-A02 — Configuración persistente del asistente
+
+**Depende de:** BL-A01.  
+**Resultado:** configuración de asistente consumible por el motor, sin formulario administrativo todavía.
+
+- Incorporar identidad, idioma, contexto del negocio, estilo, instrucciones libres, capacidades y políticas estructuradas.
+- Mantener el System Prompt base, contratos, secretos y reglas protegidos. Implementar validaciones básicas; no detectar contradicciones mediante funcionalidades avanzadas.
+- Preparar la activación/desactivación global del asistente. Las capacidades deshabilitadas y políticas no autorizadas no podrán habilitarse mediante instrucciones libres.
+
+**Aceptación:** dos negocios con configuraciones diferentes producen el comportamiento esperado al integrarse al motor; los cambios válidos se reflejan en siguientes turnos; la desactivación bloquea respuestas y una instrucción libre no concede permisos prohibidos. Validar los efectos con BL-A05 y BL-A06.  
+**RF:** RF-AST-01, RF-AST-02, RF-AST-03, RF-AST-04, RF-AST-05, RF-AST-06, RF-AST-07, RF-AST-08, RF-AST-09.  
+**BF:** BF-03. **AI:** AI-03, AI-05.
+
+### BL-A03 — Catálogo comercial básico y herramienta de consulta
+
+**Depende de:** BL-A01.  
+**Resultado:** catálogo relacional genérico, separado del almacenamiento interno mediante un contrato de consulta.
+
+- Incorporar productos, servicios, nombre, descripción, precio, moneda, variantes, condiciones, estado y visibilidad.
+- Cargar catálogos sintéticos; ofrecer al motor únicamente datos autorizados y elegibles del tenant.
+- No construir JSONB para atributos personalizados, plantillas, formularios dinámicos, inventario ni pedidos.
+
+**Aceptación:** las variantes conservan sus importes; las consultas devuelven precios oficiales; datos inactivos o internos no se ofrecen indebidamente; el catálogo de otro negocio no puede consultarse. Las condiciones descriptivas no conceden permisos.  
+**RF:** RF-CAT-01, RF-CAT-02, RF-CAT-03, RF-CAT-04, RF-CAT-05, RF-CAT-06.  
+**BF:** BF-04, BF-09. **AI:** AI-01, AI-03, AI-05.
+
+### BL-A04 — Base de conocimiento y RAG
+
+**Depende de:** BL-A01.  
+**Resultado:** conocimiento textual recuperable semánticamente, separado por negocio.
+
+- Registrar documentos independientes con título, un solo contenido textual y estado. Las preguntas frecuentes pueden incluirse en el mismo texto.
+- Preparar embeddings, fragmentación e indexación en pgvector; mantener próximas las preguntas y respuestas relacionadas.
+- Implementar recuperación autorizada, actualización/desactivación y tratamiento de fallos de indexación. No construir todavía el formulario de administración ni importación de archivos.
+
+**Aceptación:** preguntas con redacción distinta recuperan información relevante; un documento desactivado o reemplazado no aporta contenido obsoleto; no existen fugas entre tenants. Ante falta de evidencia el asistente reconoce el límite. El conocimiento no sustituye precios ni políticas protegidas.  
+**RF:** RF-KNO-01, RF-KNO-02, RF-KNO-03, RF-KNO-04, RF-KNO-05, RF-KNO-06, RF-KNO-07.  
+**BF:** BF-05, BF-10. **AI:** AI-01, AI-03, AI-06.
+
+### BL-A05 — Conversation Engine con Mastra
+
+**Depende de:** BL-A01, BL-A02, BL-A03, BL-A04 (integración final; se puede comenzar con datos sintéticos antes de completar los conectores).  
+**Resultado:** un motor que responde a mensajes normalizados sin depender de WhatsApp ni del CRM visual.
+
+- Adaptar los agentes, Structured Output, historial, Working Memory y Request Context validados en el laboratorio.
+- Integrar configuración y fuentes autorizadas. Separar la interpretación efímera del turno, la memoria persistente y el estado comercial.
+- Mantener continuidad, referencias, múltiples intenciones, correcciones y ambigüedades; aplicar estilo y guardas de salida antes de entregar texto al canal.
+- Manejar fallos del LLM, estructuras inválidas y herramientas sin afirmar efectos inexistentes.
+
+**Aceptación:** las conversaciones multitur­no recuperan memoria tras reinicio; una corrección reemplaza el valor previo; «el segundo» se resuelve cuando existe contexto; una ambigüedad sin evidencia se aclara. No se arrastran intenciones, inventan precios ni exponen datos internos. Los casos integrados de negocio se completan con BL-A06.  
+**RF:** RF-ENG-01, RF-ENG-02, RF-ENG-03, RF-ENG-04, RF-ENG-05, RF-ENG-06, RF-ENG-07, RF-ENG-08, RF-ENG-09, RF-ENG-10, RF-ENG-11.  
+**BF:** BF-07, BF-08, BF-09, BF-10, BF-12. **AI:** AI-01, AI-02, AI-03, AI-05, AI-06.
+
+### BL-A06 — Control Plane comercial básico y durable
+
+**Depende de:** BL-A01, BL-A02, BL-A03, BL-A05.  
+**Resultado:** control de selecciones, preferencias, recomendaciones y acciones autorizadas independiente de la decisión del LLM.
+
+- Adaptar el Control Plane y los contratos de tools/workflows del laboratorio. Sustituir los estados experimentales en memoria por persistencia real para las acciones que se incorporen.
+- Validar elegibilidad, precios y políticas estructuradas; diferenciar intención, acción solicitada y efecto confirmado.
+- Evaluar decisiones de derivación con datos sintéticos, sin afirmar que existe un ticket cuando aún no está implementado. Los tickets y escalamiento efectivo se completan en B.
+
+**Aceptación:** una selección nueva sustituye a la anterior de manera coherente; una acción prohibida se bloquea aunque el modelo la pida; los efectos disponibles son durables y no se duplican por reintentos. El motor no confirma pagos, compras, citas o notificaciones inexistentes.  
+**RF:** RF-COM-01, RF-COM-02, RF-COM-03, RF-COM-04.  
+**BF:** BF-09, BF-10, BF-11, BF-12. **AI:** AI-02, AI-05.
+
+### BL-A07 — Registro conversacional y bandeja mínima
+
+**Depende de:** BL-A01, BL-A05, BL-A06.  
+**Resultado:** una bandeja básica que permita observar conversaciones de prueba.
+
+- Identificar el interlocutor y la conversación del negocio; mantener historial de mensajes entrantes y salientes y su origen.
+- Implementar listado y consulta de historial para usuarios autorizados. No construir todavía búsqueda, filtros, no leídos ni administración de contactos.
+- Diferenciar respuestas generadas de envíos confirmados al conectar BL-A08. No mostrar razonamiento o trazas como mensajes de clientes.
+
+**Aceptación:** un operador puede seleccionar una conversación y revisar sus mensajes en orden; los mensajes de otro negocio quedan inaccesibles; el historial persiste al reiniciar. Se observa la conversación real de prueba una vez integrada la mensajería.  
+**RF:** RF-CON-01, RF-CON-02, RF-CON-03.  
+**BF:** BF-07, BF-21. **AI:** AI-01, AI-03, AI-04.
+
+### BL-A08 — WhatsApp textual mediante Zernio
+
+**Depende de:** BL-A01, BL-A05, BL-A06, BL-A07.  
+**Resultado:** recorrido completo WhatsApp → motor → WhatsApp, observable desde el CRM mínimo.
+
+- Configurar una conexión de prueba autorizada por negocio, mediante mecanismos controlados, no desde el panel.
+- Autenticar y normalizar eventos; deduplicar de forma durable, respetar el orden por conversación y controlar concurrencia y reintentos.
+- Aplicar activación del asistente y autorización de envío; limitar pruebas a condiciones válidas de WhatsApp. Si no se puede establecer que un envío está permitido, no enviarlo.
+- Registrar el resultado de envío automático, distinguiendo aceptación del proveedor, fallo e incertidumbre. No repetir ciegamente envíos cuyo resultado sea incierto.
+
+**Aceptación:** mensajes de WhatsApp de texto (no SMS) llegan al agente correcto y su respuesta aparece en la conversación; un webhook repetido no genera un envío extra; mensajes concurrentes no corrompen la memoria; un fallo se registra sin simular entrega. La parte manual de RF-WA-06 se completa en B.  
+**RF:** RF-CON-04, RF-WA-01, RF-WA-02, RF-WA-03, RF-WA-04, RF-WA-05, RF-WA-06 (automático).  
+**BF:** BF-06, BF-07, BF-11, BF-12. **AI:** AI-01, AI-04.
+
+### BL-A09 — Calidad conversacional y diagnóstico inicial (transversal)
+
+**Depende de:** BL-A01 para comenzar; BL-A02 a BL-A08 para el cierre.  
+**Resultado:** evidencia de que la conversación funciona con calidad suficiente para avanzar, no solo que responde.
+
+- Reutilizar pruebas deterministas, casos Golden pertinentes y mecanismos de evaluación del laboratorio. Adaptarlos al alcance actual, excluyendo acciones futuras de pagos y comprobación automática.
+- Ejecutar primero pruebas locales y del motor, luego recorridos integrados con WhatsApp de prueba. Utilizar GPT-6 Luna como baseline y Claude Haiku 5.5 como juez selectivo, sujetos a confirmar disponibilidad y configuración.
+- Registrar errores de backend, modelo, herramientas, persistencia y canal desde el inicio; correlacionar turnos y fallos sin registrar secretos ni datos sensibles innecesarios.
+- Evaluar naturalidad, claridad, continuidad, respuestas a múltiples preguntas, correcciones y reconocimiento de información desconocida. Mantener verificaciones deterministas para importes, autorizaciones, fugas, estados y duplicados.
+
+**Aceptación:** AI-01 a AI-06 pasan en el alcance A; los resultados de calidad, fallos y regresiones quedan documentados. No existen fallos bloqueantes conocidos. Los umbrales, repeticiones y presupuesto se concretan en los requisitos no funcionales y el plan de evaluación. No se requiere un dashboard de métricas ni un juez por mensaje de producción.  
+**RF:** RF-ENG-12 (A), RF-OPS-01, RF-OPS-02.  
+**BF:** BF-22, BF-23. **AI:** AI-01 a AI-06.
+
+### Puerta A — Validación del núcleo conversacional
+
+- [ ] Conversaciones naturales, contextualizadas y fundamentadas con catálogo y RAG.
+- [ ] Working Memory e historial sobreviven a reinicios y conservan correcciones.
+- [ ] Autorización y aislamiento entre dos negocios verificados en todos los componentes incorporados.
+- [ ] Mensajería textual, deduplicación, orden y fallos probados en entorno autorizado.
+- [ ] Bandeja mínima disponible y pruebas de aceptación A documentadas.
+- [ ] Revisión del usuario de la calidad de las conversaciones antes de priorizar funcionalidades administrativas.
+
+No habilitar atención a clientes reales con la etapa A. Si se detecta una brecha de calidad, corregirla y repetir las pruebas afectadas antes de ampliar el producto.
+
+## 5. Etapa B — Atención humana (P1)
+
+### BL-B01 — Modos de atención, toma de control y envío manual
+
+**Depende de:** puerta A.  
+**Resultado:** un operador autorizado puede sustituir al asistente durante una conversación y devolverle el control.
+
+- Incorporar modo automático/manual y estado abierta/pendiente/cerrada como dimensiones distintas.
+- Tomar control, descartar envíos automáticos todavía pendientes, enviar mensajes manuales permitidos y registrar su origen y resultado.
+- Reactivar IA con historial humano actualizado; cerrar y reabrir conversaciones sin eliminar memoria ni levantar suspensiones indebidas.
+
+**Aceptación:** si un operador toma el control durante la generación, no se despacha el envío IA pendiente después del cambio confirmado; los envíos ya realizados no se pueden retirar. La reactivación conserva mensajes humanos y no reenvía respuestas descartadas; un mensaje nuevo reabre sin anular suspensiones.  
+**RF:** RF-CON-05, RF-CON-06, RF-CON-07, RF-CON-08, RF-CON-09, RF-CON-10, RF-WA-06 (manual).  
+**BF:** BF-14, BF-15, BF-11, BF-12. **AI:** AI-08.
+
+### BL-B02 — Tickets, derivación y espera de atención
+
+**Depende de:** BL-B01, BL-A06.  
+**Resultado:** derivaciones persistentes y visibles para el equipo del negocio; notificación exclusivamente mediante ticket en esta etapa.
+
+- Adaptar las tools/workflows de derivación a efectos reales y durables. Registrar motivo, resumen, prioridad, conversación y estado pendiente/resuelto.
+- Coordinar creación de ticket, aviso único de derivación y suspensión automática. Mantener estado pendiente si no hay operador; no prometer plazos o atención inmediata.
+- Proteger contra duplicados y efectos parciales. La resolución del ticket no reactiva por sí sola el asistente.
+
+**Aceptación:** una solicitud humana produce un ticket único, un aviso permitido y una conversación pendiente con IA suspendida; un reinicio o nuevo mensaje no la reactiva. El operador puede consultar y resolver el ticket; reintentar un evento no repite efectos conocidos.  
+**RF:** RF-COM-05, RF-COM-06, RF-COM-07, RF-COM-08, RF-COM-09.  
+**BF:** BF-13, BF-16, BF-11, BF-12. **AI:** AI-07.
+
+### BL-B03 — Imágenes adjuntas en WhatsApp y CRM
+
+**Depende de:** BL-A08, BL-A07.  
+**Resultado:** un operador autorizado puede ver imágenes recibidas, incluidos comprobantes.
+
+- Asociar archivos privados a los mensajes y conversaciones correctas; registrar fallos de descarga o acceso.
+- Mostrar la imagen en el historial sin extraer automáticamente nombre o monto y sin confirmar pagos. No crear un módulo de gestión de comprobantes ni habilitar acceso público a archivos privados.
+
+**Aceptación:** una imagen sintética se visualiza por el operador del negocio; accesos cruzados son rechazados; el historial conserva la asociación y la ausencia de confirmación de pago.  
+**RF:** RF-CON-11, RF-WA-07.  
+**BF:** BF-17. **AI:** AI-09.
+
+### BL-B04 — Seguridad de situaciones críticas y regresiones de derivación
+
+**Depende de:** BL-B01, BL-B02 y procedimiento de seguridad acordado para Senses.  
+**Resultado:** escalamiento seguro y verificable, con interrupción de acciones comerciales cuando corresponda.
+
+- Adaptar la evidencia de crisis del laboratorio al producto: reglas protegidas, respuesta segura y ticket prioritario; no depender exclusivamente de una llamada voluntaria a una tool por el LLM.
+- Verificar fallos del canal y persistencia, y evitar texto duplicado en la respuesta de crisis. No afirmar que el equipo ha atendido o recibido una notificación que no está confirmada.
+- Asegurar que la suspensión y el escalamiento no se anulen por instrucciones del negocio ni reintentos; aplicar el procedimiento aprobado de atención humana.
+
+**Aceptación:** escenarios críticos sintéticos detienen la orientación comercial y aplican el escalamiento previsto sin duplicar efectos ni inventar hechos. El procedimiento y las condiciones de reactivación protegida están documentados y probados.  
+**RF:** RF-COM-10 (y regresiones RF-COM-03, RF-COM-09).  
+**BF:** BF-18, BF-12. **AI:** AI-10.
+
+### BL-B05 — Estados operativos y validación de atención humana
+
+**Depende de:** BL-B01 a BL-B04.  
+**Resultado:** operadores pueden reconocer solicitudes pendientes y fallos de envío; evidencia de aceptación de B.
+
+- Mostrar modos de atención, seguimiento, tickets y fallos relevantes en la interfaz mínima ampliada. No crear un dashboard avanzado.
+- Repetir Evals afectadas y casos de concurrencia, reintentos, ausencia de operador, imágenes y crisis; conservar evidencias técnicas protegidas.
+
+**Aceptación:** AI-07 a AI-10 pasan, junto con las regresiones A afectadas. Los estados observados corresponden a resultados reales y son visibles para operadores autorizados.  
+**RF:** RF-OPS-03, RF-ENG-12 (B).  
+**BF:** BF-13 a BF-18, BF-22, BF-23. **AI:** AI-07 a AI-10.
+
+### Puerta B — Atención humana confiable
+
+- [ ] Tickets durables e idempotentes y aviso de derivación coherente con el resultado real.
+- [ ] Modo manual, reactivación, cierre y reapertura verificados, incluyendo carreras con respuestas en proceso.
+- [ ] Imágenes privadas y ausencia de validación automática de pagos.
+- [ ] Situaciones críticas probadas y procedimiento de atención humana revisado.
+- [ ] Pruebas de regresión y aceptación B sin fallos bloqueantes conocidos.
+
+## 6. Etapa C — Cierre del MVP (P2)
+
+### BL-C01 — Administración de negocios y usuarios
+
+**Depende de:** puerta B, BL-A01.  
+**Resultado:** alta operativa de negocios desde el CRM sin modificar código del motor.
+
+- Permitir al superadministrador registrar negocios y habilitar su administrador inicial.
+- Permitir al administrador gestionar sus propios usuarios y roles; retirar accesos de forma efectiva.
+- Mantener un negocio por usuario ordinario, un asistente y un número por negocio. Sin sign up público, suscripciones ni permisos personalizados.
+
+**Aceptación:** un negocio nuevo y sus usuarios quedan habilitados mediante la interfaz autorizada; al retirar acceso se rechazan nuevas operaciones protegidas.  
+**RF:** RF-TEN-07, RF-TEN-08.  
+**BF:** BF-01, BF-02. **AI:** AI-11.
+
+### BL-C02 — Formulario de configuración del asistente
+
+**Depende de:** BL-C01, BL-A02.  
+**Resultado:** configuración administrable por el negocio con formularios convencionales.
+
+- Mostrar las seis secciones acordadas y la activación del asistente. Las políticas deterministas se presentan como opciones estructuradas; las instrucciones particulares permanecen en texto libre.
+- Aplicar validación básica, permisos y controles protegidos. No incorporar simulador, versionado de configuración, detección avanzada de contradicciones ni editor del System Prompt.
+
+**Aceptación:** el administrador modifica y consulta la configuración de su negocio; los siguientes turnos reflejan cambios válidos; un operador no puede alterarla ni las instrucciones invalidar controles protegidos.  
+**RF:** RF-AST-10.  
+**BF:** BF-03. **AI:** AI-11, regresión AI-05.
+
+### BL-C03 — Formularios del catálogo comercial
+
+**Depende de:** BL-C01, BL-A03.  
+**Resultado:** catálogo configurable desde el CRM sin editar datos directamente.
+
+- Incorporar creación, consulta, edición, activación y desactivación de productos, servicios y variantes mediante formularios convencionales.
+- Mantener estructura sencilla y separación del contrato de consulta. No incorporar plantillas ni atributos dinámicos.
+
+**Aceptación:** un precio modificado o variante desactivada se refleja en consultas posteriores; los cambios no afectan a otro negocio y no permiten ofrecer datos internos indebidamente.  
+**RF:** RF-CAT-07.  
+**BF:** BF-04. **AI:** AI-11, regresiones AI-01, AI-05.
+
+### BL-C04 — Formulario de documentos de conocimiento
+
+**Depende de:** BL-C01, BL-A04.  
+**Resultado:** administración simple de documentos y su indexación.
+
+- Crear, editar, consultar y activar/desactivar documentos con título, un textarea y estado. No separar descripción y FAQ en formularios adicionales ni importar PDF/Word.
+- Vincular los cambios con la actualización del índice y mostrar un resultado comprensible si falla la indexación.
+
+**Aceptación:** un administrador guarda contenido textual y lo recupera mediante el asistente cuando esté indexado; los documentos reemplazados o inactivos dejan de utilizarse y los fallos no se presentan como éxito.  
+**RF:** RF-KNO-08.  
+**BF:** BF-05. **AI:** AI-11, regresión AI-06.
+
+### BL-C05 — Bandeja ampliada y contactos básicos
+
+**Depende de:** BL-B05, BL-C01.  
+**Resultado:** experiencia operativa básica de CRM, sin ampliar el motor ni incorporar analítica avanzada.
+
+- Incorporar búsqueda por nombre o teléfono, filtro por modo y mensajes no leídos.
+- Permitir consultar y corregir el nombre del contacto, consultar su teléfono, primera/última interacción e historial asociado.
+- No implementar segmentación, importación masiva, campos personalizados, etiquetas, notas ni respuestas rápidas.
+
+**Aceptación:** un operador localiza una conversación y consulta sus mensajes y contacto, actualiza lectura y nombre según permisos, sin leer datos de otros tenants.  
+**RF:** RF-CON-12, RF-CON-13, RF-CON-14.  
+**BF:** BF-21. **AI:** regresión AI-03.
+
+### BL-C06 — Configuración WhatsApp y ventana de atención
+
+**Depende de:** BL-A08, BL-B01, BL-C01.  
+**Resultado:** conexión de Zernio administrable y control definitivo de envíos permitidos.
+
+- Permitir al administrador configurar la conexión de su negocio; proteger secretos, verificar asociación y no utilizar conexiones inválidas.
+- Aplicar el control definitivo de la ventana de atención de 24 horas para envíos automáticos y manuales, considerando las condiciones vigentes del canal. Fuera de ella bloquear envíos no permitidos e informar al operador.
+- Las etapas A y B ya deben cumplir las condiciones del canal con restricciones de prueba. No implementar SMS, plantillas salientes, campañas, audios, Meta Cloud API directa ni múltiples números.
+
+**Aceptación:** conexión autorizada funciona; conexión inválida o de otro tenant se rechaza. En el límite temporal se permite únicamente lo autorizado y el bloqueo no se registra como envío exitoso.  
+**RF:** RF-WA-08, RF-WA-09.  
+**BF:** BF-06, BF-19. **AI:** AI-11, AI-12.
+
+### BL-C07 — Notificaciones por correo de tickets
+
+**Depende de:** BL-B02, BL-C01 y proveedor/destinatarios autorizados.  
+**Resultado:** correo como complemento de los tickets, no sustituto de la persistencia de una derivación.
+
+- Integrar un transporte real autorizado, conservando los tickets como fuente de seguimiento.
+- Registrar envíos, fallos e incertidumbre; evitar duplicados por reintentos y limitar datos sensibles incluidos en el mensaje.
+
+**Aceptación:** una derivación elegible notifica al destinatario autorizado; si el correo falla, el ticket continúa pendiente y el reintento no duplica un correo confirmado ni crea otro ticket.  
+**RF:** RF-COM-11.  
+**BF:** BF-20, BF-13, BF-12. **AI:** AI-13.
+
+### BL-C08 — Aceptación integral y preparación del piloto
+
+**Depende de:** BL-C01 a BL-C07, puertas A y B, requisitos no funcionales aprobados.  
+**Resultado:** MVP funcionalmente completo y evidencia para decidir si puede entrar a piloto.
+
+- Validar alta y configuración de un negocio nuevo sin cambios al motor, con recorrido real de prueba de WhatsApp a Mastra y CRM.
+- Ejecutar AI-01 a AI-13, pruebas de aceptación individuales y Golden seleccionadas compatibles con el MVP; no ampliar automáticamente la cobertura a flujos excluidos de pagos o ventas.
+- Verificar controles de privacidad, aislamiento, retención/borrado, seguridad de archivos, permisos, secretos, recuperación, costos y operación; revisar fallos y calidad con el usuario.
+- Documentar recursos, configuración, despliegue, pruebas, limitaciones y procedimiento de atención humana. Mantener desactivado el tráfico de clientes reales hasta aprobación explícita.
+
+**Aceptación:** todos los RF tienen evidencia de cumplimiento, los 13 escenarios integrales se verifican sin fallos bloqueantes conocidos y los requisitos no funcionales aplicables se satisfacen. Las alertas no bloqueantes se documentan con decisión de aceptación. La aprobación de piloto es independiente de cerrar el backlog.  
+**RF:** RF-ENG-12 (C); verificación transversal de todos los RF.  
+**BF:** BF-01 a BF-23. **AI:** AI-01 a AI-13.
+
+### Puerta C — MVP completo, revisión de preparación del piloto
+
+- [ ] Formularios administrativos, contactos y bandeja ampliada funcionan según roles.
+- [ ] Restricciones definitivas de WhatsApp y correo verificados.
+- [ ] Escenarios integrales y regresiones prioritarias ejecutados con evidencia.
+- [ ] Requisitos no funcionales y controles de privacidad/seguridad aprobados y verificados.
+- [ ] Procedimiento de escalamiento y operación acordado con el negocio; no quedan fallos bloqueantes conocidos.
+- [ ] Aprobación explícita antes de incorporar pacientes, clientes o datos reales.
+
+## 7. Trabajo transversal y definición de terminado
+
+Para cada entregable:
+
+1. Revisar RF y BF correspondientes y la arquitectura aprobada; identificar código existente reutilizable antes de implementar.
+2. Implementar solamente la capacidad necesaria, con autorización, aislamiento y persistencia según corresponda.
+3. Añadir pruebas deterministas y de integración; utilizar Evals con LLM solo para aspectos que requieren evaluación semántica o conversacional. Las pruebas de seguridad no se sustituyen por puntuaciones del juez.
+4. Ejecutar pruebas afectadas y registrar comandos, resultados, versiones, configuración, modelos y limitaciones. No presentar simulaciones como evidencia de efectos remotos reales.
+5. Documentar y versionar cambios, decisiones, riesgos y próximos pasos; mantener el handoff actualizado. Cada entrega debe quedar reproducible por otro agente de programación.
+6. Dar por terminado el entregable solo cuando se cumplan sus criterios de aceptación y no queden fallos bloqueantes conocidos en su alcance. Si falta evidencia, dejar el estado como pendiente de validación o bloqueado.
+
+**Controles continuos:** identidad y permisos, aislamiento por tenant, integridad de estados, idempotencia, guardas de salida, protección de secretos, logs de errores y pruebas de regresión. Se aplican desde la primera funcionalidad pertinente, aunque las interfaces asociadas se construyan después.
+
+**Calidad conversacional:** la revisión de la puerta A es prioritaria. Si el motor falla de forma repetida en memoria, interpretación, recuperación o reglas, investigar esa brecha antes de ampliar pantallas. No implementar Memory Extractors, Observational Memory ni otro motor propio por anticipación si las capacidades reutilizadas cumplen los requisitos.
+
+**Control de costos:** estimar consumo antes de lotes de Evals, comenzar con casos pequeños y repetir los críticos según la estrategia aprobada. Registrar tokens, latencia y costos disponibles como evidencia técnica, sin construir un dashboard para el MVP. El presupuesto del producto se acuerda por separado del presupuesto histórico del laboratorio.
+
+## 8. Resumen operativo del backlog
+
+| ID | Entregable | Prioridad | Dependencias directas para validación | Estado |
+|---|---|---|---|---|
+| BL-A01 | Fundamentos y acceso multitenant | P0 | Preparación previa | Pendiente |
+| BL-A02 | Configuración persistente | P0 | A01 | Pendiente |
+| BL-A03 | Catálogo y consulta | P0 | A01 | Pendiente |
+| BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente |
+| BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente |
+| BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente |
+| BL-A07 | Historial y bandeja mínima | P0 | A01, A05, A06 | Pendiente |
+| BL-A08 | WhatsApp textual | P0 | A01, A05, A06, A07 | Pendiente |
+| BL-A09 | Calidad y diagnóstico | P0 | A01 para iniciar; A02–A08 para cierre | Pendiente |
+| BL-B01 | Control humano y envío manual | P1 | Puerta A | Pendiente |
+| BL-B02 | Tickets y derivación | P1 | B01, A06 | Pendiente |
+| BL-B03 | Imágenes privadas | P1 | A07, A08 | Pendiente |
+| BL-B04 | Escalamiento crítico | P1 | B01, B02, procedimiento aprobado | Pendiente |
+| BL-B05 | Estados y aceptación B | P1 | B01–B04 | Pendiente |
+| BL-C01 | Negocios y usuarios | P2 | Puerta B, A01 | Pendiente |
+| BL-C02 | Formulario del asistente | P2 | C01, A02 | Pendiente |
+| BL-C03 | Formularios de catálogo | P2 | C01, A03 | Pendiente |
+| BL-C04 | Formulario de conocimiento | P2 | C01, A04 | Pendiente |
+| BL-C05 | Bandeja y contactos | P2 | B05, C01 | Pendiente |
+| BL-C06 | Conexión y ventana WhatsApp | P2 | A08, B01, C01 | Pendiente |
+| BL-C07 | Correos | P2 | B02, C01, autorización | Pendiente |
+| BL-C08 | Aceptación integral | P2 | C01–C07, puertas A/B, RNF | Pendiente |
+
+Los estados se actualizarán al iniciar la implementación. Las puertas se cierran por evidencia, no por número de tareas completadas.
+
+## 9. Decisiones pendientes para arquitectura y preparación operativa
+
+| Tema | Cuándo resolver | Impacto |
+|---|---|---|
+| Componentes exactos a reutilizar y límites de módulos | Antes de A01 | No trasladar indiscriminadamente fixtures ni adaptadores experimentales. |
+| Modelo de datos, relaciones y fuente de verdad de mensajes y estado | Antes de A01/A05 | Persistencia Mastra y CRM coherente, con evolución a más asistentes/canales sin implementarlos. |
+| Configuración por tenant y opciones definitivas de políticas | Antes de A02/A06 | Evitar contradicciones de significado y acciones sin fuente autorizada. |
+| Adaptadores PostgreSQL, conexiones, pgvector, indexación y recuperación | Antes de A03/A04/A05 | Validar compatibilidad con versiones instaladas y con infraestructura candidata; no asumir que Knowledge keyword-only cubre RAG semántico. |
+| Orden por conversación, idempotencia, concurrencia y reconciliación de envíos | Antes de A06/A08 | Evitar estados incoherentes y duplicados, incluyendo fallos de efectos externos. |
+| Autenticación del proveedor y restricciones de canal | Antes de A08; control definitivo C06 | Rechazar eventos y envíos no autorizados incluso en pruebas. |
+| Umbrales de calidad, latencia y límites de costo | Antes de cerrar A09 | Basarlos en evidencia y RNF; no declarar métricas arbitrarias como acordadas. |
+| Seguimiento y transición de tickets al reactivar/reabrir | Antes de B01/B02 | Mantener independiente el estado de atención y el de seguimiento. |
+| Procedimiento de crisis y protección de datos de Senses | Antes de B04 y del piloto | Acordar escalamiento, respuesta segura, permisos y condiciones de atención. |
+| Retención, borrado, recuperación y seguridad de datos/archivos | Desde A01 y antes de datos reales | Definir controles en RNF y arquitectura; aplicar protección al incorporar cada recurso. |
+| Proveedor de correo y destinatarios | Antes de C07 | Evitar costos y comunicaciones no autorizadas. |
+
+No son nuevos módulos del MVP. Son decisiones de diseño y operación necesarias para satisfacer el alcance existente.
+
+## 10. Fuera del backlog del MVP
+
+Se mantienen las exclusiones de `PRODUCT_SCOPE.md`:
+
+- Registro autónomo de negocios, planes, suscripciones y facturación SaaS.
+- Administración de múltiples asistentes, números y canales, Meta Cloud API directa.
+- Simulador administrativo, versionado de configuración, detección avanzada de contradicciones y constructor visual de workflows.
+- Catálogo dinámico con plantillas, JSONB para atributos personalizados y formularios dinámicos; stock, carrito, pedidos, cobros y embudos de ventas.
+- Importación de PDF/Word/web, editor avanzado y versionado de conocimiento.
+- Validación automática de comprobantes y confirmación de pagos. **La recepción y visualización privada de imágenes sí forma parte de B.**
+- Recordatorios, campañas, plantillas salientes, audio y transcripción.
+- Etiquetas, notas internas, segmentación, respuestas rápidas, dashboard de analítica, tokens y costos.
+
+Mantener contratos y responsabilidades que faciliten estas evoluciones sin implementar anticipadamente interfaces, modelos de dominio o automatizaciones que no necesita el MVP.
+
+## 11. Trazabilidad de aceptación integral
+
+| Escenario | Entregables principales | Puerta |
+|---|---|---|
+| AI-01 — Contexto, precio, duración | A03, A04, A05, A07, A08 | A |
+| AI-02 — Corrección, cambio y reinicio | A05, A06 | A |
+| AI-03 — Aislamiento | A01–A09; regresiones B03, C01–C06 | A, B, C según componentes |
+| AI-04 — Evento duplicado | A07, A08 | A |
+| AI-05 — Instrucción contra políticas | A02, A03, A05, A06; regresión C02 | A, C |
+| AI-06 — Conocimiento actualizado/inactivo | A04, A05; regresión C04 | A, C |
+| AI-07 — Derivación sin operador | B01, B02 | B |
+| AI-08 — Control humano durante generación | B01, B05 | B |
+| AI-09 — Imagen de comprobante | B03 | B |
+| AI-10 — Situación crítica | B02, B04 | B |
+| AI-11 — Alta y configuración de negocio | C01, C02, C03, C04, C06 | C |
+| AI-12 — Envío fuera de ventana | C06 | C |
+| AI-13 — Fallo de correo | C07 | C |
+
+BL-A09, BL-B05 y BL-C08 consolidan las evidencias de sus etapas. BL-C08 verifica nuevamente los escenarios integrales y regresiones pertinentes. Los 82 RF se asignan a entregables en las secciones 4 a 6; RF-ENG-12 y RF-WA-06 se dividen expresamente entre etapas.
+
+## 12. Documentación y siguiente paso
+
+| Documento | Función |
+|---|---|
+| `PRODUCT_SCOPE.md` | Alcance y exclusiones aprobados. |
+| `FUNCTIONAL_REQUIREMENTS.md` | Requisitos identificables y criterios de aceptación. |
+| `BUSINESS_FLOWS.md` | Flujos normales, alternativos y fallos. |
+| `MVP_BACKLOG.md` | Entregas, prioridades y dependencias (este documento). |
+| `NON_FUNCTIONAL_REQUIREMENTS.md` | Requisitos de seguridad, calidad, rendimiento, confiabilidad, privacidad, costos y mantenibilidad. |
+| `FINAL_REPORT.md` / `REUSABILITY_MATRIX.md` | Evidencia del laboratorio e inventario de componentes candidatos a reutilización, si están disponibles al cerrar el smoke. |
+
+**Siguiente paso:** consolidar `NON_FUNCTIONAL_REQUIREMENTS.md`. Después revisar los cinco documentos funcionales y comenzar el diseño de arquitectura y modelo de datos. Este backlog no autoriza todavía la creación de recursos remotos, contratación de servicios ni implementación del producto.

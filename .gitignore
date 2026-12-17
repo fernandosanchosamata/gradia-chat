@@ -1,0 +1,69 @@
+# Dependencias
+node_modules/
+.pnpm-store/
+.npm/
+
+# Entornos y secretos
+.env
+.env.*
+*.local
+!.env.example
+!**/.env.example
+!**/.env.*.example
+*.key
+*.p12
+*.pfx
+.gcloud/
+.config/gcloud/
+
+# Build y artefactos
+dist/
+build/
+out/
+.vite/
+*.tsbuildinfo
+*.tgz
+
+# Cachés y temporales
+.cache/
+.eslintcache
+.vitest/
+.tmp/
+tmp/
+temp/
+
+# Pruebas y cobertura
+coverage/
+playwright-report/
+test-results/
+blob-report/
+.nyc_output/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Datos locales y salidas de ejecución
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+.supabase/
+supabase/.temp/
+supabase/.branches/
+.mastra/
+artifacts/
+reports/
+
+# Sistema operativo e IDE
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
