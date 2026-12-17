@@ -1,0 +1,91 @@
+# Staging sintético de BL-A01 — operación y evidencia
+
+- **Fecha:** 2026-12-17
+- **Alcance:** validar el resultado de BL-A01 fuera del entorno local: aplicación desplegada, persistencia externa, autenticación y aislamiento multitenant con datos exclusivamente sintéticos.
+- **Autorización:** el responsable autorizó desplegar en infraestructura externa y usar el certificado público de Supabase. No se reutilizaron recursos, datos ni credenciales del smoke; se crearon recursos propios de staging.
+- **Secretos:** los valores reales viven en `.env.staging.local` (ignorado por Git) y en Secret Manager. Este documento no contiene contraseñas, claves API ni tokens.
+
+## Recursos creados
+
+| Recurso | Identificador / URL | Notas |
+|---|---|---|
+| Supabase proyecto | `gradia-chat-staging` · ref `eqjnmaaeraudnkxfcqoi` · región `us-east-2` | Organización `Gradia labs` (plan Free). URL pública: `https://eqjnmaaeraudnkxfcqoi.supabase.co`. Proyecto separado de `senses-smoke`. |
+| PostgreSQL remoto | Session Pooler `aws-1-us-east-2.pooler.supabase.com:5432` | TLS `verify-full`; CA pública en `apps/backend/certs/prod-ca-2021.crt` (SHA-256 `700723581420DD1AC98FD7E9AC529F0EF210EADCAF87FC868A3AD7D114C2F3B7`). Usuarios de pooler: `postgres.<ref>` para migración/seed y `gradia_runtime.<ref>` para runtime. |
+| GCP proyecto | `gradia-chat-staging` | Cuenta de facturación existente del responsable vinculada; APIs de Cloud Run, Artifact Registry y Secret Manager habilitadas. |
+| Artifact Registry | `us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v1` | Imagen del backend construida con `apps/backend/Dockerfile`. |
+| Cloud Run | `gradia-chat-backend` · `https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app` | Región `us-east5`; 1 vCPU, 512 MiB, min 0, max 2, concurrencia 5, timeout 120 s, `--allow-unauthenticated` (la API exige JWT en rutas privadas). |
+| Service Account | `gradia-chat-run@gradia-chat-staging.iam.gserviceaccount.com` | Usada por Cloud Run; permisos `artifactregistry.reader` y `secretmanager.secretAccessor` sobre `database-url`. |
+| Secret Manager | `database-url` (versión activa `latest`) | Contiene `DATABASE_URL` del rol `gradia_runtime`; no se documenta su valor. |
+| Cloudflare Pages | `gradia-chat-web` · `https://gradia-chat-web.pages.dev` | Rama de producción `main`; build Vite con variables públicas de staging. Proyecto propio, distinto de `gradia-smoke-web`. |
+
+## Configuración de staging
+
+`.env.staging.local` (raíz, ignorado por Git) contiene las variables necesarias para migración, seed y build del frontend. Claves usadas, sin valores:
+
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `SUPABASE_SERVICE_ROLE_KEY` (secret key; solo seed/admin), `SUPABASE_PROJECT_REF`.
+- `MIGRATION_DATABASE_URL` (`postgres.<ref>`), `MIGRATION_DATABASE_SSL=verify-full`, `MIGRATION_DATABASE_CA_PATH=apps/backend/certs/prod-ca-2021.crt`.
+- `DATABASE_URL` (`gradia_runtime.<ref>`), `DATABASE_SSL=verify-full`, `DATABASE_CA_PATH=apps/backend/certs/prod-ca-2021.crt`, `LOCAL_RUNTIME_DB_PASSWORD` (usada por `apply-migrations` para fijar la contraseña del rol runtime), `SEED_SYNTHETIC_PASSWORD`, `ALLOW_SYNTHETIC_SEED=1`.
+- `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_BASE_URL` se pasan en el entorno al construir el frontend; su valor de staging es el proyecto Supabase remoto y la URL de Cloud Run.
+
+El backend usa en Cloud Run las variables públicas `NODE_ENV=production`, `HOST=0.0.0.0`, `LOG_LEVEL=info`, `DATABASE_SSL=verify-full`, `DATABASE_CA_PATH=/app/apps/backend/certs/prod-ca-2021.crt`, `DATABASE_POOL_MAX=2`, timeouts, `SUPABASE_URL`, `SUPABASE_ANON_KEY` y `CORS_ALLOWED_ORIGINS` con `http://127.0.0.1:5173`, `http://localhost:5173` y `https://gradia-chat-web.pages.dev`. `PORT` no se define como variable de entorno en Cloud Run porque es reservada y la inyecta la plataforma; `HOST=0.0.0.0` es obligatorio para recibir tráfico. `DATABASE_URL` se inyecta desde Secret Manager.
+
+## Procedimiento reproducible
+
+1. **Migración y seed remotos** (con `.env.staging.local` ya presente; nunca commitear):
+   ```powershell
+   $env:GRADIA_ENV_FILE = '.env.staging.local'
+   npm run migrate:local
+   npm run seed:local
+   ```
+   `migrate:local` aplica M01 con checksum/ledger y Advisory Lock; `seed:local` es idempotente y crea los cinco usuarios sintéticos de Auth y los dos negocios sintéticos.
+2. **Imagen del backend:**
+   ```powershell
+   docker build -f apps/backend/Dockerfile -t us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v1 .
+   docker push us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v1
+   ```
+   El Dockerfile usa Node 24, build multi-stage, usuario `node`, `npm ci` con lockfile del workspace y hornea el certificado público de CA. `.env*` está excluido del contexto por `.dockerignore`.
+3. **Cloud Run:**
+   ```powershell
+   gcloud run deploy gradia-chat-backend `
+     --image us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v1 `
+     --region us-east5 --platform managed --allow-unauthenticated `
+     --service-account gradia-chat-run@gradia-chat-staging.iam.gserviceaccount.com `
+     --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 `
+     --concurrency 5 --timeout 120 --port 8080 `
+     --env-vars-file .tmp/cloudrun-env.yaml `
+     --set-secrets DATABASE_URL=database-url:latest `
+     --project gradia-chat-staging
+   ```
+   `.tmp/cloudrun-env.yaml` es un archivo local ignorado por Git; contiene solo variables públicas, nunca `DATABASE_URL` ni claves secretas.
+4. **Frontend a Cloudflare Pages:** construir con las tres variables `VITE_*` de staging y publicar `apps/frontend/dist` con Wrangler usando la sesión OAuth existente:
+   ```powershell
+   $env:VITE_SUPABASE_URL = '<URL de Supabase staging>'
+   $env:VITE_SUPABASE_ANON_KEY = '<publishable key de staging>'
+   $env:VITE_API_BASE_URL = 'https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app'
+   npm run build -w @gradia/frontend
+   npx wrangler@4 pages deploy apps/frontend/dist --project-name gradia-chat-web --branch main --commit-dirty=true
+   ```
+   El proyecto Pages ya existe; no usar `--force` en despliegues posteriores.
+
+## Verificación ejecutada
+
+- `GET /health` del backend: `200 {"status":"ok"}`.
+- Frontend `https://gradia-chat-web.pages.dev`: `200`, título `gradIA chat`.
+- Preflight CORS desde `https://gradia-chat-web.pages.dev`: `204` con `Access-Control-Allow-Origin` correcto.
+- API remota con JWT real de Supabase staging:
+  - sin token: `401`;
+  - credenciales inválidas: rechazadas por Auth;
+  - `admin.alpha@gradia.test`: negocio Alfa, conexión deshabilitada y sin `credential_ref` en la respuesta; un `tenantId` manipulado en query no cambia el tenant resuelto;
+  - `operator.alpha@gradia.test`: `403` en `/api/connection` y `/api/tenant/members`;
+  - `admin.beta@gradia.test`: negocio Beta, distinto de Alfa;
+  - `superadmin@gradia.test`: `200` con 2 tenants de plataforma y `403` en `/api/tenant`, `/api/assistant` y `/api/connection`.
+- Consulta directa con rol `gradia_runtime`: `rolsuper=false`, `rolbypassrls=false`; sin `app.tenant_id` ve 0 tenants; con Alfa ve 1 tenant y 2 miembros; con Beta ve 1 tenant y 2 miembros; `app_internal.schema_migrations` queda bloqueado con `42501`.
+- Persistencia: tras desplegar una nueva revisión de Cloud Run (`gradia-chat-backend-00003-6px`), las cuentas, los dos negocios y los datos sintéticos siguieron disponibles y las mismas comprobaciones de API volvieron a pasar.
+- Pruebas locales ejecutadas tras añadir los cambios de despliegue: `npm test` 23/23, `npm run typecheck`, `npm run build`, `npm run test:integration` 20/20 y `npm run test:val04` 11/11; `npm audit` 0 vulnerabilidades.
+
+## Límites y costos
+
+- Datos y cuentas exclusivamente sintéticos; no hay tráfico real ni Zernio/WhatsApp conectado.
+- No se ejecutó E2E con navegador real (solo verificación HTTP/API y build del frontend); no se probó carga, caos ni concurrencia distribuida.
+- Supabase: plan Free del proyecto staging. GCP: cuenta de facturación del responsable vinculada al proyecto `gradia-chat-staging`; Cloud Run escala a cero con máximo 2 instancias y Artifact Registry conserva la imagen `v1`. **No se configuraron alertas de presupuesto en esta sesión**; revisar consumo en la consola antes de agregar más servicios.
+- No borrar ni modificar los recursos remotos sin autorización del responsable. `mastra-whatsapp-poc` y sus recursos no se modificaron.

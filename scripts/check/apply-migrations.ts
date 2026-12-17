@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
@@ -49,7 +49,14 @@ function buildSslConfig(connectionString: string): pg.ClientConfig['ssl'] {
   }
 
   if (mode === 'verify-full' || !isLocalHost(hostname)) {
-    return { rejectUnauthorized: true };
+    const caPath = process.env.MIGRATION_DATABASE_CA_PATH?.trim();
+    if (!caPath) return { rejectUnauthorized: true };
+    const resolvedCaPath = isAbsolute(caPath) ? caPath : resolve(repoRoot, caPath);
+    try {
+      return { rejectUnauthorized: true, ca: readFileSync(resolvedCaPath, 'utf8') };
+    } catch {
+      throw new Error('No se pudo leer MIGRATION_DATABASE_CA_PATH');
+    }
   }
 
   return false;

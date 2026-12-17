@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@supabase/supabase-js';
 import pg from 'pg';
@@ -51,7 +51,14 @@ function isLocalHost(hostname: string): boolean {
 function sslFor(connectionString: string): pg.ClientConfig['ssl'] {
   const hostname = new URL(connectionString).hostname;
   if (isLocalHost(hostname)) return false;
-  return { rejectUnauthorized: true };
+  const caPath = process.env.MIGRATION_DATABASE_CA_PATH?.trim();
+  if (!caPath) return { rejectUnauthorized: true };
+  const resolvedCaPath = isAbsolute(caPath) ? caPath : resolve(repoRoot, caPath);
+  try {
+    return { rejectUnauthorized: true, ca: readFileSync(resolvedCaPath, 'utf8') };
+  } catch {
+    throw new Error('No se pudo leer MIGRATION_DATABASE_CA_PATH');
+  }
 }
 
 async function ensureAuthUsers(): Promise<Map<string, string>> {

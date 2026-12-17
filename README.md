@@ -2,7 +2,7 @@
 
 CRM conversacional multitenant con un asistente de IA para WhatsApp (MVP de Gradia Labs).
 
-> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01** está implementado y probado en local con datos sintéticos, registrado en commits en `main` (`5452822`, `452cd39`), pero permanece **Pendiente de validación** por revisión y por la validación de despliegue/persistencia externa no autorizada. **BL-A02 no se ha iniciado.** No hay recursos remotos provisionados ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md).
+> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01** está implementado, probado en local con datos sintéticos y desplegado en staging remoto sintético: frontend en https://gradia-chat-web.pages.dev y API en https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app. Permanece **Pendiente de validación** hasta la revisión/aceptación del responsable. **BL-A02 no se ha iniciado.** No hay datos reales ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md) y recursos/procedimiento de staging en [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md).
 
 ## Documentación
 
@@ -12,15 +12,17 @@ CRM conversacional multitenant con un asistente de IA para WhatsApp (MVP de Grad
 - [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md): estado actual, evidencia, bloqueos y siguiente acción.
 - [`docs/validation/TECHNICAL_REVIEW.md`](docs/validation/TECHNICAL_REVIEW.md): revisión técnica PR-01/PR-02.
 - [`docs/validation/VAL-04_MEMORY_SPIKE.md`](docs/validation/VAL-04_MEMORY_SPIKE.md): evidencia del spike T03/VAL-04 de Mastra Memory y Working Memory.
+- [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md): recursos, procedimiento, verificación y límites del staging sintético de BL-A01.
 
 ## Estructura
 
 ```text
-apps/backend/            API Hono modular, autenticación y autorización, acceso PostgreSQL
+apps/backend/            API Hono modular, autenticación y autorización, acceso PostgreSQL; Dockerfile de staging
 apps/frontend/           Aplicación React/Vite mínima (login y vistas por rol)
 supabase/migrations/     Migración M01 de identidad, tenants, roles, grants y RLS
 scripts/check/           Aplicador local de migraciones con checksum y ledger
 scripts/seed/            Seed sintético idempotente para dos negocios
+docs/operations/         Recursos, despliegue y verificación del staging sintético
 docs/                    Documentación de producto, diseño, validación y handoff
 ```
 
@@ -64,6 +66,10 @@ npm run seed:local         # seed sintético idempotente
 
 Las pruebas de integración y el spike requieren la pila local y `.env.local`. El spike VAL-04 usa PostgreSQL, Mastra Memory/PostgresStore reales en un esquema aislado, y modelo LLM y canal falsos deterministas: **no realiza llamadas pagadas a proveedores**.
 
+## Staging sintético
+
+El entorno desplegado de BL-A01 usa recursos propios y separados del laboratorio: Supabase `gradia-chat-staging` (plan Free), Cloud Run `gradia-chat-backend` en `https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app` y Cloudflare Pages `gradia-chat-web` en `https://gradia-chat-web.pages.dev`. Solo contiene datos y cuentas sintéticas. Los secretos viven en `.env.staging.local` (ignorado) y Secret Manager; no commitearlos. El procedimiento reproducible, los límites y la evidencia están en [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md).
+
 ## Seguridad y alcance
 
 - Datos exclusivamente sintéticos; sin pacientes, clientes ni conversaciones reales.
@@ -74,4 +80,4 @@ Las pruebas de integración y el spike requieren la pila local y `.env.local`. E
 
 ## Próximos pasos
 
-Revisar la evidencia local y los commits de BL-A01; decidir la autorización del entorno para su aceptación. No iniciar BL-A02 hasta resolver las condiciones de A01. Para el motor, la recomendación del spike VAL-04 es **M2** para el historial efectivo, con la coordinación de exclusión de Working Memory pendiente de diseño/prueba antes de A05/A07/A08.
+Revisar la evidencia local y de staging de BL-A01 y decidir su aceptación. No iniciar BL-A02 hasta resolver las condiciones de A01. Para el motor, la recomendación del spike VAL-04 es **M2** para el historial efectivo, con la coordinación de exclusión de Working Memory pendiente de diseño/prueba antes de A05/A07/A08.
