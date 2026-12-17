@@ -1,0 +1,78 @@
+import type { PostgresDatabase } from '../infrastructure/postgres/database.js';
+import { AppError } from '../infrastructure/errors.js';
+import type { AssistantProfile } from '../modules/assistant-config/assistant-repository.js';
+import { getAssistantForTenant } from '../modules/assistant-config/assistant-repository.js';
+import type { ConnectionProfile } from '../modules/channels/connection-repository.js';
+import { getConnectionForTenant } from '../modules/channels/connection-repository.js';
+import {
+  authorize,
+  requireMemberActor,
+  requirePlatformAdminActor,
+} from '../modules/identity/authorization.js';
+import type { Actor } from '../modules/identity/permissions.js';
+import type {
+  PlatformTenantSummary,
+  TenantMemberSummary,
+  TenantProfile,
+} from '../modules/identity/tenant-repository.js';
+import {
+  getTenantProfile,
+  listPlatformTenants,
+  listTenantMembers,
+} from '../modules/identity/tenant-repository.js';
+
+export interface CrmService {
+  getTenantProfile(actor: Actor): Promise<TenantProfile>;
+  getAssistantProfile(actor: Actor): Promise<AssistantProfile>;
+  getConnectionProfile(actor: Actor): Promise<ConnectionProfile>;
+  listTenantMembers(actor: Actor): Promise<TenantMemberSummary[]>;
+  listPlatformTenants(actor: Actor): Promise<PlatformTenantSummary[]>;
+}
+
+export function createCrmService(db: PostgresDatabase): CrmService {
+  return {
+    async getTenantProfile(actor: Actor): Promise<TenantProfile> {
+      authorize(actor, 'tenant.read');
+      const member = requireMemberActor(actor);
+      return db.withTenant(member.tenantId, async (client) => {
+        const tenant = await getTenantProfile(client, member.tenantId);
+        if (!tenant) throw new AppError('not_found', 404, 'Negocio no encontrado');
+        return tenant;
+      });
+    },
+
+    async getAssistantProfile(actor: Actor): Promise<AssistantProfile> {
+      authorize(actor, 'assistant.read');
+      const member = requireMemberActor(actor);
+      return db.withTenant(member.tenantId, async (client) => {
+        const assistant = await getAssistantForTenant(client, member.tenantId);
+        if (!assistant) throw new AppError('not_found', 404, 'Asistente no encontrado');
+        return assistant;
+      });
+    },
+
+    async getConnectionProfile(actor: Actor): Promise<ConnectionProfile> {
+      authorize(actor, 'connection.read');
+      const member = requireMemberActor(actor);
+      return db.withTenant(member.tenantId, async (client) => {
+        const connection = await getConnectionForTenant(client, member.tenantId);
+        if (!connection) throw new AppError('not_found', 404, 'Conexión no encontrada');
+        return connection;
+      });
+    },
+
+    async listTenantMembers(actor: Actor): Promise<TenantMemberSummary[]> {
+      authorize(actor, 'members.read');
+      const member = requireMemberActor(actor);
+      return db.withTenant(member.tenantId, async (client) =>
+        listTenantMembers(client, member.tenantId),
+      );
+    },
+
+    async listPlatformTenants(actor: Actor): Promise<PlatformTenantSummary[]> {
+      authorize(actor, 'platform.tenants.read');
+      const platformAdmin = requirePlatformAdminActor(actor);
+      return listPlatformTenants(db.pool, platformAdmin.userId);
+    },
+  };
+}
