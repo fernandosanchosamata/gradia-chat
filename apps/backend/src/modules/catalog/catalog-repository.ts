@@ -1,0 +1,270 @@
+import type pg from 'pg';
+import {
+  encodeCatalogOfferRef,
+  type CatalogItemSummary,
+  type CatalogKind,
+  type CatalogOffer,
+  type CatalogOfferRef,
+  type CatalogSearchQuery,
+} from './catalog-contracts.js';
+
+interface CatalogItemRow {
+  id: string;
+  kind: CatalogKind;
+  name: string;
+  description: string;
+  currency: string;
+  price_amount: string | null;
+  commercial_conditions: string;
+  updated_at: Date | string;
+}
+
+interface CatalogVariantRow {
+  id: string;
+  item_id: string;
+  name: string;
+  public_label: string | null;
+  description: string;
+  price_amount: string | null;
+  active: boolean;
+  visibility: 'public' | 'internal';
+  updated_at: Date | string;
+}
+
+interface VariantOfferRow {
+  id: string;
+  public_label: string | null;
+  name: string;
+  description: string;
+  price_amount: string | null;
+  active: boolean;
+  visibility: 'public' | 'internal';
+  updated_at: Date | string;
+  kind: CatalogKind;
+  item_name: string;
+  item_description: string;
+  currency: string;
+  commercial_conditions: string;
+  item_updated_at: Date | string;
+}
+
+function toIso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+function latestIso(left: Date | string, right: Date | string): string {
+  const leftIso = toIso(left);
+  const rightIso = toIso(right);
+  return leftIso >= rightIso ? leftIso : rightIso;
+}
+
+function isVariantEligible(variant: { active: boolean; visibility: string; public_label: string | null }): boolean {
+  if (!variant.active) return false;
+  if (variant.visibility === 'public') return true;
+  // Una variante interna solo se proyecta si existe una denominación pública autorizada.
+  // La política adicional del asistente/Control Plane se aplica en A05/A06.
+  return variant.visibility === 'internal' && Boolean(variant.public_label?.trim());
+}
+
+function publicVariantName(variant: {
+  visibility: 'public' | 'internal';
+  name: string;
+  public_label: string | null;
+}): string {
+  const publicLabel = variant.public_label?.trim();
+  if (variant.visibility === 'internal') return publicLabel ?? '';
+  return publicLabel && publicLabel.length > 0 ? publicLabel : variant.name;
+}
+
+function variantOffer(
+  item: {
+    kind: CatalogKind;
+    name: string;
+    currency: string;
+    commercial_conditions: string;
+    updated_at: Date | string;
+  },
+  variant: {
+    id: string;
+    name: string;
+    public_label: string | null;
+    description: string;
+    price_amount: string | null;
+    visibility: 'public' | 'internal';
+    updated_at: Date | string;
+  },
+): CatalogOffer {
+  return {
+    offerRef: encodeCatalogOfferRef({ type: 'variant', id: variant.id }),
+    kind: item.kind,
+    name: publicVariantName(variant),
+    itemName: item.name,
+    description: variant.description,
+    currency: item.currency,
+    priceAmount: variant.price_amount,
+    commercialConditions: item.commercial_conditions,
+    updatedAt: latestIso(item.updated_at, variant.updated_at),
+  };
+}
+
+function itemOffer(item: CatalogItemRow): CatalogOffer {
+  return {
+    offerRef: encodeCatalogOfferRef({ type: 'item', id: item.id }),
+    kind: item.kind,
+    name: item.name,
+    itemName: item.name,
+    description: item.description,
+    currency: item.currency,
+    priceAmount: item.price_amount,
+    commercialConditions: item.commercial_conditions,
+    updatedAt: toIso(item.updated_at),
+  };
+}
+
+export async function searchCatalogRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  query: CatalogSearchQuery,
+): Promise<CatalogItemSummary[]> {
+  const itemsResult = await client.query<CatalogItemRow>(
+    `select i.id, i.kind, i.name, i.description, i.currency,
+            i.price_amount::text as price_amount, i.commercial_conditions, i.updated_at
+       from app.catalog_items i
+      where i.tenant_id = $1::uuid
+        and i.active = true
+        and i.visibility = 'public'
+        and ($2::text is null or i.kind = $2::text)
+        and (
+          $3::text = ''
+          or position(lower($3::text) in lower(i.name || ' ' || i.description || ' ' || i.commercial_conditions)) > 0
+          or exists (
+            select 1
+              from app.catalog_variants v
+             where v.tenant_id = i.tenant_id
+               and v.item_id = i.id
+               and v.active = true
+               and (
+                 v.visibility = 'public'
+                 or (v.visibility = 'internal' and v.public_label is not null and btrim(v.public_label) <> '')
+               )
+               and position(
+                 lower($3::text) in lower(coalesce(nullif(btrim(v.public_label), ''), v.name) || ' ' || v.description)
+               ) > 0
+          )
+        )
+      order by lower(i.name), i.id
+      limit 200`,
+    [tenantId, query.kind ?? null, query.query],
+  );
+
+  if (itemsResult.rows.length === 0) return [];
+
+  const itemIds = itemsResult.rows.map((row) => row.id);
+  const variantsResult = await client.query<CatalogVariantRow>(
+    `select id, item_id, name, public_label, description,
+            price_amount::text as price_amount, active, visibility, updated_at
+       from app.catalog_variants
+      where tenant_id = $1::uuid
+        and item_id = any($2::uuid[])
+      order by lower(coalesce(nullif(btrim(public_label), ''), name)), id`,
+    [tenantId, itemIds],
+  );
+
+  const variantsByItem = new Map<string, CatalogVariantRow[]>();
+  for (const variant of variantsResult.rows) {
+    const list = variantsByItem.get(variant.item_id) ?? [];
+    list.push(variant);
+    variantsByItem.set(variant.item_id, list);
+  }
+
+  const items: CatalogItemSummary[] = [];
+  for (const item of itemsResult.rows) {
+    const variants = variantsByItem.get(item.id) ?? [];
+    let offers: CatalogOffer[];
+
+    if (variants.length === 0) {
+      offers = [itemOffer(item)];
+    } else {
+      offers = variants.filter(isVariantEligible).map((variant) => variantOffer(item, variant));
+    }
+
+    // Un ítem con variantes no elegibles no se ofrece; nunca se usa el precio base
+    // como sustituto de una variante ausente o inactiva.
+    if (offers.length === 0) continue;
+
+    items.push({
+      kind: item.kind,
+      name: item.name,
+      description: item.description,
+      currency: item.currency,
+      commercialConditions: item.commercial_conditions,
+      updatedAt: toIso(item.updated_at),
+      offers,
+    });
+    if (items.length >= query.limit) break;
+  }
+
+  return items;
+}
+
+export async function getEligibleOfferRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  ref: CatalogOfferRef,
+): Promise<CatalogOffer | null> {
+  if (ref.type === 'item') {
+    const result = await client.query<CatalogItemRow>(
+      `select i.id, i.kind, i.name, i.description, i.currency,
+              i.price_amount::text as price_amount, i.commercial_conditions, i.updated_at
+         from app.catalog_items i
+        where i.tenant_id = $1::uuid
+          and i.id = $2::uuid
+          and i.active = true
+          and i.visibility = 'public'
+          and not exists (
+            select 1
+              from app.catalog_variants v
+             where v.tenant_id = i.tenant_id
+               and v.item_id = i.id
+          )`,
+      [tenantId, ref.id],
+    );
+    const item = result.rows[0];
+    return item ? itemOffer(item) : null;
+  }
+
+  const result = await client.query<VariantOfferRow>(
+    `select v.id, v.public_label, v.name, v.description,
+            v.price_amount::text as price_amount, v.active, v.visibility, v.updated_at,
+            i.kind, i.name as item_name, i.description as item_description,
+            i.currency, i.commercial_conditions, i.updated_at as item_updated_at
+       from app.catalog_variants v
+       join app.catalog_items i
+         on i.tenant_id = v.tenant_id
+        and i.id = v.item_id
+      where v.tenant_id = $1::uuid
+        and v.id = $2::uuid
+        and i.active = true
+        and i.visibility = 'public'
+        and v.active = true
+        and (
+          v.visibility = 'public'
+          or (v.visibility = 'internal' and v.public_label is not null and btrim(v.public_label) <> '')
+        )`,
+    [tenantId, ref.id],
+  );
+  const variant = result.rows[0];
+  if (!variant) return null;
+
+  return {
+    offerRef: encodeCatalogOfferRef({ type: 'variant', id: variant.id }),
+    kind: variant.kind,
+    name: publicVariantName(variant),
+    itemName: variant.item_name,
+    description: variant.description,
+    currency: variant.currency,
+    priceAmount: variant.price_amount,
+    commercialConditions: variant.commercial_conditions,
+    updatedAt: latestIso(variant.item_updated_at, variant.updated_at),
+  };
+}

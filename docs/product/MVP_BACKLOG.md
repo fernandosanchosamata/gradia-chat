@@ -75,6 +75,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A03 — Catálogo comercial básico y herramienta de consulta
 
 **Depende de:** BL-A01.  
+**Estado:** Pendiente de validación (migración M02, servicio de catálogo relacional con contrato público `searchCatalog`/`getOffer`, seed sintético de dos dominios y pruebas de aislamiento y precios implementados en local; backend actualizado y verificado en staging remoto con imagen `v3`, migración M02 y catálogo cargado; falta revisión del responsable y validación de efectos con BL-A05/A06; evidencia en `docs/development/HANDOFF.md` y `docs/operations/STAGING_A01.md`).
 **Resultado:** catálogo relacional genérico, separado del almacenamiento interno mediante un contrato de consulta.
 
 - Incorporar productos, servicios, nombre, descripción, precio, moneda, variantes, condiciones, estado y visibilidad.
@@ -385,7 +386,7 @@ Para cada entregable:
 |---|---|---|---|---|
 | BL-A01 | Fundamentos y acceso multitenant | P0 | Preparación previa (revisión aprobada) | Aceptado |
 | BL-A02 | Configuración persistente | P0 | A01 | Pendiente de validación |
-| BL-A03 | Catálogo y consulta | P0 | A01 | Pendiente |
+| BL-A03 | Catálogo y consulta | P0 | A01 | Pendiente de validación |
 | BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente |
 | BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente |
 | BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente |

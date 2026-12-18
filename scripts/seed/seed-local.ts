@@ -13,6 +13,232 @@ const ASSISTANT_BETA = 'a2222222-2222-4222-8222-222222222222';
 const CONNECTION_ALPHA = 'c1111111-1111-4111-8111-111111111111';
 const CONNECTION_BETA = 'c2222222-2222-4222-8222-222222222222';
 
+interface SyntheticCatalogItem {
+  id: string;
+  tenantId: string;
+  kind: 'product' | 'service';
+  name: string;
+  description: string;
+  priceAmount: string | null;
+  currency: string;
+  commercialConditions: string;
+  active: boolean;
+  visibility: 'public' | 'internal';
+}
+
+interface SyntheticCatalogVariant {
+  id: string;
+  tenantId: string;
+  itemId: string;
+  name: string;
+  publicLabel: string | null;
+  description: string;
+  priceAmount: string | null;
+  active: boolean;
+  visibility: 'public' | 'internal';
+}
+
+const syntheticCatalogItems: SyntheticCatalogItem[] = [
+  {
+    id: 'd1111111-1111-4111-8111-111111111101',
+    tenantId: TENANT_ALPHA,
+    kind: 'product',
+    name: 'Cuaderno ecológico A5',
+    description: 'Cuaderno sintético de tapa reciclada para pruebas locales.',
+    priceAmount: '12.5000',
+    currency: 'PEN',
+    commercialConditions: 'Precio sintético de prueba; no incluye envío ni descuentos.',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'd1111111-1111-4111-8111-111111111102',
+    tenantId: TENANT_ALPHA,
+    kind: 'service',
+    name: 'Plan de suministros de oficina',
+    description: 'Plan sintético de reposición mensual para oficina.',
+    priceAmount: '99.0000',
+    currency: 'PEN',
+    commercialConditions: 'Condiciones sintéticas de prueba; no conceden descuentos ni disponibilidad.',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'd1111111-1111-4111-8111-111111111103',
+    tenantId: TENANT_ALPHA,
+    kind: 'product',
+    name: 'Producto descontinuado de prueba',
+    description: 'Producto inactivo que no debe ofrecerse.',
+    priceAmount: '5.0000',
+    currency: 'PEN',
+    commercialConditions: 'Condición sintética de producto inactivo.',
+    active: false,
+    visibility: 'public',
+  },
+  {
+    id: 'd1111111-1111-4111-8111-111111111104',
+    tenantId: TENANT_ALPHA,
+    kind: 'service',
+    name: 'Servicio interno de prueba',
+    description: 'Servicio interno que no debe ofrecerse públicamente.',
+    priceAmount: '75.0000',
+    currency: 'PEN',
+    commercialConditions: 'Uso interno sintético.',
+    active: true,
+    visibility: 'internal',
+  },
+  {
+    id: 'd1111111-1111-4111-8111-111111111105',
+    tenantId: TENANT_ALPHA,
+    kind: 'product',
+    name: 'Muestra de papel reciclado',
+    description: 'Muestra sintética de papel reciclado para pruebas locales.',
+    priceAmount: '0.0000',
+    currency: 'PEN',
+    commercialConditions: 'Muestra sintética sin costo; el importe cero es un precio informado.',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'd2222222-2222-4222-8222-222222222201',
+    tenantId: TENANT_BETA,
+    kind: 'service',
+    name: 'Diseño de identidad visual',
+    description: 'Servicio sintético de identidad visual para pruebas locales.',
+    priceAmount: '500.0000',
+    currency: 'USD',
+    commercialConditions: 'Condiciones sintéticas de estudio; no incluyen impuestos ni descuentos.',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'd2222222-2222-4222-8222-222222222202',
+    tenantId: TENANT_BETA,
+    kind: 'product',
+    name: 'Plantilla de presentaciones',
+    description: 'Plantilla sintética editable para presentaciones.',
+    priceAmount: '25.0000',
+    currency: 'USD',
+    commercialConditions: 'Licencia sintética de prueba; no permite reventa.',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'd2222222-2222-4222-8222-222222222203',
+    tenantId: TENANT_BETA,
+    kind: 'service',
+    name: 'Servicio interno de estudio',
+    description: 'Servicio interno que no debe ofrecerse públicamente.',
+    priceAmount: '900.0000',
+    currency: 'USD',
+    commercialConditions: 'Uso interno sintético.',
+    active: true,
+    visibility: 'internal',
+  },
+];
+
+const syntheticCatalogVariants: SyntheticCatalogVariant[] = [
+  {
+    id: 'e1111111-1111-4111-8111-111111111201',
+    tenantId: TENANT_ALPHA,
+    itemId: 'd1111111-1111-4111-8111-111111111102',
+    name: 'Básico',
+    publicLabel: 'Plan Básico',
+    description: 'Incluye papelería esencial sintética.',
+    priceAmount: '49.0000',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'e1111111-1111-4111-8111-111111111202',
+    tenantId: TENANT_ALPHA,
+    itemId: 'd1111111-1111-4111-8111-111111111102',
+    name: 'Ampliado',
+    publicLabel: 'Plan Ampliado',
+    description: 'Incluye papelería y cuadernos sintéticos.',
+    priceAmount: '89.0000',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'e1111111-1111-4111-8111-111111111203',
+    tenantId: TENANT_ALPHA,
+    itemId: 'd1111111-1111-4111-8111-111111111102',
+    name: 'Plan interno especializado',
+    publicLabel: 'Plan Especializado',
+    description: 'Proyección pública de un plan interno sintético.',
+    priceAmount: '129.0000',
+    active: true,
+    visibility: 'internal',
+  },
+  {
+    id: 'e1111111-1111-4111-8111-111111111204',
+    tenantId: TENANT_ALPHA,
+    itemId: 'd1111111-1111-4111-8111-111111111102',
+    name: 'Plan Descontinuado',
+    publicLabel: 'Plan Descontinuado',
+    description: 'Variante inactiva de prueba.',
+    priceAmount: '39.0000',
+    active: false,
+    visibility: 'public',
+  },
+  {
+    id: 'e1111111-1111-4111-8111-111111111205',
+    tenantId: TENANT_ALPHA,
+    itemId: 'd1111111-1111-4111-8111-111111111102',
+    name: 'Plan a medida',
+    publicLabel: 'Plan a Medida',
+    description: 'Precio sintético pendiente de cotización.',
+    priceAmount: null,
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'e1111111-1111-4111-8111-111111111206',
+    tenantId: TENANT_ALPHA,
+    itemId: 'd1111111-1111-4111-8111-111111111102',
+    name: 'Borrador interno sin proyección',
+    publicLabel: null,
+    description: 'No debe ofrecerse.',
+    priceAmount: '10.0000',
+    active: true,
+    visibility: 'internal',
+  },
+  {
+    id: 'e2222222-2222-4222-8222-222222222301',
+    tenantId: TENANT_BETA,
+    itemId: 'd2222222-2222-4222-8222-222222222201',
+    name: 'Esencial',
+    publicLabel: 'Esencial',
+    description: 'Paquete sintético esencial.',
+    priceAmount: '350.0000',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'e2222222-2222-4222-8222-222222222302',
+    tenantId: TENANT_BETA,
+    itemId: 'd2222222-2222-4222-8222-222222222201',
+    name: 'Integral',
+    publicLabel: 'Integral',
+    description: 'Paquete sintético integral.',
+    priceAmount: '750.0000',
+    active: true,
+    visibility: 'public',
+  },
+  {
+    id: 'e2222222-2222-4222-8222-222222222303',
+    tenantId: TENANT_BETA,
+    itemId: 'd2222222-2222-4222-8222-222222222201',
+    name: 'Integral legado',
+    publicLabel: 'Integral legado',
+    description: 'Variante inactiva de prueba.',
+    priceAmount: '200.0000',
+    active: false,
+    visibility: 'public',
+  },
+];
+
 const syntheticUsers = [
   { email: 'admin.alpha@gradia.test', tenantId: TENANT_ALPHA, role: 'admin' as const },
   { email: 'operator.alpha@gradia.test', tenantId: TENANT_ALPHA, role: 'operator' as const },
@@ -191,6 +417,66 @@ async function seedDatabase(userIds: Map<string, string>): Promise<void> {
       [ASSISTANT_ALPHA, TENANT_ALPHA, ASSISTANT_BETA, TENANT_BETA],
     );
 
+    for (const item of syntheticCatalogItems) {
+      await client.query(
+        `insert into app.catalog_items (
+           id, tenant_id, kind, name, description, price_amount, currency,
+           commercial_conditions, active, visibility
+         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         on conflict (id) do update set
+           tenant_id = excluded.tenant_id,
+           kind = excluded.kind,
+           name = excluded.name,
+           description = excluded.description,
+           price_amount = excluded.price_amount,
+           currency = excluded.currency,
+           commercial_conditions = excluded.commercial_conditions,
+           active = excluded.active,
+           visibility = excluded.visibility`,
+        [
+          item.id,
+          item.tenantId,
+          item.kind,
+          item.name,
+          item.description,
+          item.priceAmount,
+          item.currency,
+          item.commercialConditions,
+          item.active,
+          item.visibility,
+        ],
+      );
+    }
+
+    for (const variant of syntheticCatalogVariants) {
+      await client.query(
+        `insert into app.catalog_variants (
+           id, tenant_id, item_id, name, public_label, description, price_amount,
+           active, visibility
+         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         on conflict (id) do update set
+           tenant_id = excluded.tenant_id,
+           item_id = excluded.item_id,
+           name = excluded.name,
+           public_label = excluded.public_label,
+           description = excluded.description,
+           price_amount = excluded.price_amount,
+           active = excluded.active,
+           visibility = excluded.visibility`,
+        [
+          variant.id,
+          variant.tenantId,
+          variant.itemId,
+          variant.name,
+          variant.publicLabel,
+          variant.description,
+          variant.priceAmount,
+          variant.active,
+          variant.visibility,
+        ],
+      );
+    }
+
     await client.query(
       `insert into app.channel_connections (
          id, tenant_id, assistant_id, channel, provider,
@@ -254,7 +540,7 @@ async function seedDatabase(userIds: Map<string, string>): Promise<void> {
 
     await client.query('commit');
     console.log(
-      `Seed sintético aplicado: 2 negocios, ${syntheticUsers.length} miembros, 1 platform_admin, 2 asistentes y 2 conexiones deshabilitadas`,
+      `Seed sintético aplicado: 2 negocios, ${syntheticUsers.length} miembros, 1 platform_admin, 2 asistentes, 2 conexiones deshabilitadas, ${syntheticCatalogItems.length} ítems de catálogo y ${syntheticCatalogVariants.length} variantes`,
     );
   } catch (error) {
     await client.query('rollback').catch(() => undefined);

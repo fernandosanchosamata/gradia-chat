@@ -12,7 +12,7 @@
 | Supabase proyecto | `gradia-chat-staging` · ref `eqjnmaaeraudnkxfcqoi` · región `us-east-2` | Organización `Gradia labs` (plan Free). URL pública: `https://eqjnmaaeraudnkxfcqoi.supabase.co`. Proyecto separado de `senses-smoke`. |
 | PostgreSQL remoto | Session Pooler `aws-1-us-east-2.pooler.supabase.com:5432` | TLS `verify-full`; CA pública en `apps/backend/certs/prod-ca-2021.crt` (SHA-256 `700723581420DD1AC98FD7E9AC529F0EF210EADCAF87FC868A3AD7D114C2F3B7`). Usuarios de pooler: `postgres.<ref>` para migración/seed y `gradia_runtime.<ref>` para runtime. |
 | GCP proyecto | `gradia-chat-staging` | Cuenta de facturación existente del responsable vinculada; APIs de Cloud Run, Artifact Registry y Secret Manager habilitadas. |
-| Artifact Registry | `us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v2` | Imagen actual del backend (A02); `v1` corresponde al despliegue inicial de A01. Construida con `apps/backend/Dockerfile`. |
+| Artifact Registry | `us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v3` | Imagen actual del backend (A03); `v1` y `v2` corresponden a A01 y A02. Construida con `apps/backend/Dockerfile`. |
 | Cloud Run | `gradia-chat-backend` · `https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app` | Región `us-east5`; 1 vCPU, 512 MiB, min 0, max 2, concurrencia 5, timeout 120 s, `--allow-unauthenticated` (la API exige JWT en rutas privadas). |
 | Service Account | `gradia-chat-run@gradia-chat-staging.iam.gserviceaccount.com` | Usada por Cloud Run; permisos `artifactregistry.reader` y `secretmanager.secretAccessor` sobre `database-url`. |
 | Secret Manager | `database-url` (versión activa `latest`) | Contiene `DATABASE_URL` del rol `gradia_runtime`; no se documenta su valor. |
@@ -40,14 +40,14 @@ El backend usa en Cloud Run las variables públicas `NODE_ENV=production`, `HOST
    `migrate:local` aplica M01 con checksum/ledger y Advisory Lock; `seed:local` es idempotente y crea los cinco usuarios sintéticos de Auth y los dos negocios sintéticos.
 2. **Imagen del backend:**
    ```powershell
-   docker build -f apps/backend/Dockerfile -t us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v2 .
-   docker push us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v2
+   docker build -f apps/backend/Dockerfile -t us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v3 .
+   docker push us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v3
    ```
    El Dockerfile usa Node 24, build multi-stage, usuario `node`, `npm ci` con lockfile del workspace y hornea el certificado público de CA. `.env*` está excluido del contexto por `.dockerignore`.
 3. **Cloud Run:**
    ```powershell
    gcloud run deploy gradia-chat-backend `
-     --image us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v2 `
+     --image us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v3 `
      --region us-east5 --platform managed --allow-unauthenticated `
      --service-account gradia-chat-run@gradia-chat-staging.iam.gserviceaccount.com `
      --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 `
@@ -82,6 +82,16 @@ Se actualizó el backend de staging sin crear recursos nuevos:
   - la configuración y activación originales se restauraron al finalizar la verificación.
 - El frontend de Cloudflare Pages no cambió: sigue mostrando la UI mínima de A01; BL-A02 no incluye formularios (C02). Health del backend `200` y frontend `200`.
 
+## Actualización BL-A03 (2026-12-17)
+
+Se actualizó el backend de staging con el catálogo y la migración M02, sin crear recursos nuevos:
+
+- Migración aplicada con `$env:GRADIA_ENV_FILE = '.env.staging.local'; npm run migrate:local`: `20261217000003_m02_catalog.sql`; el ledger remoto contiene M01, A02 y M02. Seed sintético remoto ejecutado con `npm run seed:local`: 8 ítems y 9 variantes (Alfa 5/6 en PEN, Beta 3/3 en USD).
+- Imagen `backend:v3` publicada y desplegada en Cloud Run, revisión `gradia-chat-backend-00005-7l8` (misma configuración y secreto `database-url`).
+- Verificación remota del contrato de catálogo usando la misma configuración TLS y rol runtime contra Supabase staging: `searchCatalog` devuelve solo ítems activos/públicos (Cuaderno ecológico A5, Muestra de papel reciclado, Plan de suministros de oficina), variantes con precios propios (`Plan Básico` 49.0000 PEN, `Plan Ampliado` 89.0000 PEN, `Plan Especializado` 129.0000 PEN con `public_label`, `Plan a Medida` con precio `null` sin fallback al base), Beta devuelve su catálogo en USD sin mezclar ítems, `getOffer` de variante/ítem Alpha funciona, referencias cruzadas Beta→Alpha y variante interna sin `public_label` devuelven `not_found`, y el payload no contiene UUIDs crudos, `visibility`, `tenantId` ni el nombre administrativo de la variante interna.
+- Verificación HTTP/API posterior: A01 (auth, roles, aislamiento y `403` de superadmin/operador) y A02 (PUT/activación/restauración) siguieron pasando; frontend Pages `200` sin cambios (sin UI de catálogo en A03).
+- Observación: la primera petición `/health` inmediatamente posterior al despliegue devolvió `503` con código `28P01`; seis reintentos posteriores y todas las verificaciones A01/A02/A03 devolvieron `200`. No se repitió el error en las ejecuciones siguientes.
+
 ## Verificación ejecutada
 
 - `GET /health` del backend: `200 {"status":"ok"}`.
@@ -102,5 +112,5 @@ Se actualizó el backend de staging sin crear recursos nuevos:
 
 - Datos y cuentas exclusivamente sintéticos; no hay tráfico real ni Zernio/WhatsApp conectado.
 - No se ejecutó E2E con navegador real (solo verificación HTTP/API y build del frontend); no se probó carga, caos ni concurrencia distribuida.
-- Supabase: plan Free del proyecto staging. GCP: cuenta de facturación del responsable vinculada al proyecto `gradia-chat-staging`; Cloud Run escala a cero con máximo 2 instancias y Artifact Registry conserva las imágenes `v1` (A01) y `v2` (A02). **No se configuraron alertas de presupuesto en esta sesión**; revisar consumo en la consola antes de agregar más servicios.
+- Supabase: plan Free del proyecto staging. GCP: cuenta de facturación del responsable vinculada al proyecto `gradia-chat-staging`; Cloud Run escala a cero con máximo 2 instancias y Artifact Registry conserva las imágenes `v1` (A01), `v2` (A02) y `v3` (A03). **No se configuraron alertas de presupuesto en esta sesión**; revisar consumo en la consola antes de agregar más servicios.
 - No borrar ni modificar los recursos remotos sin autorización del responsable. `mastra-whatsapp-poc` y sus recursos no se modificaron.
