@@ -2,7 +2,7 @@
 
 CRM conversacional multitenant con un asistente de IA para WhatsApp (MVP de Gradia Labs).
 
-> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01 Aceptado** por el responsable; implementación local y staging remoto sintético verificado: frontend en https://gradia-chat-web.pages.dev y API en https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app. **D-01 aprobada como M2** para el historial efectivo. **BL-A02** está implementado en local y su backend desplegado/verificado en staging (sin UI nueva; el frontend mantiene la vista mínima de A01), pendiente de validar sus efectos con A05/A06/A08. **BL-A03** está implementado en local y su backend desplegado/verificado en staging (imagen `v3`, migración M02 y catálogo sintético de dos dominios cargado); sigue **Pendiente de validación** por revisión y por sus efectos con A05/A06. **BL-A04** está autorizado pero no iniciado: requiere cerrar D-05 (embeddings, fragmentación y vigencia) antes de implementar la recuperación semántica. No hay datos reales ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md), decisiones en [`docs/decisions/`](docs/decisions/) y recursos/procedimiento de staging en [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md).
+> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01 Aceptado** por el responsable; implementación local y staging remoto sintético verificado: frontend en https://gradia-chat-web.pages.dev y API en https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app. **D-01 aprobada como M2** para el historial efectivo. **BL-A02**, **BL-A03** y **BL-A04** están implementados en local y sus backends desplegados/verificados en staging (imagen `v4`; sin UI nueva, el frontend mantiene la vista mínima de A01), pendientes de validar sus efectos con A05/A06/A08. **BL-A04** usa embeddings deterministas locales autorizados sin costo; D-05 real de proveedor/modelo/dimensión y la calibración semántica quedan pendientes antes de A09/piloto. **BL-A05** está autorizado y en desarrollo local. No hay datos reales ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md), decisiones en [`docs/decisions/`](docs/decisions/) y recursos/procedimiento de staging en [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md).
 
 ## Documentación
 
@@ -62,10 +62,12 @@ npm test                   # unitarias y contrato (deterministas, sin costo)
 npm run test:integration   # integración/seguridad local + spike VAL-04
 npm run test:val04         # solo spike T03/VAL-04
 npm run migrate:local      # migración local con ledger y advisory lock
-npm run seed:local         # seed sintético idempotente
+npm run provision:vectors  # provisiona el índice PgVector nativo de conocimiento (M03)
+npm run seed:local         # seed sintético idempotente (negocios, catálogo y documentos)
+npm run index:local        # procesa trabajos index_document con embeddings locales sin costo
 ```
 
-Las pruebas de integración y el spike requieren la pila local y `.env.local`. El spike VAL-04 usa PostgreSQL, Mastra Memory/PostgresStore reales en un esquema aislado, y modelo LLM y canal falsos deterministas: **no realiza llamadas pagadas a proveedores**.
+Las pruebas de integración y el spike requieren la pila local y `.env.local`. El spike VAL-04 usa PostgreSQL, Mastra Memory/PostgresStore reales en un esquema aislado, y modelo LLM y canal falsos deterministas: **no realiza llamadas pagadas a proveedores**. BL-A04 usa embeddings deterministas locales (`deterministic-local-v1`, 1536 dimensiones) para desarrollo/pruebas; el proveedor/modelo/dimensión reales quedan pendientes de D-05 antes de A09/piloto.
 
 ## Staging sintético
 
@@ -81,4 +83,4 @@ El entorno desplegado de BL-A01 usa recursos propios y separados del laboratorio
 
 ## Próximos pasos
 
-Revisar y validar BL-A02 y BL-A03 en local/staging; la validación de efectos de A02 y A03 se completará al integrarse con BL-A05/A06/A08. D-01 ya está aprobada como M2; la coordinación de exclusión de Working Memory queda pendiente antes de A05/A07/A08. BL-A04 está autorizado pero requiere cerrar D-05 (proveedor/modelo/dimensión de embeddings, fragmentación y vigencia) antes de implementar la recuperación semántica. No provisionar recursos nuevos sin autorización explícita.
+Revisar y validar BL-A02, BL-A03 y BL-A04 en local/staging; la validación de efectos de A02/A03/A04 se completará al integrarse con BL-A05/A06/A08. D-01 ya está aprobada como M2; la coordinación de exclusión de Working Memory queda pendiente antes de A05/A07/A08. D-05 está autorizada parcialmente con embeddings deterministas locales sin costo para A04; el proveedor/modelo/dimensión reales quedan pendientes antes de A09/piloto. No iniciar BL-A05 ni provisionar recursos nuevos sin autorización explícita.

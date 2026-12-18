@@ -89,6 +89,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A04 — Base de conocimiento y RAG
 
 **Depende de:** BL-A01.  
+**Estado:** Pendiente de validación (documentos textuales, fragmentación, índice nativo PgVector 1536, embeddings deterministas locales autorizados sin costo, trabajos `index_document`, revalidación por revisión/estado, aislamiento y pruebas de fallos implementados en local; backend actualizado y verificado en staging remoto con imagen `v4`, M03, provisión PgVector, seed e indexación; D-05 real de proveedor/modelo/dimensión y calidad semántica pendientes; revisión del responsable pendiente; evidencia en `docs/development/HANDOFF.md`, `docs/operations/STAGING_A01.md` y `docs/decisions/D-05-embeddings-locales-a04.md`).
 **Resultado:** conocimiento textual recuperable semánticamente, separado por negocio.
 
 - Registrar documentos independientes con título, un solo contenido textual y estado. Las preguntas frecuentes pueden incluirse en el mismo texto.
@@ -387,7 +388,7 @@ Para cada entregable:
 | BL-A01 | Fundamentos y acceso multitenant | P0 | Preparación previa (revisión aprobada) | Aceptado |
 | BL-A02 | Configuración persistente | P0 | A01 | Pendiente de validación |
 | BL-A03 | Catálogo y consulta | P0 | A01 | Pendiente de validación |
-| BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente |
+| BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente de validación |
 | BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente |
 | BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente |
 | BL-A07 | Historial y bandeja mínima | P0 | A01, A05, A06 | Pendiente |

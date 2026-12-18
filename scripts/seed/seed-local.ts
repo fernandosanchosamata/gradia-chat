@@ -239,6 +239,57 @@ const syntheticCatalogVariants: SyntheticCatalogVariant[] = [
   },
 ];
 
+interface SyntheticKnowledgeDocument {
+  id: string;
+  tenantId: string;
+  title: string;
+  content: string;
+  active: boolean;
+}
+
+const syntheticKnowledgeDocuments: SyntheticKnowledgeDocument[] = [
+  {
+    id: 'f1111111-1111-4111-8111-111111111101',
+    tenantId: TENANT_ALPHA,
+    title: 'Horario y atención',
+    content:
+      '## Horario de atención\nAtendemos de lunes a viernes de 9:00 a 18:00 y sábados de 9:00 a 13:00.\n\n## Preguntas frecuentes\n¿Atienden los sábados? Sí, de 9:00 a 13:00.\n¿Puedo escribir fuera de horario? Sí, responderemos en el siguiente horario de atención.',
+    active: true,
+  },
+  {
+    id: 'f1111111-1111-4111-8111-111111111102',
+    tenantId: TENANT_ALPHA,
+    title: 'Envíos y entregas',
+    content:
+      '## Envíos a domicilio\nLos pedidos se entregan en un plazo de 24 horas hábiles en la ciudad.\n\n## Preguntas frecuentes\n¿Cuánto tarda un envío? El envío a domicilio se entrega en 24 horas hábiles.\n¿Hacen envíos fuera de la ciudad? Consulta disponibilidad con atención humana.',
+    active: true,
+  },
+  {
+    id: 'f1111111-1111-4111-8111-111111111103',
+    tenantId: TENANT_ALPHA,
+    title: 'Promoción antigua',
+    content:
+      'Promoción antigua inactiva con 50% de descuento solo para pruebas. Este documento no debe recuperarse.',
+    active: false,
+  },
+  {
+    id: 'f2222222-2222-4222-8222-222222222201',
+    tenantId: TENANT_BETA,
+    title: 'Design process',
+    content:
+      '## Design process\nWe begin with a discovery interview, then a concept workshop and a visual identity proposal.\n\n## Frequently asked questions\nHow long does the process take? The visual identity process takes four weeks.\nWhat does the proposal include? It includes a logo, color palette and basic brand guide.',
+    active: true,
+  },
+  {
+    id: 'f2222222-2222-4222-8222-222222222202',
+    tenantId: TENANT_BETA,
+    title: 'Studio conditions',
+    content:
+      '## Studio hours\nWe work Monday to Thursday from 10:00 to 17:00.\n\n## Revisions\nEach proposal includes two revision rounds.',
+    active: true,
+  },
+];
+
 const syntheticUsers = [
   { email: 'admin.alpha@gradia.test', tenantId: TENANT_ALPHA, role: 'admin' as const },
   { email: 'operator.alpha@gradia.test', tenantId: TENANT_ALPHA, role: 'operator' as const },
@@ -477,6 +528,33 @@ async function seedDatabase(userIds: Map<string, string>): Promise<void> {
       );
     }
 
+    for (const document of syntheticKnowledgeDocuments) {
+      await client.query(
+        `insert into app.knowledge_documents (
+           id, tenant_id, title, content, active, content_revision, indexed_revision,
+           index_status, indexed_at, index_error_code
+         ) values ($1, $2, $3, $4, $5, 1, null, $6, null, null)
+         on conflict (id) do nothing`,
+        [
+          document.id,
+          document.tenantId,
+          document.title,
+          document.content,
+          document.active,
+          document.active ? 'pending' : 'inactive',
+        ],
+      );
+      if (document.active) {
+        await client.query(
+          `insert into app.jobs (
+             tenant_id, kind, dedupe_key, document_id, document_revision, status
+           ) values ($1, 'index_document', $2, $3, 1, 'pending')
+           on conflict (tenant_id, dedupe_key) do nothing`,
+          [document.tenantId, `index_document:${document.id}:1`, document.id],
+        );
+      }
+    }
+
     await client.query(
       `insert into app.channel_connections (
          id, tenant_id, assistant_id, channel, provider,
@@ -540,7 +618,7 @@ async function seedDatabase(userIds: Map<string, string>): Promise<void> {
 
     await client.query('commit');
     console.log(
-      `Seed sintético aplicado: 2 negocios, ${syntheticUsers.length} miembros, 1 platform_admin, 2 asistentes, 2 conexiones deshabilitadas, ${syntheticCatalogItems.length} ítems de catálogo y ${syntheticCatalogVariants.length} variantes`,
+      `Seed sintético aplicado: 2 negocios, ${syntheticUsers.length} miembros, 1 platform_admin, 2 asistentes, 2 conexiones deshabilitadas, ${syntheticCatalogItems.length} ítems de catálogo, ${syntheticCatalogVariants.length} variantes y ${syntheticKnowledgeDocuments.length} documentos de conocimiento (${syntheticKnowledgeDocuments.filter((document) => document.active).length} activos)`,
     );
   } catch (error) {
     await client.query('rollback').catch(() => undefined);
