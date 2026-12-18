@@ -2,7 +2,7 @@
 
 CRM conversacional multitenant con un asistente de IA para WhatsApp (MVP de Gradia Labs).
 
-> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01 Aceptado** por el responsable; implementación local y staging remoto sintético verificado: frontend en https://gradia-chat-web.pages.dev y API en https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app. **D-01 aprobada como M2** para el historial efectivo. **BL-A02**, **BL-A03** y **BL-A04** están implementados en local y sus backends desplegados/verificados en staging (imagen `v4`; sin UI nueva, el frontend mantiene la vista mínima de A01), pendientes de validar sus efectos con A05/A06/A08. **BL-A04** usa embeddings deterministas locales autorizados sin costo; D-05 real de proveedor/modelo/dimensión y la calibración semántica quedan pendientes antes de A09/piloto. **BL-A05** está autorizado y en desarrollo local. No hay datos reales ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md), decisiones en [`docs/decisions/`](docs/decisions/) y recursos/procedimiento de staging en [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md).
+> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01 Aceptado** por el responsable; implementación local y staging remoto sintético verificado: frontend en https://gradia-chat-web.pages.dev y API en https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app. **D-01 aprobada como M2** para el historial efectivo e implementada en A05 local. **BL-A02**, **BL-A03** y **BL-A04** están implementados en local y sus backends desplegados/verificados en staging (imagen `v4`; sin UI nueva, el frontend mantiene la vista mínima de A01), pendientes de validar sus efectos con A05/A06/A08. **BL-A04** usa embeddings deterministas locales autorizados sin costo; D-05 real de proveedor/modelo/dimensión y calibración semántica quedan pendientes antes de A09/piloto. **BL-A05** está implementado en local con Mastra Agent/Structured Output/Memory/PostgresStore, M2, M04, integración con configuración/catálogo/conocimiento y guardas, usando modelos deterministas locales sin costo; sigue **Pendiente de validación** por revisión, staging, LLM real y Evals. **BL-A06 no se ha iniciado.** No hay datos reales ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md), decisiones en [`docs/decisions/`](docs/decisions/) y recursos/procedimiento de staging en [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md).
 
 ## Documentación
 
@@ -63,11 +63,12 @@ npm run test:integration   # integración/seguridad local + spike VAL-04
 npm run test:val04         # solo spike T03/VAL-04
 npm run migrate:local      # migración local con ledger y advisory lock
 npm run provision:vectors  # provisiona el índice PgVector nativo de conocimiento (M03)
+npm run provision:memory   # provisiona las tablas nativas de Mastra Memory (M04)
 npm run seed:local         # seed sintético idempotente (negocios, catálogo y documentos)
 npm run index:local        # procesa trabajos index_document con embeddings locales sin costo
 ```
 
-Las pruebas de integración y el spike requieren la pila local y `.env.local`. El spike VAL-04 usa PostgreSQL, Mastra Memory/PostgresStore reales en un esquema aislado, y modelo LLM y canal falsos deterministas: **no realiza llamadas pagadas a proveedores**. BL-A04 usa embeddings deterministas locales (`deterministic-local-v1`, 1536 dimensiones) para desarrollo/pruebas; el proveedor/modelo/dimensión reales quedan pendientes de D-05 antes de A09/piloto.
+Las pruebas de integración y el spike requieren la pila local y `.env.local`. El spike VAL-04 usa PostgreSQL, Mastra Memory/PostgresStore reales en un esquema aislado, y modelo LLM y canal falsos deterministas: **no realiza llamadas pagadas a proveedores**. BL-A04 usa embeddings deterministas locales (`deterministic-local-v1`, 1536 dimensiones) para desarrollo/pruebas; BL-A05 usa modelos de agente deterministas locales (`MastraLanguageModelV2Mock`) sobre Mastra Agent/Structured Output/Memory reales. El proveedor LLM y los embeddings reales quedan pendientes de autorización/Evals antes de A09/piloto.
 
 ## Staging sintético
 
@@ -83,4 +84,4 @@ El entorno desplegado de BL-A01 usa recursos propios y separados del laboratorio
 
 ## Próximos pasos
 
-Revisar y validar BL-A02, BL-A03 y BL-A04 en local/staging; la validación de efectos de A02/A03/A04 se completará al integrarse con BL-A05/A06/A08. D-01 ya está aprobada como M2; la coordinación de exclusión de Working Memory queda pendiente antes de A05/A07/A08. D-05 está autorizada parcialmente con embeddings deterministas locales sin costo para A04; el proveedor/modelo/dimensión reales quedan pendientes antes de A09/piloto. No iniciar BL-A05 ni provisionar recursos nuevos sin autorización explícita.
+Revisar y validar BL-A05 en local y BL-A02–A04 en staging; las validaciones de efectos se completarán al integrarse con A06/A07/A08. D-01 implementada en A05 local con M2; la prueba multi-proceso/fencing de Working Memory queda pendiente antes de A08. D-05 está autorizada parcialmente con embeddings deterministas locales sin costo para A04; el proveedor/modelo/dimensión reales quedan pendientes antes de A09/piloto. No iniciar BL-A06 ni provisionar recursos nuevos sin autorización explícita.

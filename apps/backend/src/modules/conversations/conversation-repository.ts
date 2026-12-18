@@ -1,0 +1,598 @@
+import { randomUUID } from 'node:crypto';
+import type pg from 'pg';
+import type { EffectiveHistoryMessage } from './conversation-contracts.js';
+
+export interface ConnectionRow {
+  id: string;
+  assistantId: string;
+  configRevision: string;
+  status: string;
+}
+
+export interface ContactRow {
+  id: string;
+  tenantId: string;
+  connectionId: string;
+  externalContactKey: string;
+}
+
+export interface ConversationRow {
+  id: string;
+  tenantId: string;
+  connectionId: string;
+  contactId: string;
+  assistantId: string;
+  threadId: string;
+  resourceId: string;
+  nextMessageSeq: string;
+  attentionEpoch: string;
+  mode: 'automatic' | 'manual';
+  followupStatus: 'open' | 'pending' | 'closed';
+  protectedSuspension: boolean;
+}
+
+interface MessageRow {
+  id: string;
+  seq: string;
+  direction: 'inbound' | 'outbound';
+  origin: 'customer' | 'assistant' | 'operator' | 'system';
+  body: string | null;
+  operator_user_id: string | null;
+  delivery_status: string;
+}
+
+export interface TurnContextRow {
+  turnId: string;
+  tenantId: string;
+  processingFence: string;
+  attemptCount: number;
+  conversationId: string;
+  connectionId: string;
+  contactId: string;
+  assistantId: string;
+  threadId: string;
+  resourceId: string;
+  inboundMessageId: string;
+  inboundSeq: string;
+  inboundText: string;
+  conversationMode: 'automatic' | 'manual';
+  protectedSuspension: boolean;
+  attentionEpoch: string;
+  activationEpoch: string;
+  configRevision: string;
+  assistantEnabled: boolean;
+  assistantConfigRevision: string;
+  assistantActivationEpoch: string;
+  connectionRevision: string;
+}
+
+function toIsoString(value: Date | string | null): string | null {
+  if (value === null) return null;
+  return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+export async function getConnectionForTenantRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+): Promise<ConnectionRow | null> {
+  const result = await client.query<{
+    id: string;
+    assistant_id: string;
+    config_revision: string;
+    status: string;
+  }>(
+    `select id, assistant_id, config_revision, status
+       from app.channel_connections
+      where tenant_id = $1::uuid
+      order by created_at, id
+      limit 1`,
+    [tenantId],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    assistantId: row.assistant_id,
+    configRevision: String(row.config_revision),
+    status: row.status,
+  };
+}
+
+export async function getOrCreateContactRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  connectionId: string,
+  externalContactKey: string,
+): Promise<ContactRow> {
+  const existing = await client.query<{
+    id: string;
+    tenant_id: string;
+    connection_id: string;
+    external_contact_key: string;
+  }>(
+    `select id, tenant_id, connection_id, external_contact_key
+       from app.contacts
+      where tenant_id = $1::uuid
+        and connection_id = $2::uuid
+        and external_contact_key = $3`,
+    [tenantId, connectionId, externalContactKey],
+  );
+  if (existing.rows[0]) {
+    const row = existing.rows[0];
+    await client.query(
+      `update app.contacts
+          set last_interaction_at = now()
+        where tenant_id = $1::uuid and id = $2::uuid`,
+      [tenantId, row.id],
+    );
+    return {
+      id: row.id,
+      tenantId: row.tenant_id,
+      connectionId: row.connection_id,
+      externalContactKey: row.external_contact_key,
+    };
+  }
+
+  const inserted = await client.query<{
+    id: string;
+    tenant_id: string;
+    connection_id: string;
+    external_contact_key: string;
+  }>(
+    `insert into app.contacts (tenant_id, connection_id, external_contact_key)
+     values ($1::uuid, $2::uuid, $3)
+     returning id, tenant_id, connection_id, external_contact_key`,
+    [tenantId, connectionId, externalContactKey],
+  );
+  const row = inserted.rows[0];
+  if (!row) throw new Error('No se pudo crear el contacto');
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    connectionId: row.connection_id,
+    externalContactKey: row.external_contact_key,
+  };
+}
+
+export async function getOrCreateConversationRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  connectionId: string,
+  contactId: string,
+  assistantId: string,
+): Promise<ConversationRow> {
+  const mapRow = (row: {
+    id: string;
+    tenant_id: string;
+    connection_id: string;
+    contact_id: string;
+    assistant_id: string;
+    mastra_thread_id: string;
+    mastra_resource_id: string;
+    next_message_seq: string;
+    attention_epoch: string;
+    mode: 'automatic' | 'manual';
+    followup_status: 'open' | 'pending' | 'closed';
+    protected_suspension: boolean;
+  }): ConversationRow => ({
+    id: row.id,
+    tenantId: row.tenant_id,
+    connectionId: row.connection_id,
+    contactId: row.contact_id,
+    assistantId: row.assistant_id,
+    threadId: row.mastra_thread_id,
+    resourceId: row.mastra_resource_id,
+    nextMessageSeq: String(row.next_message_seq),
+    attentionEpoch: String(row.attention_epoch),
+    mode: row.mode,
+    followupStatus: row.followup_status,
+    protectedSuspension: row.protected_suspension,
+  });
+
+  const existing = await client.query<{
+    id: string;
+    tenant_id: string;
+    connection_id: string;
+    contact_id: string;
+    assistant_id: string;
+    mastra_thread_id: string;
+    mastra_resource_id: string;
+    next_message_seq: string;
+    attention_epoch: string;
+    mode: 'automatic' | 'manual';
+    followup_status: 'open' | 'pending' | 'closed';
+    protected_suspension: boolean;
+  }>(
+    `select id, tenant_id, connection_id, contact_id, assistant_id,
+            mastra_thread_id, mastra_resource_id, next_message_seq,
+            attention_epoch, mode, followup_status, protected_suspension
+       from app.conversations
+      where tenant_id = $1::uuid
+        and connection_id = $2::uuid
+        and contact_id = $3::uuid`,
+    [tenantId, connectionId, contactId],
+  );
+  if (existing.rows[0]) return mapRow(existing.rows[0]);
+
+  const conversationId = randomUUID();
+  const threadId = `tenant:${tenantId}:conversation:${conversationId}`;
+  const resourceId = `tenant:${tenantId}:contact:${contactId}`;
+  const inserted = await client.query<{
+    id: string;
+    tenant_id: string;
+    connection_id: string;
+    contact_id: string;
+    assistant_id: string;
+    mastra_thread_id: string;
+    mastra_resource_id: string;
+    next_message_seq: string;
+    attention_epoch: string;
+    mode: 'automatic' | 'manual';
+    followup_status: 'open' | 'pending' | 'closed';
+    protected_suspension: boolean;
+  }>(
+    `insert into app.conversations (
+       id, tenant_id, connection_id, contact_id, assistant_id,
+       mastra_thread_id, mastra_resource_id
+     ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7)
+     returning id, tenant_id, connection_id, contact_id, assistant_id,
+               mastra_thread_id, mastra_resource_id, next_message_seq,
+               attention_epoch, mode, followup_status, protected_suspension`,
+    [conversationId, tenantId, connectionId, contactId, assistantId, threadId, resourceId],
+  );
+  const row = inserted.rows[0];
+  if (!row) throw new Error('No se pudo crear la conversación');
+  return mapRow(row);
+}
+
+export async function findInboundByProviderMessageRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  connectionId: string,
+  providerMessageId: string,
+): Promise<{ messageId: string; conversationId: string; turnId: string } | null> {
+  const result = await client.query<{
+    message_id: string;
+    conversation_id: string;
+    turn_id: string;
+  }>(
+    `select m.id as message_id, m.conversation_id, t.id as turn_id
+       from app.messages m
+       join app.turns t
+         on t.tenant_id = m.tenant_id
+        and t.conversation_id = m.conversation_id
+        and t.inbound_message_id = m.id
+      where m.tenant_id = $1::uuid
+        and m.connection_id = $2::uuid
+        and m.provider_message_id = $3
+        and m.direction = 'inbound'`,
+    [tenantId, connectionId, providerMessageId],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    messageId: row.message_id,
+    conversationId: row.conversation_id,
+    turnId: row.turn_id,
+  };
+}
+
+export async function allocateConversationMessageSeqRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  conversationId: string,
+  inbound: boolean,
+): Promise<string> {
+  const result = await client.query<{ seq: string }>(
+    `update app.conversations
+        set next_message_seq = next_message_seq + 1,
+            last_activity_at = now(),
+            last_inbound_at = case when $3::boolean then now() else last_inbound_at end
+      where tenant_id = $1::uuid and id = $2::uuid
+      returning (next_message_seq - 1)::text as seq`,
+    [tenantId, conversationId, inbound],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('Conversación no encontrada al asignar secuencia');
+  return row.seq;
+}
+
+export async function insertInboundMessageRepository(
+  client: pg.PoolClient,
+  input: {
+    tenantId: string;
+    conversationId: string;
+    connectionId: string;
+    seq: string;
+    body: string;
+    providerMessageId?: string;
+  },
+): Promise<string> {
+  const result = await client.query<{ id: string }>(
+    `insert into app.messages (
+       tenant_id, conversation_id, connection_id, seq, direction, origin,
+       kind, body, provider_message_id, delivery_status
+     ) values ($1::uuid, $2::uuid, $3::uuid, $4::bigint, 'inbound', 'customer', 'text', $5, $6, 'received')
+     returning id`,
+    [
+      input.tenantId,
+      input.conversationId,
+      input.connectionId,
+      input.seq,
+      input.body,
+      input.providerMessageId ?? null,
+    ],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('No se pudo insertar el mensaje entrante');
+  return row.id;
+}
+
+export async function insertPendingTurnRepository(
+  client: pg.PoolClient,
+  input: {
+    tenantId: string;
+    conversationId: string;
+    inboundMessageId: string;
+    configRevision: string;
+    attentionEpoch: string;
+    activationEpoch: string;
+  },
+): Promise<string> {
+  const result = await client.query<{ id: string }>(
+    `insert into app.turns (
+       tenant_id, conversation_id, inbound_message_id, status,
+       config_revision, attention_epoch, activation_epoch
+     ) values ($1::uuid, $2::uuid, $3::uuid, 'pending', $4::bigint, $5::bigint, $6::bigint)
+     returning id`,
+    [
+      input.tenantId,
+      input.conversationId,
+      input.inboundMessageId,
+      input.configRevision,
+      input.attentionEpoch,
+      input.activationEpoch,
+    ],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('No se pudo insertar el turno');
+  return row.id;
+}
+
+export async function claimPendingTurnRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  turnId: string,
+): Promise<TurnContextRow | null> {
+  const claimed = await client.query<{
+    id: string;
+    conversation_id: string;
+    fence: string;
+    attempt_count: number;
+  }>(
+    `update app.turns
+        set status = 'running',
+            attempt_count = attempt_count + 1,
+            fence = fence + 1,
+            started_at = now(),
+            error_code = null
+      where tenant_id = $1::uuid and id = $2::uuid and status = 'pending'
+      returning id, conversation_id, fence, attempt_count`,
+    [tenantId, turnId],
+  );
+  const turn = claimed.rows[0];
+  if (!turn) return null;
+
+  const context = await client.query<{
+    turn_id: string;
+    tenant_id: string;
+    fence: string;
+    attempt_count: number;
+    conversation_id: string;
+    connection_id: string;
+    contact_id: string;
+    assistant_id: string;
+    thread_id: string;
+    resource_id: string;
+    inbound_message_id: string;
+    inbound_seq: string;
+    inbound_text: string;
+    mode: 'automatic' | 'manual';
+    protected_suspension: boolean;
+    attention_epoch: string;
+    activation_epoch: string;
+    config_revision: string;
+    assistant_enabled: boolean;
+    assistant_config_revision: string;
+    assistant_activation_epoch: string;
+    connection_revision: string;
+  }>(
+    `select t.id as turn_id, t.tenant_id, t.fence, t.attempt_count,
+            c.id as conversation_id, c.connection_id, c.contact_id, c.assistant_id,
+            c.mastra_thread_id as thread_id, c.mastra_resource_id as resource_id,
+            m.id as inbound_message_id, m.seq::text as inbound_seq, m.body as inbound_text,
+            c.mode, c.protected_suspension, c.attention_epoch::text as attention_epoch,
+            t.activation_epoch::text as activation_epoch,
+            t.config_revision::text as config_revision,
+            a.enabled as assistant_enabled,
+            a.config_revision::text as assistant_config_revision,
+            a.activation_epoch::text as assistant_activation_epoch,
+            ch.config_revision::text as connection_revision
+       from app.turns t
+       join app.conversations c on c.tenant_id = t.tenant_id and c.id = t.conversation_id
+       join app.assistants a on a.tenant_id = c.tenant_id and a.id = c.assistant_id
+       join app.channel_connections ch on ch.tenant_id = c.tenant_id and ch.id = c.connection_id
+       join app.messages m
+         on m.tenant_id = t.tenant_id
+        and m.conversation_id = t.conversation_id
+        and m.id = t.inbound_message_id
+      where t.tenant_id = $1::uuid and t.id = $2::uuid`,
+    [tenantId, turnId],
+  );
+  const row = context.rows[0];
+  if (!row) throw new Error('Contexto de turno no encontrado');
+
+  await client.query(
+    `update app.conversations
+        set processing_fence = $3::bigint,
+            processing_lease_until = now() + interval '60 seconds',
+            active_turn_id = $2::uuid
+      where tenant_id = $1::uuid and id = $4::uuid`,
+    [tenantId, turnId, row.fence, row.conversation_id],
+  );
+
+  return {
+    turnId: row.turn_id,
+    tenantId: row.tenant_id,
+    processingFence: String(row.fence),
+    attemptCount: row.attempt_count,
+    conversationId: row.conversation_id,
+    connectionId: row.connection_id,
+    contactId: row.contact_id,
+    assistantId: row.assistant_id,
+    threadId: row.thread_id,
+    resourceId: row.resource_id,
+    inboundMessageId: row.inbound_message_id,
+    inboundSeq: String(row.inbound_seq),
+    inboundText: row.inbound_text,
+    conversationMode: row.mode,
+    protectedSuspension: row.protected_suspension,
+    attentionEpoch: String(row.attention_epoch),
+    activationEpoch: String(row.activation_epoch ?? '0'),
+    configRevision: String(row.config_revision ?? '1'),
+    assistantEnabled: row.assistant_enabled,
+    assistantConfigRevision: String(row.assistant_config_revision),
+    assistantActivationEpoch: String(row.assistant_activation_epoch),
+    connectionRevision: String(row.connection_revision),
+  };
+}
+
+export async function finishTurnRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  context: { turnId: string; conversationId: string },
+  status: 'awaiting_dispatch' | 'completed' | 'skipped' | 'failed' | 'needs_reconciliation',
+  errorCode: string | null,
+): Promise<void> {
+  await client.query(
+    `update app.turns
+        set status = $3,
+            finished_at = case when $3 = 'awaiting_dispatch' then null else now() end,
+            error_code = $4
+      where tenant_id = $1::uuid and id = $2::uuid`,
+    [tenantId, context.turnId, status, errorCode],
+  );
+  await client.query(
+    `update app.conversations
+        set active_turn_id = null,
+            processing_lease_until = null
+      where tenant_id = $1::uuid and id = $2::uuid and active_turn_id = $3::uuid`,
+    [tenantId, context.conversationId, context.turnId],
+  );
+}
+
+export async function getEffectiveHistoryRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  conversationId: string,
+  beforeSeq: string,
+): Promise<EffectiveHistoryMessage[]> {
+  const result = await client.query<MessageRow>(
+    `select id, seq::text as seq, direction, origin, body, operator_user_id, delivery_status
+       from app.messages
+      where tenant_id = $1::uuid
+        and conversation_id = $2::uuid
+        and seq < $3::bigint
+        and (
+          (direction = 'inbound' and origin = 'customer' and delivery_status = 'received')
+          or (direction = 'outbound' and delivery_status = 'accepted')
+        )
+      order by seq asc
+      limit 50`,
+    [tenantId, conversationId, beforeSeq],
+  );
+
+  return result.rows.map((row) => {
+    if (row.direction === 'inbound' && row.origin === 'customer') {
+      return {
+        seq: row.seq,
+        role: 'user' as const,
+        content: row.body ?? '',
+        origin: row.origin,
+      };
+    }
+    const body = row.body ?? '';
+    let content = body;
+    if (row.origin === 'operator') content = `[Operador humano] ${body}`;
+    else if (row.origin === 'system') content = `[Aviso del sistema] ${body}`;
+    return {
+      seq: row.seq,
+      role: 'assistant' as const,
+      content,
+      origin: row.origin,
+    };
+  });
+}
+
+export async function insertPendingAssistantMessageRepository(
+  client: pg.PoolClient,
+  input: {
+    tenantId: string;
+    conversationId: string;
+    connectionId: string;
+    turnId: string;
+    body: string;
+    sendKey: string;
+    expectedAttentionEpoch: string;
+    expectedActivationEpoch: string;
+    expectedConnectionRevision: string;
+  },
+): Promise<string> {
+  const seq = await allocateConversationMessageSeqRepository(
+    client,
+    input.tenantId,
+    input.conversationId,
+    false,
+  );
+  const result = await client.query<{ id: string }>(
+    `insert into app.messages (
+       tenant_id, conversation_id, connection_id, seq, direction, origin, kind,
+       body, source_turn_id, send_key, delivery_status,
+       expected_attention_epoch, expected_activation_epoch, expected_connection_revision
+     ) values (
+       $1::uuid, $2::uuid, $3::uuid, $4::bigint, 'outbound', 'assistant', 'text',
+       $5, $6::uuid, $7, 'pending',
+       $8::bigint, $9::bigint, $10::bigint
+     )
+     returning id`,
+    [
+      input.tenantId,
+      input.conversationId,
+      input.connectionId,
+      seq,
+      input.body,
+      input.turnId,
+      input.sendKey,
+      input.expectedAttentionEpoch,
+      input.expectedActivationEpoch,
+      input.expectedConnectionRevision,
+    ],
+  );
+  const row = result.rows[0];
+  if (!row) throw new Error('No se pudo insertar la respuesta pendiente');
+  await client.query(
+    `update app.contacts
+        set last_interaction_at = now()
+      where tenant_id = $1::uuid
+        and id = (
+          select contact_id from app.conversations
+           where tenant_id = $1::uuid and id = $2::uuid
+        )`,
+    [input.tenantId, input.conversationId],
+  );
+  return row.id;
+}
+
+export function toIso(value: Date | string | null): string | null {
+  return toIsoString(value);
+}

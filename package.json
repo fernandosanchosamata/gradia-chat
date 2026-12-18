@@ -20,6 +20,7 @@
     "dev:frontend": "npm run dev -w @gradia/frontend",
     "migrate:local": "npm run migrate -w @gradia/backend",
     "provision:vectors": "npm run provision:vectors -w @gradia/backend",
+    "provision:memory": "npm run provision:memory -w @gradia/backend",
     "seed:local": "npm run seed -w @gradia/backend",
     "index:local": "npm run index:local -w @gradia/backend"
   }

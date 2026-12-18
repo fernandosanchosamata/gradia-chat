@@ -24,3 +24,9 @@ El spike VAL-04 mostró que `Agent.generate` persiste por defecto entrada y cand
 - La coordinación concurrente de Working Memory no la resuelve Mastra de forma nativa en scope `thread`: no hay CAS/fencing. Antes de A05/A08 debe definirse e implementarse la exclusión por conversación o mecanismo equivalente y probar un escritor obsoleto y dos instancias. El advisory lock del spike es solo evidencia de viabilidad.
 - En A05 debe verificarse con el proveedor real el renderizado de mensajes `assistant` consecutivos y la separación de autoría humana.
 - VAL-04 permanece `Pendiente` hasta cerrar la exclusión concurrente de WM y la comprobación con proveedor real; esta decisión no implica aceptación completa de VAL-04.
+
+## Nota de implementación local (BL-A05, 2026-12-17)
+
+- El motor local usa M2: el historial efectivo se pasa explícitamente al agente y cada generación comercial usa `Agent.generate` con `lastMessages: false` y `readOnly: true`; la Working Memory se conserva en Mastra Memory/PostgresStore en scope `thread`.
+- La actualización de Working Memory se valida con Zod y se aplica bajo advisory lock por conversación con relectura para no perder correcciones concurrentes; la prueba entre procesos desplegados y el fencing completo siguen pendientes antes de A08.
+- Las pruebas locales usan modelos deterministas de Mastra (sin red ni costo); la calidad y verificación con proveedor real quedan pendientes de autorización/Evals.

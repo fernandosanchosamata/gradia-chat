@@ -103,6 +103,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A05 — Conversation Engine con Mastra
 
 **Depende de:** BL-A01, BL-A02, BL-A03, BL-A04 (integración final; se puede comenzar con datos sintéticos antes de completar los conectores).  
+**Estado:** Pendiente de validación (motor con Mastra Agent/Structured Output/Memory/PostgresStore, M2, Working Memory, conversaciones/mensajes/turnos M04, integración con configuración/catálogo/conocimiento, guardas y pruebas deterministas implementados en local con modelos sustitutos sin costo; staging, LLM real, Evals y revisión del responsable pendientes; evidencia en `docs/development/HANDOFF.md`).
 **Resultado:** un motor que responde a mensajes normalizados sin depender de WhatsApp ni del CRM visual.
 
 - Adaptar los agentes, Structured Output, historial, Working Memory y Request Context validados en el laboratorio.
@@ -389,7 +390,7 @@ Para cada entregable:
 | BL-A02 | Configuración persistente | P0 | A01 | Pendiente de validación |
 | BL-A03 | Catálogo y consulta | P0 | A01 | Pendiente de validación |
 | BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente de validación |
-| BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente |
+| BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente de validación |
 | BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente |
 | BL-A07 | Historial y bandeja mínima | P0 | A01, A05, A06 | Pendiente |
 | BL-A08 | WhatsApp textual | P0 | A01, A05, A06, A07 | Pendiente |
