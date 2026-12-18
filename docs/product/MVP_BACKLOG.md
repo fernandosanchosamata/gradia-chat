@@ -132,6 +132,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A07 — Registro conversacional y bandeja mínima
 
 **Depende de:** BL-A01, BL-A05, BL-A06.  
+**Estado:** Pendiente de validación (API `GET /api/conversations` y `GET /api/conversations/:id/messages` con DTO público, paginación por cursor y secuencia, autorización `conversations.read` y aislamiento por tenant; bandeja mínima en `apps/frontend/src/features/inbox` con selección persistente en la URL, estados de entrega diferenciados y paginación básica; pruebas unitarias, de contrato e integración con persistencia tras reinicio; commits publicados `49e783b` backend y `5631e40` frontend, backend desplegado y API verificada en staging `v8`; faltan revisión del responsable, publicación del frontend en Cloudflare Pages y E2E de navegador; la integración con mensajería real se cierra en BL-A08; evidencia en `docs/development/HANDOFF.md` y `docs/operations/STAGING_A01.md`).
 **Resultado:** una bandeja básica que permita observar conversaciones de prueba.
 
 - Identificar el interlocutor y la conversación del negocio; mantener historial de mensajes entrantes y salientes y su origen.
@@ -395,7 +396,7 @@ Para cada entregable:
 | BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente de validación |
 | BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente de validación |
 | BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente de validación |
-| BL-A07 | Historial y bandeja mínima | P0 | A01, A05, A06 | Pendiente |
+| BL-A07 | Historial y bandeja mínima | P0 | A01, A05, A06 | Pendiente de validación |
 | BL-A08 | WhatsApp textual | P0 | A01, A05, A06, A07 | Pendiente |
 | BL-A09 | Calidad y diagnóstico | P0 | A01 para iniciar; A02–A08 para cierre | Pendiente |
 | BL-B01 | Control humano y envío manual | P1 | Puerta A | Pendiente |
