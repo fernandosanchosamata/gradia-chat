@@ -25,6 +25,14 @@ import {
   listPlatformTenants,
   listTenantMembers,
 } from '../modules/identity/tenant-repository.js';
+import {
+  createConversationService,
+  type ConversationService,
+} from '../modules/conversations/conversation-service.js';
+import type {
+  ConversationHistoryResponse,
+  ConversationListResponse,
+} from '../modules/conversations/conversation-contracts.js';
 
 export interface CrmService {
   getTenantProfile(actor: Actor): Promise<TenantProfile>;
@@ -34,9 +42,17 @@ export interface CrmService {
   getConnectionProfile(actor: Actor): Promise<ConnectionProfile>;
   listTenantMembers(actor: Actor): Promise<TenantMemberSummary[]>;
   listPlatformTenants(actor: Actor): Promise<PlatformTenantSummary[]>;
+  listConversations(actor: Actor, query: unknown): Promise<ConversationListResponse>;
+  getConversationHistory(
+    actor: Actor,
+    conversationId: string,
+    query: unknown,
+  ): Promise<ConversationHistoryResponse>;
 }
 
 export function createCrmService(db: PostgresDatabase): CrmService {
+  const conversations: ConversationService = createConversationService(db);
+
   return {
     async getTenantProfile(actor: Actor): Promise<TenantProfile> {
       authorize(actor, 'tenant.read');
@@ -107,6 +123,28 @@ export function createCrmService(db: PostgresDatabase): CrmService {
       authorize(actor, 'platform.tenants.read');
       const platformAdmin = requirePlatformAdminActor(actor);
       return listPlatformTenants(db.pool, platformAdmin.userId);
+    },
+
+    async listConversations(actor: Actor, query: unknown): Promise<ConversationListResponse> {
+      authorize(actor, 'conversations.read');
+      const member = requireMemberActor(actor);
+      return conversations.listConversations(member.tenantId, query);
+    },
+
+    async getConversationHistory(
+      actor: Actor,
+      conversationId: string,
+      query: unknown,
+    ): Promise<ConversationHistoryResponse> {
+      authorize(actor, 'conversations.read');
+      const member = requireMemberActor(actor);
+      const history = await conversations.getConversationHistory(
+        member.tenantId,
+        conversationId,
+        query,
+      );
+      if (!history) throw new AppError('not_found', 404, 'Conversación no encontrada');
+      return history;
     },
   };
 }

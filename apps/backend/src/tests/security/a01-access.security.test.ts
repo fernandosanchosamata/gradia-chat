@@ -273,7 +273,13 @@ describe('T07 / BL-A01 - acceso multitenant, roles y persistencia local', () => 
     const conversations = await runtime.app.request('/api/conversations', {
       headers: authHeader(tokens.platformAdmin.accessToken),
     });
-    expect(conversations.status).toBe(404);
+    expect(conversations.status).toBe(403);
+    expect((await jsonOf<{ error: { code: string } }>(conversations)).error.code).toBe('forbidden');
+    const conversationHistory = await runtime.app.request(
+      '/api/conversations/00000000-0000-4000-8000-000000000000/messages',
+      { headers: authHeader(tokens.platformAdmin.accessToken) },
+    );
+    expect(conversationHistory.status).toBe(403);
   });
 
   it('revoca acceso vigente al deshabilitar membresía o negocio y lo restaura', async () => {

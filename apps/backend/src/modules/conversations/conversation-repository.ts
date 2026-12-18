@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import type { EffectiveHistoryMessage, AuthorizedTurnContext } from './conversation-contracts.js';
+import type {
+  AuthorizedTurnContext,
+  ConversationDeliveryStatus,
+  EffectiveHistoryMessage,
+} from './conversation-contracts.js';
 
 export interface ConnectionRow {
   id: string;
@@ -670,6 +674,154 @@ export async function insertPendingAssistantMessageRepository(
     [input.tenantId, input.conversationId],
   );
   return row.id;
+}
+
+export interface ConversationSummaryRecord {
+  id: string;
+  contactDisplayName: string | null;
+  externalContactKey: string;
+  phoneE164: string | null;
+  lastActivityAt: string;
+  createdAt: string;
+  cursorLastActivityAt: string;
+}
+
+export interface ConversationMessageRecord {
+  id: string;
+  seq: string;
+  direction: 'inbound' | 'outbound';
+  origin: 'customer' | 'assistant' | 'operator' | 'system';
+  kind: 'text';
+  body: string;
+  deliveryStatus: ConversationDeliveryStatus;
+  createdAt: string;
+  acceptedAt: string | null;
+}
+
+interface ConversationSummaryQueryRow {
+  id: string;
+  display_name: string | null;
+  external_contact_key: string;
+  phone_e164: string | null;
+  last_activity_at: Date | string;
+  last_activity_cursor: string;
+  created_at: Date | string;
+}
+
+interface ConversationMessageQueryRow {
+  id: string;
+  seq: string;
+  direction: 'inbound' | 'outbound';
+  origin: 'customer' | 'assistant' | 'operator' | 'system';
+  kind: 'text';
+  body: string | null;
+  delivery_status: ConversationDeliveryStatus;
+  created_at: Date | string;
+  accepted_at: Date | string | null;
+}
+
+function mapConversationSummaryRow(row: ConversationSummaryQueryRow): ConversationSummaryRecord {
+  return {
+    id: row.id,
+    contactDisplayName: row.display_name,
+    externalContactKey: row.external_contact_key,
+    phoneE164: row.phone_e164,
+    lastActivityAt: toIsoString(row.last_activity_at) ?? '',
+    createdAt: toIsoString(row.created_at) ?? '',
+    cursorLastActivityAt: row.last_activity_cursor,
+  };
+}
+
+export async function listConversationSummariesRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  options: {
+    limit: number;
+    cursor: { lastActivityAt: string; id: string } | null;
+  },
+): Promise<ConversationSummaryRecord[]> {
+  const result = await client.query<ConversationSummaryQueryRow>(
+    `select c.id,
+            ct.display_name,
+            ct.external_contact_key,
+            ct.phone_e164,
+            c.last_activity_at,
+            c.last_activity_at::text as last_activity_cursor,
+            c.created_at
+       from app.conversations c
+       join app.contacts ct
+         on ct.tenant_id = c.tenant_id
+        and ct.id = c.contact_id
+      where c.tenant_id = $1::uuid
+        and (
+          $2::timestamptz is null
+          or (c.last_activity_at, c.id) < ($2::timestamptz, $3::uuid)
+        )
+      order by c.last_activity_at desc, c.id desc
+      limit $4`,
+    [
+      tenantId,
+      options.cursor?.lastActivityAt ?? null,
+      options.cursor?.id ?? null,
+      options.limit,
+    ],
+  );
+  return result.rows.map(mapConversationSummaryRow);
+}
+
+export async function getConversationSummaryRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  conversationId: string,
+): Promise<ConversationSummaryRecord | null> {
+  const result = await client.query<ConversationSummaryQueryRow>(
+    `select c.id,
+            ct.display_name,
+            ct.external_contact_key,
+            ct.phone_e164,
+            c.last_activity_at,
+            c.last_activity_at::text as last_activity_cursor,
+            c.created_at
+       from app.conversations c
+       join app.contacts ct
+         on ct.tenant_id = c.tenant_id
+        and ct.id = c.contact_id
+      where c.tenant_id = $1::uuid
+        and c.id = $2::uuid`,
+    [tenantId, conversationId],
+  );
+  const row = result.rows[0];
+  return row ? mapConversationSummaryRow(row) : null;
+}
+
+export async function listConversationMessagesRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  conversationId: string,
+  options: { limit: number; beforeSeq: string | null },
+): Promise<ConversationMessageRecord[]> {
+  const result = await client.query<ConversationMessageQueryRow>(
+    `select id, seq::text as seq, direction, origin, kind, body,
+            delivery_status, created_at, accepted_at
+       from app.messages
+      where tenant_id = $1::uuid
+        and conversation_id = $2::uuid
+        and ($3::bigint is null or seq < $3::bigint)
+      order by seq desc
+      limit $4`,
+    [tenantId, conversationId, options.beforeSeq, options.limit],
+  );
+  return result.rows.map((row) => ({
+    id: row.id,
+    seq: row.seq,
+    direction: row.direction,
+    origin: row.origin,
+    kind: row.kind,
+    body: row.body ?? '',
+    deliveryStatus: row.delivery_status,
+    createdAt: toIsoString(row.created_at) ?? '',
+    acceptedAt: toIsoString(row.accepted_at),
+  }));
 }
 
 export function toIso(value: Date | string | null): string | null {

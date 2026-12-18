@@ -6,6 +6,11 @@ import type { AuthVerifier, TokenVerification } from '../../infrastructure/supab
 import type { AssistantProfile } from '../../modules/assistant-config/assistant-repository.js';
 import type { AssistantConfigUpdate } from '../../modules/assistant-config/assistant-schema.js';
 import type { ConnectionProfile } from '../../modules/channels/connection-repository.js';
+import type {
+  ConversationMessageSummary,
+  ConversationSummary,
+} from '../../modules/conversations/conversation-contracts.js';
+import { AppError } from '../../infrastructure/errors.js';
 import {
   authorize,
   requireMemberActor,
@@ -154,6 +159,29 @@ const platformTenants: PlatformTenantSummary[] = [
   { id: TENANT_BETA, name: 'Negocio Sintético Beta', status: 'active', createdAt: '2026-12-17T00:00:00.000Z' },
 ];
 
+const sampleConversation: ConversationSummary = {
+  id: 'b1111111-1111-4111-8111-111111111111',
+  contact: {
+    displayName: 'Contacto Sintético',
+    externalContactKey: 'synthetic-contact-alpha',
+    phoneE164: null,
+  },
+  lastActivityAt: '2026-12-18T12:00:00.000Z',
+  createdAt: '2026-12-18T11:00:00.000Z',
+};
+
+const sampleMessage: ConversationMessageSummary = {
+  id: 'b2222222-2222-4222-8222-222222222222',
+  seq: '1',
+  direction: 'inbound',
+  origin: 'customer',
+  kind: 'text',
+  body: 'Hola sintético',
+  deliveryStatus: 'received',
+  createdAt: '2026-12-18T11:59:00.000Z',
+  acceptedAt: null,
+};
+
 function buildTestApp(options?: {
   failProxy?: boolean;
   healthFails?: boolean;
@@ -255,6 +283,24 @@ function buildTestApp(options?: {
       authorize(actor, 'platform.tenants.read');
       requirePlatformAdminActor(actor);
       return platformTenants;
+    },
+    async listConversations(actor) {
+      authorize(actor, 'conversations.read');
+      requireMemberActor(actor);
+      return { conversations: [sampleConversation], nextCursor: null };
+    },
+    async getConversationHistory(actor, conversationId) {
+      authorize(actor, 'conversations.read');
+      requireMemberActor(actor);
+      if (conversationId !== sampleConversation.id) {
+        throw new AppError('not_found', 404, 'Conversación no encontrada');
+      }
+      return {
+        conversation: sampleConversation,
+        messages: [sampleMessage],
+        hasMore: false,
+        nextBeforeSeq: null,
+      };
     },
   };
 
@@ -439,13 +485,46 @@ describe('contrato HTTP de A01 con dependencias falsas', () => {
 
   it('no monta superficies heredadas de Mastra/smoke', async () => {
     const { app } = buildTestApp();
-    for (const path of ['/api/working-memory', '/api/smoke/run', '/api/conversations']) {
+    for (const path of ['/api/working-memory', '/api/smoke/run']) {
       const withAuth = await app.request(path, bearer('token-admin'));
       expect(withAuth.status).toBe(404);
       expect((await jsonOf<ErrorBody>(withAuth)).error.code).toBe('not_found');
     }
     const withoutAuth = await app.request('/mastra');
     expect(withoutAuth.status).toBe(404);
+  });
+
+  it('expone la bandeja mínima solo a miembros autorizados con DTO público', async () => {
+    const { app } = buildTestApp();
+    const list = await app.request('/api/conversations', bearer('token-operator'));
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual({
+      conversations: [sampleConversation],
+      nextCursor: null,
+    });
+
+    const history = await app.request(
+      `/api/conversations/${sampleConversation.id}/messages`,
+      bearer('token-operator'),
+    );
+    expect(history.status).toBe(200);
+    expect(await history.json()).toEqual({
+      conversation: sampleConversation,
+      messages: [sampleMessage],
+      hasMore: false,
+      nextBeforeSeq: null,
+    });
+
+    const denied = await app.request('/api/conversations', bearer('token-platform'));
+    expect(denied.status).toBe(403);
+    expect((await jsonOf<ErrorBody>(denied)).error.code).toBe('forbidden');
+
+    const missing = await app.request(
+      '/api/conversations/00000000-0000-4000-8000-000000000000/messages',
+      bearer('token-admin'),
+    );
+    expect(missing.status).toBe(404);
+    expect((await jsonOf<ErrorBody>(missing)).error.code).toBe('not_found');
   });
 
   it('aplica CORS solo a orígenes permitidos y responde preflight', async () => {
