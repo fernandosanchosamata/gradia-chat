@@ -116,3 +116,126 @@ button:disabled {
   color: #b91c1c;
   margin: 0;
 }
+
+.inbox {
+  border-top: 1px solid #e5e7eb;
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+}
+
+.inbox-grid {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) 1fr;
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  .inbox-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.conversation-list {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.conversation-item {
+  width: 100%;
+  display: grid;
+  gap: 0.15rem;
+  text-align: left;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #111827;
+  padding: 0.5rem 0.6rem;
+}
+
+.conversation-item.selected {
+  border-color: #111827;
+  background: #f3f4f6;
+}
+
+.conversation-contact {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.conversation-time {
+  font-size: 0.75rem;
+  color: #6b7280;
+}
+
+.conversation-panel {
+  min-width: 0;
+}
+
+.conversation-panel h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.message-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.message {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 0.6rem 0.75rem;
+  background: #ffffff;
+}
+
+.message-outbound {
+  background: #f9fafb;
+}
+
+.message-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.65rem;
+  align-items: baseline;
+  font-size: 0.8rem;
+  color: #4b5563;
+}
+
+.message-status {
+  font-weight: 600;
+}
+
+.message-body {
+  margin: 0.4rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message.status-pending .message-status,
+.message.status-sending .message-status {
+  color: #92400e;
+}
+
+.message.status-failed .message-status {
+  color: #b91c1c;
+}
+
+.message.status-uncertain .message-status {
+  color: #9a3412;
+}
+
+.message.status-cancelled .message-status {
+  color: #6b7280;
+}
+
+.message.status-accepted .message-status {
+  color: #166534;
+}

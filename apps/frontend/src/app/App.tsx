@@ -16,6 +16,7 @@ import type {
   TenantProfile,
 } from '../api/types';
 import { LoginForm } from '../features/auth/LoginForm';
+import { Inbox } from '../features/inbox/Inbox';
 
 type LoadState =
   | { phase: 'loading' }
@@ -23,6 +24,7 @@ type LoadState =
   | { phase: 'error'; message: string }
   | {
       phase: 'ready';
+      accessToken: string;
       session: SessionProfile;
       tenant: TenantProfile | null;
       assistant: AssistantProfile | null;
@@ -59,6 +61,7 @@ export function App() {
         const platformTenants = await fetchPlatformTenants(accessToken);
         setState({
           phase: 'ready',
+          accessToken,
           session,
           tenant: null,
           assistant: null,
@@ -77,6 +80,7 @@ export function App() {
 
       setState({
         phase: 'ready',
+        accessToken,
         session,
         tenant,
         assistant,
@@ -137,7 +141,7 @@ export function App() {
     );
   }
 
-  const { session, tenant, assistant, connection, platformTenants } = state;
+  const { accessToken, session, tenant, assistant, connection, platformTenants } = state;
 
   return (
     <main className="card">
@@ -231,6 +235,8 @@ export function App() {
           </dl>
         </section>
       ) : null}
+
+      {session.kind === 'member' ? <Inbox accessToken={accessToken} /> : null}
     </main>
   );
 }

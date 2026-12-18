@@ -59,3 +59,45 @@ export interface PlatformTenantSummary {
   status: 'active' | 'disabled';
   createdAt: string;
 }
+
+export interface ConversationSummary {
+  id: string;
+  contact: {
+    displayName: string | null;
+    externalContactKey: string;
+    phoneE164: string | null;
+  };
+  lastActivityAt: string;
+  createdAt: string;
+}
+
+export interface ConversationMessage {
+  id: string;
+  seq: string;
+  direction: 'inbound' | 'outbound';
+  origin: 'customer' | 'assistant' | 'operator' | 'system';
+  kind: 'text';
+  body: string;
+  deliveryStatus:
+    | 'received'
+    | 'pending'
+    | 'sending'
+    | 'accepted'
+    | 'failed'
+    | 'uncertain'
+    | 'cancelled';
+  createdAt: string;
+  acceptedAt: string | null;
+}
+
+export interface ConversationListResponse {
+  conversations: ConversationSummary[];
+  nextCursor: string | null;
+}
+
+export interface ConversationHistoryResponse {
+  conversation: ConversationSummary;
+  messages: ConversationMessage[];
+  hasMore: boolean;
+  nextBeforeSeq: string | null;
+}

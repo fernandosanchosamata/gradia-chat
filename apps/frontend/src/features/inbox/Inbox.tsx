@@ -1,0 +1,247 @@
+import { useEffect, useState } from 'react';
+import {
+  ApiError,
+  fetchConversationHistory,
+  fetchConversations,
+} from '../../api/client';
+import type {
+  ConversationMessage,
+  ConversationSummary,
+  ConversationHistoryResponse,
+} from '../../api/types';
+
+const ORIGIN_LABEL: Record<ConversationMessage['origin'], string> = {
+  customer: 'Cliente',
+  assistant: 'Asistente',
+  operator: 'Operador',
+  system: 'Sistema',
+};
+
+const DELIVERY_LABEL: Record<ConversationMessage['deliveryStatus'], string> = {
+  received: 'Recibido',
+  pending: 'Pendiente de envío (no confirmado)',
+  sending: 'Enviando (sin confirmación)',
+  accepted: 'Aceptado por el canal',
+  failed: 'Envío fallido',
+  uncertain: 'Resultado incierto',
+  cancelled: 'Cancelado',
+};
+
+function initialConversationId(): string | null {
+  const value = new URLSearchParams(window.location.search).get('conversation');
+  return value && value.trim().length > 0 ? value : null;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return 'No se pudo cargar la información.';
+}
+
+function formatDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString('es-PE', { dateStyle: 'short', timeStyle: 'short' });
+}
+
+function contactLabel(conversation: ConversationSummary): string {
+  const displayName = conversation.contact.displayName?.trim();
+  if (displayName) return displayName;
+  if (conversation.contact.phoneE164) return conversation.contact.phoneE164;
+  return conversation.contact.externalContactKey;
+}
+
+interface InboxProps {
+  accessToken: string;
+}
+
+export function Inbox({ accessToken }: InboxProps) {
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingList, setLoadingList] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialConversationId);
+
+  const [history, setHistory] = useState<ConversationHistoryResponse | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
+  async function loadConversations(cursor: string | null): Promise<void> {
+    setLoadingList(true);
+    setListError(null);
+    try {
+      const result = await fetchConversations(accessToken, cursor ?? undefined);
+      setConversations((current) =>
+        cursor ? [...current, ...result.conversations] : result.conversations,
+      );
+      setNextCursor(result.nextCursor);
+    } catch (error) {
+      setListError(errorMessage(error));
+    } finally {
+      setLoadingList(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadConversations(null);
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setHistory(null);
+      setHistoryError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingHistory(true);
+    setHistoryError(null);
+    void fetchConversationHistory(accessToken, selectedId)
+      .then((result) => {
+        if (!cancelled) setHistory(result);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setHistory(null);
+          setHistoryError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingHistory(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, selectedId]);
+
+  function selectConversation(conversationId: string): void {
+    setSelectedId(conversationId);
+    const url = new URL(window.location.href);
+    url.searchParams.set('conversation', conversationId);
+    window.history.replaceState({}, '', url);
+  }
+
+  async function loadOlderMessages(): Promise<void> {
+    if (!selectedId || !history?.nextBeforeSeq || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const older = await fetchConversationHistory(
+        accessToken,
+        selectedId,
+        history.nextBeforeSeq,
+      );
+      setHistory((current) =>
+        current && current.conversation.id === older.conversation.id
+          ? {
+              ...current,
+              conversation: older.conversation,
+              messages: [...older.messages, ...current.messages],
+              hasMore: older.hasMore,
+              nextBeforeSeq: older.nextBeforeSeq,
+            }
+          : current,
+      );
+    } catch (error) {
+      setHistoryError(errorMessage(error));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
+  return (
+    <section className="inbox" aria-label="Bandeja de conversaciones">
+      <h2>Conversaciones de prueba</h2>
+      <p className="muted">
+        Historial del canal. Las respuestas pendientes o fallidas no se muestran como envíos
+        confirmados.
+      </p>
+
+      {listError ? (
+        <p className="error" role="alert">
+          {listError}
+        </p>
+      ) : null}
+
+      <div className="inbox-grid">
+        <div>
+          {loadingList && conversations.length === 0 ? (
+            <p className="muted">Cargando conversaciones…</p>
+          ) : null}
+          {!loadingList && conversations.length === 0 && !listError ? (
+            <p className="muted">No hay conversaciones para mostrar.</p>
+          ) : null}
+          {conversations.length > 0 ? (
+            <ul className="conversation-list">
+              {conversations.map((conversation) => (
+                <li key={conversation.id}>
+                  <button
+                    type="button"
+                    className={`conversation-item${
+                      selectedId === conversation.id ? ' selected' : ''
+                    }`}
+                    aria-pressed={selectedId === conversation.id}
+                    onClick={() => selectConversation(conversation.id)}
+                  >
+                    <span className="conversation-contact">{contactLabel(conversation)}</span>
+                    <span className="conversation-time">
+                      {formatDate(conversation.lastActivityAt)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {nextCursor ? (
+            <button
+              type="button"
+              disabled={loadingList}
+              onClick={() => void loadConversations(nextCursor)}
+            >
+              {loadingList ? 'Cargando…' : 'Cargar más conversaciones'}
+            </button>
+          ) : null}
+        </div>
+
+        <div className="conversation-panel">
+          {!selectedId ? (
+            <p className="muted">Selecciona una conversación para revisar su historial.</p>
+          ) : null}
+          {selectedId && loadingHistory ? <p className="muted">Cargando historial…</p> : null}
+          {historyError ? (
+            <p className="error" role="alert">
+              {historyError}
+            </p>
+          ) : null}
+          {selectedId && !loadingHistory && history ? (
+            <>
+              <h3>{contactLabel(history.conversation)}</h3>
+              {history.hasMore && history.nextBeforeSeq ? (
+                <button
+                  type="button"
+                  disabled={loadingOlder}
+                  onClick={() => void loadOlderMessages()}
+                >
+                  {loadingOlder ? 'Cargando…' : 'Cargar mensajes anteriores'}
+                </button>
+              ) : null}
+              <ol className="message-list">
+                {history.messages.map((message) => (
+                  <li
+                    key={message.id}
+                    className={`message message-${message.direction} status-${message.deliveryStatus}`}
+                  >
+                    <div className="message-meta">
+                      <strong>{ORIGIN_LABEL[message.origin]}</strong>
+                      <span className="message-status">{DELIVERY_LABEL[message.deliveryStatus]}</span>
+                      <time dateTime={message.createdAt}>{formatDate(message.createdAt)}</time>
+                    </div>
+                    <p className="message-body">{message.body}</p>
+                  </li>
+                ))}
+              </ol>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}

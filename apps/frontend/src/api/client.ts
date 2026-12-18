@@ -1,6 +1,8 @@
 import type {
   AssistantProfile,
   ConnectionProfile,
+  ConversationHistoryResponse,
+  ConversationListResponse,
   PlatformTenantSummary,
   SessionProfile,
   TenantProfile,
@@ -82,4 +84,31 @@ export async function fetchPlatformTenants(
     accessToken,
   );
   return payload.tenants;
+}
+
+export async function fetchConversations(
+  accessToken: string,
+  cursor?: string,
+): Promise<ConversationListResponse> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  const query = params.toString();
+  return request<ConversationListResponse>(
+    `/api/conversations${query ? `?${query}` : ''}`,
+    accessToken,
+  );
+}
+
+export async function fetchConversationHistory(
+  accessToken: string,
+  conversationId: string,
+  beforeSeq?: string,
+): Promise<ConversationHistoryResponse> {
+  const params = new URLSearchParams();
+  if (beforeSeq) params.set('beforeSeq', beforeSeq);
+  const query = params.toString();
+  return request<ConversationHistoryResponse>(
+    `/api/conversations/${encodeURIComponent(conversationId)}/messages${query ? `?${query}` : ''}`,
+    accessToken,
+  );
 }
