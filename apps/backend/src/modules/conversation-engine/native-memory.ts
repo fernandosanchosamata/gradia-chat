@@ -5,6 +5,7 @@ import { workingMemorySchema } from './working-memory.js';
 
 export const CONVERSATION_MEMORY_OPTIONS = {
   lastMessages: false as const,
+  readOnly: true as const,
   generateTitle: false as const,
   semanticRecall: false as const,
   workingMemory: {
@@ -26,6 +27,7 @@ export function createConversationMemory(pool: pg.Pool, schemaName = 'app_mastra
     storage,
     options: {
       lastMessages: false,
+      readOnly: true,
       generateTitle: false,
       semanticRecall: false,
       workingMemory: {

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import type { EffectiveHistoryMessage } from './conversation-contracts.js';
+import type { EffectiveHistoryMessage, AuthorizedTurnContext } from './conversation-contracts.js';
 
 export interface ConnectionRow {
   id: string;
@@ -359,6 +359,80 @@ export async function insertPendingTurnRepository(
   return row.id;
 }
 
+/**
+ * Bloquea la conversación y revalida turno, fence, lease, modo, epochs y
+ * revisión de configuración antes de una mutación de dominio o de Working
+ * Memory. Devuelve un código saneado si el turno ya no está autorizado.
+ */
+export async function validateAuthorizedTurnRepository(
+  client: pg.PoolClient,
+  turn: AuthorizedTurnContext,
+  assistantConfigRevision: string,
+): Promise<string | null> {
+  const result = await client.query<{
+    turn_status: string;
+    turn_fence: string;
+    processing_fence: string;
+    active_turn_id: string | null;
+    lease_valid: boolean;
+    mode: string;
+    protected_suspension: boolean;
+    attention_epoch: string;
+    assistant_enabled: boolean;
+    assistant_activation_epoch: string;
+    assistant_config_revision: string;
+  }>(
+    `select t.status as turn_status,
+            t.fence::text as turn_fence,
+            c.processing_fence::text as processing_fence,
+            c.active_turn_id,
+            (c.processing_lease_until is not null and c.processing_lease_until > now()) as lease_valid,
+            c.mode,
+            c.protected_suspension,
+            c.attention_epoch::text as attention_epoch,
+            a.enabled as assistant_enabled,
+            a.activation_epoch::text as assistant_activation_epoch,
+            a.config_revision::text as assistant_config_revision
+       from app.conversations c
+       join app.turns t
+         on t.tenant_id = c.tenant_id
+        and t.conversation_id = c.id
+        and t.id = $3::uuid
+       join app.assistants a
+         on a.tenant_id = c.tenant_id
+        and a.id = c.assistant_id
+      where c.tenant_id = $1::uuid
+        and c.id = $2::uuid
+      for update of c`,
+    [turn.tenantId, turn.conversationId, turn.turnId],
+  );
+  const row = result.rows[0];
+  if (!row) return 'turn_not_authorized';
+  if (row.turn_status !== 'running') return 'turn_not_running';
+  if (
+    row.turn_fence !== turn.processingFence ||
+    row.processing_fence !== turn.processingFence ||
+    row.active_turn_id !== turn.turnId
+  ) {
+    return 'turn_fence_stale';
+  }
+  if (!row.lease_valid) return 'turn_lease_expired';
+  if (row.mode !== 'automatic') return 'conversation_manual_mode';
+  if (row.protected_suspension) return 'protected_suspension';
+  if (!row.assistant_enabled) return 'assistant_disabled';
+  if (
+    row.assistant_activation_epoch !== turn.assistantActivationEpoch ||
+    turn.activationEpoch !== turn.assistantActivationEpoch
+  ) {
+    return 'activation_epoch_changed';
+  }
+  if (row.attention_epoch !== turn.attentionEpoch) return 'attention_epoch_changed';
+  if (row.assistant_config_revision !== assistantConfigRevision) {
+    return 'assistant_config_changed';
+  }
+  return null;
+}
+
 export async function claimPendingTurnRepository(
   client: pg.PoolClient,
   tenantId: string,
@@ -498,17 +572,22 @@ export async function getEffectiveHistoryRepository(
   beforeSeq: string,
 ): Promise<EffectiveHistoryMessage[]> {
   const result = await client.query<MessageRow>(
-    `select id, seq::text as seq, direction, origin, body, operator_user_id, delivery_status
-       from app.messages
-      where tenant_id = $1::uuid
-        and conversation_id = $2::uuid
-        and seq < $3::bigint
-        and (
-          (direction = 'inbound' and origin = 'customer' and delivery_status = 'received')
-          or (direction = 'outbound' and delivery_status = 'accepted')
-        )
-      order by seq asc
-      limit 50`,
+    `select recent.id, recent.seq::text as seq, recent.direction, recent.origin,
+            recent.body, recent.operator_user_id, recent.delivery_status
+       from (
+         select id, seq, direction, origin, body, operator_user_id, delivery_status
+           from app.messages
+          where tenant_id = $1::uuid
+            and conversation_id = $2::uuid
+            and seq < $3::bigint
+            and (
+              (direction = 'inbound' and origin = 'customer' and delivery_status = 'received')
+              or (direction = 'outbound' and delivery_status = 'accepted')
+            )
+          order by seq desc
+          limit 50
+       ) recent
+      order by recent.seq asc`,
     [tenantId, conversationId, beforeSeq],
   );
 

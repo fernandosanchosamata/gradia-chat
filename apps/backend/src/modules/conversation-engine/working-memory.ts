@@ -78,6 +78,48 @@ function applyListFact(
   return dedupe(merged).slice(-10);
 }
 
+export interface CommunicatedOfferCandidate {
+  offerRef: string;
+  name: string;
+}
+
+function normalizeForReference(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Conserva solo las ofertas cuya denominación pública aparece en la respuesta
+ * (las realmente comunicadas), en el orden en que se mencionan. Un nombre
+ * público duplicado entre ofertas no se asigna de forma arbitraria.
+ */
+export function deriveCommunicatedOfferRefs(
+  text: string,
+  offers: readonly CommunicatedOfferCandidate[],
+  limit = 5,
+): string[] {
+  const normalizedText = normalizeForReference(text);
+  const refsByName = new Map<string, string[]>();
+  for (const offer of offers) {
+    const name = normalizeForReference(offer.name).trim();
+    if (!name) continue;
+    const refs = refsByName.get(name) ?? [];
+    if (!refs.includes(offer.offerRef)) refs.push(offer.offerRef);
+    refsByName.set(name, refs);
+  }
+
+  const matched: Array<{ offerRef: string; index: number }> = [];
+  for (const [name, refs] of refsByName) {
+    if (refs.length !== 1) continue;
+    const index = normalizedText.indexOf(name);
+    if (index >= 0) matched.push({ offerRef: refs[0]!, index });
+  }
+  matched.sort((left, right) => left.index - right.index);
+  return matched.slice(0, limit).map((entry) => entry.offerRef);
+}
+
 export function applyAcceptedFacts(
   current: WorkingMemory,
   facts: readonly AcceptedFact[],
