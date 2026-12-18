@@ -1,7 +1,12 @@
 import type { PostgresDatabase } from '../infrastructure/postgres/database.js';
 import { AppError } from '../infrastructure/errors.js';
 import type { AssistantProfile } from '../modules/assistant-config/assistant-repository.js';
-import { getAssistantForTenant } from '../modules/assistant-config/assistant-repository.js';
+import {
+  getAssistantForTenant,
+  updateAssistantActivationRecord,
+  updateAssistantConfigRecord,
+} from '../modules/assistant-config/assistant-repository.js';
+import type { AssistantConfigUpdate } from '../modules/assistant-config/assistant-schema.js';
 import type { ConnectionProfile } from '../modules/channels/connection-repository.js';
 import { getConnectionForTenant } from '../modules/channels/connection-repository.js';
 import {
@@ -24,6 +29,8 @@ import {
 export interface CrmService {
   getTenantProfile(actor: Actor): Promise<TenantProfile>;
   getAssistantProfile(actor: Actor): Promise<AssistantProfile>;
+  updateAssistantConfig(actor: Actor, input: AssistantConfigUpdate): Promise<AssistantProfile>;
+  updateAssistantActivation(actor: Actor, enabled: boolean): Promise<AssistantProfile>;
   getConnectionProfile(actor: Actor): Promise<ConnectionProfile>;
   listTenantMembers(actor: Actor): Promise<TenantMemberSummary[]>;
   listPlatformTenants(actor: Actor): Promise<PlatformTenantSummary[]>;
@@ -46,6 +53,33 @@ export function createCrmService(db: PostgresDatabase): CrmService {
       const member = requireMemberActor(actor);
       return db.withTenant(member.tenantId, async (client) => {
         const assistant = await getAssistantForTenant(client, member.tenantId);
+        if (!assistant) throw new AppError('not_found', 404, 'Asistente no encontrado');
+        return assistant;
+      });
+    },
+
+    async updateAssistantConfig(
+      actor: Actor,
+      input: AssistantConfigUpdate,
+    ): Promise<AssistantProfile> {
+      authorize(actor, 'assistant.manage');
+      const member = requireMemberActor(actor);
+      return db.withTenant(member.tenantId, async (client) => {
+        const assistant = await updateAssistantConfigRecord(client, member.tenantId, input);
+        if (!assistant) throw new AppError('not_found', 404, 'Asistente no encontrado');
+        return assistant;
+      });
+    },
+
+    async updateAssistantActivation(actor: Actor, enabled: boolean): Promise<AssistantProfile> {
+      authorize(actor, 'assistant.manage');
+      const member = requireMemberActor(actor);
+      return db.withTenant(member.tenantId, async (client) => {
+        const assistant = await updateAssistantActivationRecord(
+          client,
+          member.tenantId,
+          enabled,
+        );
         if (!assistant) throw new AppError('not_found', 404, 'Asistente no encontrado');
         return assistant;
       });

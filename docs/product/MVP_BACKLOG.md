@@ -47,7 +47,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A01 — Fundamentos del producto y acceso multitenant
 
 **Depende de:** preparación previa aprobada.  
-**Estado:** Pendiente de validación (implementación, pruebas locales sintéticas y despliegue/verificación en staging remoto completados y registrados en `main`; falta revisión/aceptación del responsable; evidencia en `docs/development/HANDOFF.md`, `docs/operations/STAGING_A01.md` y `docs/validation/VAL-04_MEMORY_SPIKE.md`).
+**Estado:** Aceptado (2026-12-17; revisión y aceptación del responsable; implementación local, pruebas sintéticas y staging remoto verificados; evidencia en `docs/development/HANDOFF.md`, `docs/operations/STAGING_A01.md` y `docs/validation/VAL-04_MEMORY_SPIKE.md`).
 **Resultado:** una aplicación desplegable con persistencia externa, acceso autenticado y dos negocios sintéticos aislados.
 
 - Preparar la estructura de producto y su entorno de desarrollo y pruebas; reutilizar la configuración de infraestructura validada cuando corresponda.
@@ -61,6 +61,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A02 — Configuración persistente del asistente
 
 **Depende de:** BL-A01.  
+**Estado:** Pendiente de validación (servicio persistente de seis secciones, validación estricta, constructor de instrucciones y políticas protegidas, activación global, migración aditiva y endpoints administrativos implementados y probados en local; backend actualizado y verificado en staging remoto con imagen `v2` y migración A02; falta revisión del responsable y validación de efectos con BL-A05/A06/A08; evidencia en `docs/development/HANDOFF.md` y `docs/operations/STAGING_A01.md`).
 **Resultado:** configuración de asistente consumible por el motor, sin formulario administrativo todavía.
 
 - Incorporar identidad, idioma, contexto del negocio, estilo, instrucciones libres, capacidades y políticas estructuradas.
@@ -382,8 +383,8 @@ Para cada entregable:
 
 | ID | Entregable | Prioridad | Dependencias directas para validación | Estado |
 |---|---|---|---|---|
-| BL-A01 | Fundamentos y acceso multitenant | P0 | Preparación previa (revisión aprobada) | Pendiente de validación |
-| BL-A02 | Configuración persistente | P0 | A01 | Pendiente |
+| BL-A01 | Fundamentos y acceso multitenant | P0 | Preparación previa (revisión aprobada) | Aceptado |
+| BL-A02 | Configuración persistente | P0 | A01 | Pendiente de validación |
 | BL-A03 | Catálogo y consulta | P0 | A01 | Pendiente |
 | BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente |
 | BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente |

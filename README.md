@@ -2,7 +2,7 @@
 
 CRM conversacional multitenant con un asistente de IA para WhatsApp (MVP de Gradia Labs).
 
-> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01** está implementado, probado en local con datos sintéticos y desplegado en staging remoto sintético: frontend en https://gradia-chat-web.pages.dev y API en https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app. Permanece **Pendiente de validación** hasta la revisión/aceptación del responsable. **BL-A02 no se ha iniciado.** No hay datos reales ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md) y recursos/procedimiento de staging en [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md).
+> **Estado (2026-12-17):** revisión técnica aprobada. **BL-A01 Aceptado** por el responsable; implementación local y staging remoto sintético verificado: frontend en https://gradia-chat-web.pages.dev y API en https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app. **D-01 aprobada como M2** para el historial efectivo. **BL-A02** está implementado en local y su backend desplegado/verificado en staging (imagen `v2`, sin UI nueva; el frontend mantiene la vista mínima de A01) y permanece **Pendiente de validación** por revisión y por sus efectos con A05/A06/A08. **BL-A03 no se ha iniciado.** No hay datos reales ni Evals pagadas ejecutadas. Estado operativo detallado en [`docs/development/HANDOFF.md`](docs/development/HANDOFF.md), decisiones en [`docs/decisions/`](docs/decisions/) y recursos/procedimiento de staging en [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md).
 
 ## Documentación
 
@@ -13,6 +13,7 @@ CRM conversacional multitenant con un asistente de IA para WhatsApp (MVP de Grad
 - [`docs/validation/TECHNICAL_REVIEW.md`](docs/validation/TECHNICAL_REVIEW.md): revisión técnica PR-01/PR-02.
 - [`docs/validation/VAL-04_MEMORY_SPIKE.md`](docs/validation/VAL-04_MEMORY_SPIKE.md): evidencia del spike T03/VAL-04 de Mastra Memory y Working Memory.
 - [`docs/operations/STAGING_A01.md`](docs/operations/STAGING_A01.md): recursos, procedimiento, verificación y límites del staging sintético de BL-A01.
+- [`docs/decisions/`](docs/decisions/): decisiones técnicas aprobadas, incluida D-01 (M2).
 
 ## Estructura
 

@@ -4,6 +4,7 @@ import type { AppDependencies } from '../../http/app.js';
 import { createApp } from '../../http/app.js';
 import type { AuthVerifier, TokenVerification } from '../../infrastructure/supabase/auth-verifier.js';
 import type { AssistantProfile } from '../../modules/assistant-config/assistant-repository.js';
+import type { AssistantConfigUpdate } from '../../modules/assistant-config/assistant-schema.js';
 import type { ConnectionProfile } from '../../modules/channels/connection-repository.js';
 import {
   authorize,
@@ -93,8 +94,38 @@ const assistantAlpha: AssistantProfile = {
   updatedAt: '2026-12-17T00:00:00.000Z',
 };
 
-const connectionAlpha: ConnectionProfile = {
-  id: 'c1111111-1111-4111-8111-111111111111',
+const validConfigUpdate: AssistantConfigUpdate = {
+  identity: { name: 'Asistente Alfa Actualizado', language: 'es' },
+  business: {
+    name: 'Almacén Alfa (sintético)',
+    description: 'Descripción sintética',
+    activity: 'Artículos de oficina',
+    goal: 'Ayudar a elegir',
+  },
+  communication: {
+    tone: 'formal',
+    formality: 'formal',
+    responseLength: 'media',
+    useEmojis: false,
+  },
+  customInstructions: 'Atiende con claridad.\nNo inventes precios.',
+  capabilities: {
+    queryCatalog: true,
+    queryKnowledge: false,
+    recordPreferences: false,
+    recommendAlternatives: false,
+  },
+  policies: {
+    priceInformation: true,
+    authorizedDiscount: false,
+    knownAvailability: false,
+    handoffOnPurchaseIntent: true,
+    handoffOnUnauthorizedDiscount: true,
+    handoffOnUnknownInformation: false,
+  },
+};
+
+const connectionAlpha: ConnectionProfile = {  id: 'c1111111-1111-4111-8111-111111111111',
   assistantId: assistantAlpha.id,
   channel: 'whatsapp',
   provider: 'zernio',
@@ -170,6 +201,45 @@ function buildTestApp(options?: {
       authorize(actor, 'assistant.read');
       requireMemberActor(actor);
       return assistantAlpha;
+    },
+    async updateAssistantConfig(actor, input) {
+      authorize(actor, 'assistant.manage');
+      const member = requireMemberActor(actor);
+      return {
+        ...assistantAlpha,
+        name: input.identity.name,
+        language: input.identity.language,
+        businessName: input.business.name,
+        businessDescription: input.business.description,
+        businessActivity: input.business.activity,
+        businessGoal: input.business.goal,
+        tone: input.communication.tone,
+        formality: input.communication.formality,
+        responseLength: input.communication.responseLength,
+        useEmojis: input.communication.useEmojis,
+        customInstructions: input.customInstructions,
+        canQueryCatalog: input.capabilities.queryCatalog,
+        canQueryKnowledge: input.capabilities.queryKnowledge,
+        canRecordPreferences: input.capabilities.recordPreferences,
+        canRecommend: input.capabilities.recommendAlternatives,
+        allowPriceInformation: input.policies.priceInformation,
+        allowAuthorizedDiscount: input.policies.authorizedDiscount,
+        allowKnownAvailability: input.policies.knownAvailability,
+        handoffOnPurchaseIntent: input.policies.handoffOnPurchaseIntent,
+        handoffOnUnauthorizedDiscount: input.policies.handoffOnUnauthorizedDiscount,
+        handoffOnUnknownInformation: input.policies.handoffOnUnknownInformation,
+        configRevision: String(Number(assistantAlpha.configRevision) + 1),
+        tenantId: member.tenantId,
+      };
+    },
+    async updateAssistantActivation(actor, enabled) {
+      authorize(actor, 'assistant.manage');
+      requireMemberActor(actor);
+      return {
+        ...assistantAlpha,
+        enabled,
+        activationEpoch: String(Number(assistantAlpha.activationEpoch) + (enabled ? 1 : 0)),
+      };
     },
     async getConnectionProfile(actor) {
       authorize(actor, 'connection.read');
@@ -412,5 +482,118 @@ describe('contrato HTTP de A01 con dependencias falsas', () => {
     const serializedLogs = JSON.stringify(logger.entries);
     expect(serializedLogs).not.toContain('detalle sensible');
     expect(serializedLogs).toContain('http.unhandled_error');
+  });
+
+  it('el administrador actualiza las seis secciones sin exponer controles protegidos', async () => {
+    const { app, logger } = buildTestApp();
+    const response = await app.request('/api/assistant', {
+      method: 'PUT',
+      headers: {
+        ...bearer('token-admin').headers,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(validConfigUpdate),
+    });
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    expect(raw).not.toContain('Reglas base protegidas');
+    expect(raw).not.toContain('systemPrompt');
+    expect(raw).not.toContain('Reglas internas');
+    const body = JSON.parse(raw) as {
+      assistant: {
+        name: string;
+        tone: string;
+        customInstructions: string;
+        canQueryCatalog: boolean;
+        allowPriceInformation: boolean;
+        allowAuthorizedDiscount: boolean;
+        configRevision: string;
+      };
+    };
+    expect(body.assistant.name).toBe('Asistente Alfa Actualizado');
+    expect(body.assistant.tone).toBe('formal');
+    expect(body.assistant.customInstructions).toBe(
+      'Atiende con claridad.\nNo inventes precios.',
+    );
+    expect(body.assistant.canQueryCatalog).toBe(true);
+    expect(body.assistant.allowPriceInformation).toBe(true);
+    expect(body.assistant.allowAuthorizedDiscount).toBe(false);
+    expect(body.assistant.configRevision).toBe('2');
+    expect(JSON.stringify(logger.entries)).not.toContain('No inventes precios');
+  });
+
+  it('solo el administrador puede actualizar configuración o activación', async () => {
+    const { app } = buildTestApp();
+    for (const token of ['token-operator', 'token-platform']) {
+      const configResponse = await app.request('/api/assistant', {
+        method: 'PUT',
+        headers: { ...bearer(token).headers, 'content-type': 'application/json' },
+        body: JSON.stringify(validConfigUpdate),
+      });
+      expect(configResponse.status).toBe(403);
+      expect((await jsonOf<ErrorBody>(configResponse)).error.code).toBe('forbidden');
+
+      const activationResponse = await app.request('/api/assistant/activation', {
+        method: 'PUT',
+        headers: { ...bearer(token).headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: true }),
+      });
+      expect(activationResponse.status).toBe(403);
+      expect((await jsonOf<ErrorBody>(activationResponse)).error.code).toBe('forbidden');
+    }
+
+    const activation = await app.request('/api/assistant/activation', {
+      method: 'PUT',
+      headers: { ...bearer('token-admin').headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(activation.status).toBe(200);
+    const body = await jsonOf<{ assistant: { enabled: boolean; activationEpoch: string } }>(activation);
+    expect(body.assistant.enabled).toBe(true);
+    expect(body.assistant.activationEpoch).toBe('1');
+  });
+
+  it('rechaza payloads inválidos, campos protegidos y JSON malformado con 400 saneado', async () => {
+    const { app } = buildTestApp();
+    const invalidBodies: unknown[] = [
+      { ...validConfigUpdate, systemPrompt: 'Reemplazar reglas protegidas' },
+      { ...validConfigUpdate, enabled: true },
+      { ...validConfigUpdate, tenantId: TENANT_BETA },
+      {
+        ...validConfigUpdate,
+        communication: { ...validConfigUpdate.communication, tone: 'agresivo' },
+      },
+      { ...validConfigUpdate, capabilities: { queryCatalog: true } },
+      { ...validConfigUpdate, customInstructions: 'x'.repeat(2001) },
+    ];
+    for (const body of invalidBodies) {
+      const response = await app.request('/api/assistant', {
+        method: 'PUT',
+        headers: { ...bearer('token-admin').headers, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect(await jsonOf<ErrorBody>(response)).toEqual({
+        error: { code: 'invalid_request', message: 'Configuración inválida' },
+      });
+    }
+
+    const malformed = await app.request('/api/assistant', {
+      method: 'PUT',
+      headers: { ...bearer('token-admin').headers, 'content-type': 'application/json' },
+      body: '{no-json',
+    });
+    expect(malformed.status).toBe(400);
+    expect((await jsonOf<ErrorBody>(malformed)).error.code).toBe('invalid_request');
+
+    for (const body of [{ enabled: 'true' }, { enabled: true, extra: true }, {}]) {
+      const response = await app.request('/api/assistant/activation', {
+        method: 'PUT',
+        headers: { ...bearer('token-admin').headers, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect((await jsonOf<ErrorBody>(response)).error.message).toBe('Solicitud inválida');
+    }
   });
 });

@@ -1,7 +1,21 @@
+import type { Context } from 'hono';
 import { Hono } from 'hono';
 import type { CrmService } from '../../application/crm-service.js';
+import { AppError } from '../../infrastructure/errors.js';
+import {
+  parseAssistantActivationUpdate,
+  parseAssistantConfigUpdate,
+} from '../../modules/assistant-config/assistant-schema.js';
 import { toSessionProfile } from '../../modules/identity/actor.js';
 import type { AppEnv } from '../types.js';
+
+async function readJsonBody(c: Context<AppEnv>): Promise<unknown> {
+  try {
+    return await c.req.json();
+  } catch {
+    throw new AppError('invalid_request', 400, 'Solicitud inválida');
+  }
+}
 
 export function createCrmRoutes(crm: CrmService): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
@@ -18,6 +32,18 @@ export function createCrmRoutes(crm: CrmService): Hono<AppEnv> {
 
   routes.get('/assistant', async (c) => {
     const assistant = await crm.getAssistantProfile(c.get('actor'));
+    return c.json({ assistant });
+  });
+
+  routes.put('/assistant', async (c) => {
+    const input = parseAssistantConfigUpdate(await readJsonBody(c));
+    const assistant = await crm.updateAssistantConfig(c.get('actor'), input);
+    return c.json({ assistant });
+  });
+
+  routes.put('/assistant/activation', async (c) => {
+    const input = parseAssistantActivationUpdate(await readJsonBody(c));
+    const assistant = await crm.updateAssistantActivation(c.get('actor'), input.enabled);
     return c.json({ assistant });
   });
 

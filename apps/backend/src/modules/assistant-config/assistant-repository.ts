@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import type { AssistantConfigUpdate } from './assistant-schema.js';
 
 export interface AssistantProfile {
   id: string;
@@ -62,29 +63,18 @@ interface AssistantRow {
   updated_at: Date;
 }
 
+const ASSISTANT_COLUMNS = `id, tenant_id, name, language, business_name, business_description,
+  business_activity, business_goal, tone, formality, response_length, use_emojis,
+  custom_instructions, enabled, config_revision, activation_epoch, can_query_catalog,
+  can_query_knowledge, can_record_preferences, can_recommend, allow_price_information,
+  allow_authorized_discount, allow_known_availability, handoff_on_purchase_intent,
+  handoff_on_unauthorized_discount, handoff_on_unknown_information, created_at, updated_at`;
+
 function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
-export async function getAssistantForTenant(
-  client: pg.PoolClient,
-  tenantId: string,
-): Promise<AssistantProfile | null> {
-  const result = await client.query<AssistantRow>(
-    `select id, tenant_id, name, language, business_name, business_description,
-            business_activity, business_goal, tone, formality, response_length,
-            use_emojis, custom_instructions, enabled, config_revision, activation_epoch,
-            can_query_catalog, can_query_knowledge, can_record_preferences, can_recommend,
-            allow_price_information, allow_authorized_discount, allow_known_availability,
-            handoff_on_purchase_intent, handoff_on_unauthorized_discount,
-            handoff_on_unknown_information, created_at, updated_at
-       from app.assistants
-      where tenant_id = $1::uuid`,
-    [tenantId],
-  );
-  const row = result.rows[0];
-  if (!row) return null;
-
+function mapAssistantRow(row: AssistantRow): AssistantProfile {
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -115,4 +105,96 @@ export async function getAssistantForTenant(
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
+}
+
+export async function getAssistantForTenant(
+  client: pg.PoolClient,
+  tenantId: string,
+): Promise<AssistantProfile | null> {
+  const result = await client.query<AssistantRow>(
+    `select ${ASSISTANT_COLUMNS}
+       from app.assistants
+      where tenant_id = $1::uuid`,
+    [tenantId],
+  );
+  const row = result.rows[0];
+  return row ? mapAssistantRow(row) : null;
+}
+
+export async function updateAssistantConfigRecord(
+  client: pg.PoolClient,
+  tenantId: string,
+  input: AssistantConfigUpdate,
+): Promise<AssistantProfile | null> {
+  const result = await client.query<AssistantRow>(
+    `update app.assistants
+        set name = $2,
+            language = $3,
+            business_name = $4,
+            business_description = $5,
+            business_activity = $6,
+            business_goal = $7,
+            tone = $8,
+            formality = $9,
+            response_length = $10,
+            use_emojis = $11,
+            custom_instructions = $12,
+            can_query_catalog = $13,
+            can_query_knowledge = $14,
+            can_record_preferences = $15,
+            can_recommend = $16,
+            allow_price_information = $17,
+            allow_authorized_discount = $18,
+            allow_known_availability = $19,
+            handoff_on_purchase_intent = $20,
+            handoff_on_unauthorized_discount = $21,
+            handoff_on_unknown_information = $22,
+            config_revision = config_revision + 1
+      where tenant_id = $1::uuid
+      returning ${ASSISTANT_COLUMNS}`,
+    [
+      tenantId,
+      input.identity.name,
+      input.identity.language,
+      input.business.name,
+      input.business.description,
+      input.business.activity,
+      input.business.goal,
+      input.communication.tone,
+      input.communication.formality,
+      input.communication.responseLength,
+      input.communication.useEmojis,
+      input.customInstructions,
+      input.capabilities.queryCatalog,
+      input.capabilities.queryKnowledge,
+      input.capabilities.recordPreferences,
+      input.capabilities.recommendAlternatives,
+      input.policies.priceInformation,
+      input.policies.authorizedDiscount,
+      input.policies.knownAvailability,
+      input.policies.handoffOnPurchaseIntent,
+      input.policies.handoffOnUnauthorizedDiscount,
+      input.policies.handoffOnUnknownInformation,
+    ],
+  );
+  const row = result.rows[0];
+  return row ? mapAssistantRow(row) : null;
+}
+
+export async function updateAssistantActivationRecord(
+  client: pg.PoolClient,
+  tenantId: string,
+  enabled: boolean,
+): Promise<AssistantProfile | null> {
+  const result = await client.query<AssistantRow>(
+    `update app.assistants
+        set enabled = $2,
+            activation_epoch = activation_epoch + case when enabled is distinct from $2 then 1 else 0 end,
+            config_revision = config_revision + case when enabled is distinct from $2 then 1 else 0 end
+      where tenant_id = $1::uuid
+      returning ${ASSISTANT_COLUMNS}`,
+    [tenantId, enabled],
+  );
+  const row = result.rows[0];
+  return row ? mapAssistantRow(row) : null;
 }
