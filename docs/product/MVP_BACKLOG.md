@@ -103,7 +103,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A05 — Conversation Engine con Mastra
 
 **Depende de:** BL-A01, BL-A02, BL-A03, BL-A04 (integración final; se puede comenzar con datos sintéticos antes de completar los conectores).  
-**Estado:** Pendiente de validación (motor con Mastra Agent/Structured Output/Memory/PostgresStore, M2, Working Memory, conversaciones/mensajes/turnos M04, integración con configuración/catálogo/conocimiento, guardas y pruebas deterministas implementados en local con modelos sustitutos sin costo; staging, LLM real, Evals y revisión del responsable pendientes; evidencia en `docs/development/HANDOFF.md`).
+**Estado:** Pendiente de validación (motor con Mastra Agent/Structured Output/Memory/PostgresStore, M2, Working Memory, conversaciones/mensajes/turnos M04, integración con configuración/catálogo/conocimiento, guardas y pruebas deterministas implementados en local con modelos sustitutos sin costo; backend desplegado y verificado en staging con imagen `v5`, migraciones M04 y PostgresStore nativo; la sesión correctiva local 2026-12-18 aplicó `readOnly:true` en Mastra Memory, corrigió la recuperación de los 50 mensajes efectivos más recientes y revalidó turno/fence/lease antes de escribir Working Memory con pruebas nuevas; esas correcciones no están en staging `v5`; LLM real, Evals, revisión del responsable y cierre de fencing completo en A08 pendientes; evidencia en `docs/development/HANDOFF.md` y `docs/operations/STAGING_A01.md`).
 **Resultado:** un motor que responde a mensajes normalizados sin depender de WhatsApp ni del CRM visual.
 
 - Adaptar los agentes, Structured Output, historial, Working Memory y Request Context validados en el laboratorio.
@@ -118,6 +118,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A06 — Control Plane comercial básico y durable
 
 **Depende de:** BL-A01, BL-A02, BL-A03, BL-A05.  
+**Estado:** Pendiente de validación (migración `20261217000007_m04_commercial_control.sql` con `app.commercial_state` y `app.commercial_actions`, servicio de dominio con autoridad determinista separada del LLM, transacción acción+estado, idempotencia por `effect_key`, revalidación de turno/fence/lease/modo/epochs/configuración, tools Mastra finas `setCommercialSelection`/`recordPreference` con contexto autorizado, integración en el motor y guardas de confirmación implementados y probados en local con modelos deterministas; sesión correctiva 2026-12-18: revalidación compartida antes de escribir Working Memory, `recentOfferRefs` solo con ofertas efectivamente comunicadas y guarda de precios con correspondencia oferta–importe–moneda; migración aplicada solo en local; faltan revisión del responsable, LLM real, Evals y staging; no incluye tickets, derivación ni otros efectos B/C; evidencia en `docs/development/HANDOFF.md`).
 **Resultado:** control de selecciones, preferencias, recomendaciones y acciones autorizadas independiente de la decisión del LLM.
 
 - Adaptar el Control Plane y los contratos de tools/workflows del laboratorio. Sustituir los estados experimentales en memoria por persistencia real para las acciones que se incorporen.
@@ -152,6 +153,8 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 - Registrar el resultado de envío automático, distinguiendo aceptación del proveedor, fallo e incertidumbre. No repetir ciegamente envíos cuyo resultado sea incierto.
 
 **Aceptación:** mensajes de WhatsApp de texto (no SMS) llegan al agente correcto y su respuesta aparece en la conversación; un webhook repetido no genera un envío extra; mensajes concurrentes no corrompen la memoria; un fallo se registra sin simular entrega. La parte manual de RF-WA-06 se completa en B.  
+**Condiciones de cierre A08 (fencing/lease y aislamiento nativo):** además de la integración con Zernio, antes de cerrar A08 debe demostrarse con dos instancias/pools y reclamación de lease que un worker vencido no puede sobrescribir Working Memory, insertar respuesta ni finalizar/despachar un turno tras ser reemplazado; debe cerrarse la carrera entre la revalidación y la escritura nativa de Mastra (fence/CAS compatible, cancelación efectiva o reconciliación validada) y definirse el comportamiento de lease renovado/recuperado. Para `app_vectors`/`app_mastra` debe definirse y verificarse un mecanismo soportado de aislamiento por tenant o una compensación equivalente aprobada, sin confiar solo en filtros de aplicación. **Pruebas necesarias:** dos workers/pools concurrentes con lease expirada y turno reclamado por un worker nuevo (el viejo intenta WM, respuesta y finalización sin efecto ni duplicado), reintento/recuperación sin deadlocks, lectura/escritura cruzada entre tenants en tablas nativas y roles sin acceso directo, y equivalentes desplegados.
+
 **RF:** RF-CON-04, RF-WA-01, RF-WA-02, RF-WA-03, RF-WA-04, RF-WA-05, RF-WA-06 (automático).  
 **BF:** BF-06, BF-07, BF-11, BF-12. **AI:** AI-01, AI-04.
 
@@ -391,7 +394,7 @@ Para cada entregable:
 | BL-A03 | Catálogo y consulta | P0 | A01 | Pendiente de validación |
 | BL-A04 | Conocimiento y RAG | P0 | A01 | Pendiente de validación |
 | BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente de validación |
-| BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente |
+| BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente de validación |
 | BL-A07 | Historial y bandeja mínima | P0 | A01, A05, A06 | Pendiente |
 | BL-A08 | WhatsApp textual | P0 | A01, A05, A06, A07 | Pendiente |
 | BL-A09 | Calidad y diagnóstico | P0 | A01 para iniciar; A02–A08 para cierre | Pendiente |
