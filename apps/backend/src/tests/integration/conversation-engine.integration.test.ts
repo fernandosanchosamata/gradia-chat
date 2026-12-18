@@ -701,6 +701,14 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         message: '¿Qué planes ofrecen?',
         response: 'El Plan Básico cuesta USD 49.',
       },
+      {
+        message: '¿Qué planes ofrecen?',
+        response: 'El Plan Básico cuesta 999 soles.',
+      },
+      {
+        message: '¿Qué planes ofrecen?',
+        response: 'El Plan Básico cuesta S/. 999.',
+      },
     ];
     const disposable = createTestRuntime(config);
     try {
@@ -745,6 +753,42 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     } finally {
       await disposable.vectorStore.disconnect();
       await disposable.db.close();
+    }
+  });
+
+  it('acepta precios naturales con moneda pospuesta y notación S/. cuando corresponden a la oferta', async () => {
+    for (const response of [
+      'El Plan Básico cuesta 49 soles.',
+      'El Plan Básico cuesta PEN 49.',
+      'El Plan Básico cuesta S/. 49.',
+    ]) {
+      const naturalModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test',
+        modelId: 'natural-price-test',
+        doGenerate: async () => mockTextResult(response),
+      });
+      const disposable = createTestRuntime(config, { commercialModel: naturalModel });
+      try {
+        const contact = `a05-natural-price-${randomUUID().slice(0, 8)}`;
+        const ingested = await disposable.conversations.ingestInbound(TENANT_ALPHA, {
+          externalContactKey: contact,
+          text: '¿Qué planes ofrecen?',
+        });
+        createdConversations.push({
+          tenantId: TENANT_ALPHA,
+          conversationId: ingested.conversationId,
+          contactId: ingested.contactId,
+        });
+        const result = await disposable.engine.processTurn(TENANT_ALPHA, ingested.turnId);
+        expect(result.kind).toBe('response_ready');
+        if (result.kind !== 'response_ready') {
+          throw new Error(`precio natural rechazado: ${JSON.stringify(result)}`);
+        }
+        expect(await getMessageBody(result.messageId)).toBe(response);
+      } finally {
+        await disposable.vectorStore.disconnect();
+        await disposable.db.close();
+      }
     }
   });
 

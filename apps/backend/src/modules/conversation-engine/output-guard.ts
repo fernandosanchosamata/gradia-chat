@@ -50,7 +50,7 @@ function normalize(value: string): string {
 }
 
 const PRICE_PATTERN =
-  /(?:(pen|usd|s\/|\$)\s*(\d+(?:[.,]\d+)?))|(?:(\d+(?:[.,]\d+)?)\s*(pen|usd|soles|dolares)\b)|(?:(?:cuesta|precio|vale|sale|price\s+is|costs?)\s*(?:de\s+)?(?:(pen|usd|s\/|\$)\s*)?(\d+(?:[.,]\d+)?))/gi;
+  /(?:(pen|usd|s\/\.?|\$)\s*(\d+(?:[.,]\d+)?))|(?:(\d+(?:[.,]\d+)?)\s*(pen|usd|soles|dolares)\b)|(?:(?:cuesta|vale|sale|precio(?:\s+es)?|price\s+is|costs?)\s*(?:de\s+)?(?:(pen|usd|s\/\.?|\$)\s*)?(\d+(?:[.,]\d+)?)\s*(?:(pen|usd|soles|dolares)\b)?)/gi;
 
 interface PriceMention {
   amount: number;
@@ -67,7 +67,13 @@ interface OfferOccurrence {
 
 function normalizeCurrency(raw: string): string | null {
   const value = normalize(raw).replace(/\s+/g, '');
-  if (value === 'pen' || value === 's/' || value === 'soles' || value === 'sol') {
+  if (
+    value === 'pen' ||
+    value === 's/' ||
+    value === 's/.' ||
+    value === 'soles' ||
+    value === 'sol'
+  ) {
     return 'PEN';
   }
   if (value === 'usd' || value === '$' || value === 'dolares' || value === 'dolar') {
@@ -81,8 +87,11 @@ function splitSegments(text: string): string[] {
   let start = 0;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]!;
+    const isCurrencyDot = char === '.' && text[index - 1] === '/';
     const isSentenceEnd =
-      char === '.' && (index + 1 === text.length || /\s/.test(text[index + 1] ?? ''));
+      char === '.' &&
+      !isCurrencyDot &&
+      (index + 1 === text.length || /\s/.test(text[index + 1] ?? ''));
     if (
       char === ';' ||
       char === '\n' ||
@@ -104,7 +113,7 @@ function extractPriceMentions(text: string): PriceMention[] {
   for (const match of text.matchAll(PRICE_PATTERN)) {
     const rawAmount = match[2] ?? match[3] ?? match[6];
     if (!rawAmount) continue;
-    const rawCurrency = match[1] ?? match[4] ?? match[5] ?? null;
+    const rawCurrency = match[1] ?? match[4] ?? match[5] ?? match[7] ?? null;
     const amount = Number(rawAmount.replace(',', '.'));
     if (!Number.isFinite(amount)) continue;
     const start = match.index ?? 0;

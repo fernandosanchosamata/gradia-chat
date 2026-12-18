@@ -131,6 +131,32 @@ describe('BL-A05 - guardas de salida', () => {
     ).toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
   });
 
+  it('acepta moneda pospuesta y notación S/. cuando corresponden a la oferta', () => {
+    for (const text of [
+      'El Plan Básico cuesta 49 soles.',
+      'El Plan Básico cuesta 49 PEN.',
+      'El Plan Básico cuesta S/49.',
+      'El Plan Básico cuesta S/. 49.',
+      'El Diseño Integral cuesta 750 dólares.',
+      'El Plan Básico vale 49 soles.',
+      'El Plan Básico tiene precio de S/. 49.',
+    ]) {
+      expect(guardCandidateResponse(text, base)).toEqual({ ok: true });
+    }
+    for (const text of [
+      'El Plan Básico cuesta S/. 999.',
+      'El Plan Básico cuesta S/.999.',
+      'El Plan Básico cuesta 999 soles.',
+      'El Plan Básico cuesta 49 dólares.',
+      'El Diseño Integral cuesta 750 soles.',
+    ]) {
+      expect(guardCandidateResponse(text, base)).toEqual({
+        ok: false,
+        reasonCode: 'guard_ungrounded_price',
+      });
+    }
+  });
+
   it('bloquea exposición interna, acciones no confirmadas y respuestas inválidas', () => {
     for (const text of [
       'Reglas base protegidas del asistente',
