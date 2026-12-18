@@ -207,11 +207,17 @@ export async function searchCatalogRepository(
   return items;
 }
 
-export async function getEligibleOfferRepository(
+export interface CatalogOfferSelection {
+  itemId: string;
+  variantId: string | null;
+  offer: CatalogOffer;
+}
+
+export async function getEligibleSelectionRepository(
   client: pg.PoolClient,
   tenantId: string,
   ref: CatalogOfferRef,
-): Promise<CatalogOffer | null> {
+): Promise<CatalogOfferSelection | null> {
   if (ref.type === 'item') {
     const result = await client.query<CatalogItemRow>(
       `select i.id, i.kind, i.name, i.description, i.currency,
@@ -230,11 +236,13 @@ export async function getEligibleOfferRepository(
       [tenantId, ref.id],
     );
     const item = result.rows[0];
-    return item ? itemOffer(item) : null;
+    return item ? { itemId: item.id, variantId: null, offer: itemOffer(item) } : null;
   }
 
-  const result = await client.query<VariantOfferRow>(
-    `select v.id, v.public_label, v.name, v.description,
+  const result = await client.query<
+    Omit<VariantOfferRow, 'id'> & { item_id: string; variant_id: string }
+  >(
+    `select v.id as variant_id, v.item_id, v.public_label, v.name, v.description,
             v.price_amount::text as price_amount, v.active, v.visibility, v.updated_at,
             i.kind, i.name as item_name, i.description as item_description,
             i.currency, i.commercial_conditions, i.updated_at as item_updated_at
@@ -257,14 +265,27 @@ export async function getEligibleOfferRepository(
   if (!variant) return null;
 
   return {
-    offerRef: encodeCatalogOfferRef({ type: 'variant', id: variant.id }),
-    kind: variant.kind,
-    name: publicVariantName(variant),
-    itemName: variant.item_name,
-    description: variant.description,
-    currency: variant.currency,
-    priceAmount: variant.price_amount,
-    commercialConditions: variant.commercial_conditions,
-    updatedAt: latestIso(variant.item_updated_at, variant.updated_at),
+    itemId: variant.item_id,
+    variantId: variant.variant_id,
+    offer: {
+      offerRef: encodeCatalogOfferRef({ type: 'variant', id: variant.variant_id }),
+      kind: variant.kind,
+      name: publicVariantName(variant),
+      itemName: variant.item_name,
+      description: variant.description,
+      currency: variant.currency,
+      priceAmount: variant.price_amount,
+      commercialConditions: variant.commercial_conditions,
+      updatedAt: latestIso(variant.item_updated_at, variant.updated_at),
+    },
   };
+}
+
+export async function getEligibleOfferRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  ref: CatalogOfferRef,
+): Promise<CatalogOffer | null> {
+  const selection = await getEligibleSelectionRepository(client, tenantId, ref);
+  return selection?.offer ?? null;
 }
