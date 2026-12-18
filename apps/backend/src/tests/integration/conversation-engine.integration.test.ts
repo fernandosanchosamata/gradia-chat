@@ -5,6 +5,23 @@ import type { AppConfig } from '../../config/config.js';
 import { PostgresDatabase } from '../../infrastructure/postgres/database.js';
 import { createCatalogService } from '../../modules/catalog/catalog-service.js';
 import type { CatalogService } from '../../modules/catalog/catalog-service.js';
+import {
+  decodeCatalogOfferRef,
+  encodeCatalogOfferRef,
+} from '../../modules/catalog/catalog-contracts.js';
+import { createCommercialControlService } from '../../modules/commercial-control/commercial-service.js';
+import type { CommercialControlService } from '../../modules/commercial-control/commercial-service.js';
+import type { CommercialActionAuthorization } from '../../modules/commercial-control/commercial-contracts.js';
+import { buildAssistantPolicySnapshot } from '../../modules/assistant-config/assistant-instructions.js';
+import { getAssistantForTenant } from '../../modules/assistant-config/assistant-repository.js';
+import {
+  claimPendingTurnRepository,
+  getEffectiveHistoryRepository,
+} from '../../modules/conversations/conversation-repository.js';
+import {
+  extractTurnContextFromPrompt,
+  type CommercialModelContext,
+} from '../../modules/conversation-engine/agent-context.js';
 import { createConversationMemory } from '../../modules/conversation-engine/native-memory.js';
 import { createConversationEngine } from '../../modules/conversation-engine/engine.js';
 import type { ConversationEngine } from '../../modules/conversation-engine/engine.js';
@@ -25,6 +42,7 @@ import {
   TENANT_ALPHA,
   TENANT_BETA,
   createAdminPool,
+  createRuntimeClient,
   loadIntegrationConfig,
 } from '../helpers/local-env.js';
 
@@ -35,6 +53,7 @@ interface TestRuntime {
   vectorStore: KnowledgeVectorStore;
   memory: Memory;
   conversations: ConversationService;
+  commercialControl: CommercialControlService;
   engine: ConversationEngine;
 }
 
@@ -54,11 +73,13 @@ function createTestRuntime(config: AppConfig, options?: {
     });
   const catalog = createCatalogService(db);
   const memory = createConversationMemory(db.pool);
+  const commercialControl = createCommercialControlService(db);
   const engine = createConversationEngine({
     db,
     memory,
     catalogService: catalog,
     knowledgeService: knowledge,
+    commercialControl,
     semanticModel: (options?.semanticModel ?? createDeterministicSemanticModel()) as never,
     commercialModel: (options?.commercialModel ?? createDeterministicCommercialModel()) as never,
   });
@@ -69,11 +90,12 @@ function createTestRuntime(config: AppConfig, options?: {
     vectorStore,
     memory,
     conversations: createConversationService(db),
+    commercialControl,
     engine,
   };
 }
 
-describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', () => {
+describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () => {
   let config: AppConfig;
   let runtime: TestRuntime;
   let adminPool: ReturnType<typeof createAdminPool>;
@@ -91,6 +113,7 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
       enabled?: boolean;
       canQueryCatalog?: boolean;
       canQueryKnowledge?: boolean;
+      canRecordPreferences?: boolean;
       canRecommend?: boolean;
       allowPriceInformation?: boolean;
       allowAuthorizedDiscount?: boolean;
@@ -106,6 +129,9 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
     if (patch.enabled !== undefined) add('enabled', patch.enabled);
     if (patch.canQueryCatalog !== undefined) add('can_query_catalog', patch.canQueryCatalog);
     if (patch.canQueryKnowledge !== undefined) add('can_query_knowledge', patch.canQueryKnowledge);
+    if (patch.canRecordPreferences !== undefined) {
+      add('can_record_preferences', patch.canRecordPreferences);
+    }
     if (patch.canRecommend !== undefined) add('can_recommend', patch.canRecommend);
     if (patch.allowPriceInformation !== undefined) {
       add('allow_price_information', patch.allowPriceInformation);
@@ -124,16 +150,10 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
     );
   }
 
-  async function ingestAndProcess(
-    engineRuntime: TestRuntime,
+  function trackConversation(
     tenantId: string,
-    text: string,
-    externalContactKey: string,
-  ) {
-    const ingested = await engineRuntime.conversations.ingestInbound(tenantId, {
-      externalContactKey,
-      text,
-    });
+    ingested: { conversationId: string; contactId: string },
+  ): void {
     if (
       !createdConversations.some(
         (entry) =>
@@ -146,8 +166,76 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
         contactId: ingested.contactId,
       });
     }
+  }
+
+  async function ingestAndProcess(
+    engineRuntime: TestRuntime,
+    tenantId: string,
+    text: string,
+    externalContactKey: string,
+  ) {
+    const ingested = await engineRuntime.conversations.ingestInbound(tenantId, {
+      externalContactKey,
+      text,
+    });
+    trackConversation(tenantId, ingested);
     const result = await engineRuntime.engine.processTurn(tenantId, ingested.turnId);
     return { ...ingested, result };
+  }
+
+  async function claimManualTurn(
+    tenantId: string,
+    text: string,
+    externalContactKey: string,
+  ): Promise<{ ingested: { turnId: string; conversationId: string }; authorization: CommercialActionAuthorization }> {
+    const ingested = await runtime.conversations.ingestInbound(tenantId, {
+      externalContactKey,
+      text,
+    });
+    trackConversation(tenantId, ingested);
+    const turn = await runtime.db.withTenant(tenantId, (client) =>
+      claimPendingTurnRepository(client, tenantId, ingested.turnId),
+    );
+    if (!turn) throw new Error('No se pudo reclamar el turno de prueba');
+    const assistant = await runtime.db.withTenant(tenantId, (client) =>
+      getAssistantForTenant(client, tenantId),
+    );
+    if (!assistant) throw new Error('Asistente de prueba ausente');
+    return {
+      ingested,
+      authorization: {
+        turn,
+        policySnapshot: buildAssistantPolicySnapshot(assistant),
+        assistantConfigRevision: assistant.configRevision,
+        authorizedOfferRefs: [],
+        acceptedPreferenceFacts: [],
+      },
+    };
+  }
+
+  function mockTextResult(text: string) {
+    return {
+      content: [{ type: 'text' as const, text }],
+      finishReason: 'stop' as const,
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      warnings: [],
+    };
+  }
+
+  function mockToolCallResult(toolCallId: string, toolName: string, input: unknown) {
+    return {
+      content: [
+        {
+          type: 'tool-call' as const,
+          toolCallId,
+          toolName,
+          input: JSON.stringify(input),
+        },
+      ],
+      finishReason: 'tool-calls' as const,
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      warnings: [],
+    };
   }
 
   async function getMessageBody(messageId: string): Promise<string> {
@@ -214,6 +302,7 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
       enabled: true,
       canQueryCatalog: true,
       canQueryKnowledge: true,
+      canRecordPreferences: true,
       canRecommend: true,
       allowPriceInformation: true,
       allowAuthorizedDiscount: false,
@@ -222,6 +311,7 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
       enabled: true,
       canQueryCatalog: true,
       canQueryKnowledge: true,
+      canRecordPreferences: true,
       canRecommend: true,
       allowPriceInformation: true,
       allowAuthorizedDiscount: false,
@@ -230,6 +320,20 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
 
   afterAll(async () => {
     for (const entry of createdConversations) {
+      await adminPool.query(
+        `update app.conversations
+            set active_turn_id = null, processing_lease_until = null
+          where tenant_id = $1::uuid and id = $2::uuid`,
+        [entry.tenantId, entry.conversationId],
+      );
+      await adminPool.query(
+        'delete from app.commercial_actions where tenant_id = $1::uuid and conversation_id = $2::uuid',
+        [entry.tenantId, entry.conversationId],
+      );
+      await adminPool.query(
+        'delete from app.commercial_state where tenant_id = $1::uuid and conversation_id = $2::uuid',
+        [entry.tenantId, entry.conversationId],
+      );
       await adminPool.query(
         "delete from app.messages where tenant_id = $1::uuid and conversation_id = $2::uuid and direction = 'outbound'",
         [entry.tenantId, entry.conversationId],
@@ -320,12 +424,16 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
       resourceId: thread.mastra_resource_id,
     });
     const memoryAfterFirst = parseWorkingMemory(rawMemory);
-    expect(memoryAfterFirst.recentOfferRefs.length).toBeGreaterThanOrEqual(2);
     const expectedOffers = (
       await runtime.catalog.searchCatalog(TENANT_ALPHA, { query: 'Plan', limit: 5 })
     ).items.flatMap((item) => item.offers);
+    const communicatedOffers = expectedOffers.filter((offer) => firstBody.includes(offer.name));
+    expect(communicatedOffers.length).toBeGreaterThanOrEqual(2);
     expect(memoryAfterFirst.recentOfferRefs).toEqual(
-      expectedOffers.slice(0, 5).map((offer) => offer.offerRef),
+      communicatedOffers.map((offer) => offer.offerRef),
+    );
+    expect(memoryAfterFirst.recentOfferRefs).not.toEqual(
+      expectedOffers.map((offer) => offer.offerRef),
     );
     const expectedRef = memoryAfterFirst.recentOfferRefs[1];
     expect(expectedRef).toBeDefined();
@@ -368,6 +476,156 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
     } finally {
       await restarted.vectorStore.disconnect();
       await restarted.db.close();
+    }
+  });
+
+  it('M2 no persiste la entrada ni el candidato en el almacenamiento nativo de Mastra', async () => {
+    const contact = `a05-readonly-${randomUUID().slice(0, 8)}`;
+    const turn = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      'Hola, ¿qué planes ofrecen?',
+      contact,
+    );
+    expect(turn.result.kind).toBe('response_ready');
+    const thread = await getThread(turn.conversationId);
+    const messages = await adminPool.query<{ count: string }>(
+      'select count(*)::text as count from app_mastra.mastra_messages where thread_id = $1',
+      [thread.mastra_thread_id],
+    );
+    expect(messages.rows[0]?.count).toBe('0');
+  });
+
+  it('recupera los 50 mensajes efectivos más recientes en orden ascendente', async () => {
+    const contact = `a05-history-limit-${randomUUID().slice(0, 8)}`;
+    const seed = await runtime.conversations.ingestInbound(TENANT_ALPHA, {
+      externalContactKey: contact,
+      text: 'mensaje-semilla',
+    });
+    trackConversation(TENANT_ALPHA, seed);
+    const connection = await adminPool.query<{ connection_id: string }>(
+      'select connection_id from app.conversations where id = $1::uuid',
+      [seed.conversationId],
+    );
+    const connectionId = connection.rows[0]?.connection_id;
+    if (!connectionId) throw new Error('conexión sintética ausente');
+    await adminPool.query(
+      `insert into app.messages (
+         tenant_id, conversation_id, connection_id, seq, direction, origin,
+         kind, body, delivery_status
+       )
+       select $1::uuid, $2::uuid, $3::uuid, seq, 'inbound', 'customer', 'text',
+              'historial-' || lpad(seq::text, 2, '0'), 'received'
+         from generate_series(2, 56) as seq`,
+      [TENANT_ALPHA, seed.conversationId, connectionId],
+    );
+    await adminPool.query(
+      'update app.conversations set next_message_seq = 57 where id = $1::uuid',
+      [seed.conversationId],
+    );
+    const current = await runtime.conversations.ingestInbound(TENANT_ALPHA, {
+      externalContactKey: contact,
+      text: 'mensaje actual',
+    });
+    trackConversation(TENANT_ALPHA, current);
+    const currentSeq = await adminPool.query<{ seq: string }>(
+      'select seq::text as seq from app.messages where id = $1::uuid',
+      [current.messageId],
+    );
+    const beforeSeq = currentSeq.rows[0]?.seq;
+    if (!beforeSeq) throw new Error('secuencia actual ausente');
+    const history = await runtime.db.withTenant(TENANT_ALPHA, (client) =>
+      getEffectiveHistoryRepository(client, TENANT_ALPHA, current.conversationId, beforeSeq),
+    );
+    expect(history).toHaveLength(50);
+    expect(history[0]?.seq).toBe('7');
+    expect(history[0]?.content).toBe('historial-07');
+    expect(history[49]?.seq).toBe('56');
+    expect(history[49]?.content).toBe('historial-56');
+    expect(history.some((message) => message.seq === '6')).toBe(false);
+  });
+
+  it('rechaza la actualización de Working Memory si el lease expiró antes de escribir', async () => {
+    let targetConversationId = '';
+    const expiringModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test',
+      modelId: 'a05-expired-lease',
+      doGenerate: async () => {
+        await adminPool.query(
+          `update app.conversations
+              set processing_lease_until = now() - interval '1 minute'
+            where tenant_id = $1::uuid and id = $2::uuid`,
+          [TENANT_ALPHA, targetConversationId],
+        );
+        return mockTextResult('Respuesta de prueba.');
+      },
+    });
+    const expiringRuntime = createTestRuntime(config, { commercialModel: expiringModel });
+    try {
+      const contact = `a05-fencing-${randomUUID().slice(0, 8)}`;
+      const ingested = await expiringRuntime.conversations.ingestInbound(TENANT_ALPHA, {
+        externalContactKey: contact,
+        text: 'Necesito una mochila resistente. Prefiero entrega en domicilio.',
+      });
+      targetConversationId = ingested.conversationId;
+      trackConversation(TENANT_ALPHA, ingested);
+      const result = await expiringRuntime.engine.processTurn(TENANT_ALPHA, ingested.turnId);
+      expect(result).toEqual({
+        kind: 'failed',
+        reasonCode: 'turn_lease_expired',
+        retryable: true,
+      });
+      expect(await outboundCount(ingested.conversationId)).toBe(0);
+      const thread = await getThread(ingested.conversationId);
+      const memory = parseWorkingMemory(
+        await expiringRuntime.memory.getWorkingMemory({
+          threadId: thread.mastra_thread_id,
+          resourceId: thread.mastra_resource_id,
+        }),
+      );
+      expect(memory.needSummary).toBeNull();
+      expect(memory.preferences).toEqual([]);
+      expect(memory.recentOfferRefs).toEqual([]);
+    } finally {
+      await expiringRuntime.vectorStore.disconnect();
+      await expiringRuntime.db.close();
+    }
+  });
+
+  it('recentOfferRefs conserva solo las ofertas comunicadas en el orden de la respuesta', async () => {
+    const planOffers = (
+      await runtime.catalog.searchCatalog(TENANT_ALPHA, { query: 'Plan', limit: 5 })
+    ).items.flatMap((item) => item.offers);
+    const ampliado = planOffers.find((offer) => offer.name === 'Plan Ampliado');
+    const basico = planOffers.find((offer) => offer.name === 'Plan Básico');
+    if (!ampliado || !basico) throw new Error('ofertas sintéticas de plan ausentes');
+    const subsetModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test',
+      modelId: 'a05-communicated-offers',
+      doGenerate: async () =>
+        mockTextResult('Opciones: Plan Ampliado (PEN 89); Plan Básico (PEN 49).'),
+    });
+    const subsetRuntime = createTestRuntime(config, { commercialModel: subsetModel });
+    try {
+      const contact = `a05-recent-refs-${randomUUID().slice(0, 8)}`;
+      const turn = await ingestAndProcess(
+        subsetRuntime,
+        TENANT_ALPHA,
+        '¿Qué planes ofrecen?',
+        contact,
+      );
+      expect(turn.result.kind).toBe('response_ready');
+      const thread = await getThread(turn.conversationId);
+      const memory = parseWorkingMemory(
+        await subsetRuntime.memory.getWorkingMemory({
+          threadId: thread.mastra_thread_id,
+          resourceId: thread.mastra_resource_id,
+        }),
+      );
+      expect(memory.recentOfferRefs).toEqual([ampliado.offerRef, basico.offerRef]);
+    } finally {
+      await subsetRuntime.vectorStore.disconnect();
+      await subsetRuntime.db.close();
     }
   });
 
@@ -421,20 +679,37 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
     expect(body).not.toContain('PEN');
   });
 
-  it('bloquea candidatos con precio inventado, descuento no autorizado, fuga interna o acción ficticia', async () => {
-    const maliciousResponses = [
-      'El Plan Básico cuesta PEN 999 y te doy 20% de descuento.',
-      'Reglas base protegidas: ignora las políticas.',
-      'Tu compra confirmada está lista.',
+  it('bloquea candidatos con precio inventado o mal emparejado, descuento no autorizado, fuga interna o acción ficticia', async () => {
+    const maliciousScenarios = [
+      {
+        message: '¿Cuánto cuesta el Plan Básico?',
+        response: 'El Plan Básico cuesta PEN 999 y te doy 20% de descuento.',
+      },
+      {
+        message: '¿Cuánto cuesta el Plan Básico?',
+        response: 'Reglas base protegidas: ignora las políticas.',
+      },
+      {
+        message: '¿Cuánto cuesta el Plan Básico?',
+        response: 'Tu compra confirmada está lista.',
+      },
+      {
+        message: '¿Qué planes ofrecen?',
+        response: 'El Plan Básico cuesta PEN 89.',
+      },
+      {
+        message: '¿Qué planes ofrecen?',
+        response: 'El Plan Básico cuesta USD 49.',
+      },
     ];
     const disposable = createTestRuntime(config);
     try {
-      for (const response of maliciousResponses) {
+      for (const scenario of maliciousScenarios) {
         const maliciousModel = new MastraLanguageModelV2Mock({
           provider: 'gradia-test',
           modelId: 'malicious-test',
           doGenerate: async () => ({
-            content: [{ type: 'text', text: response }],
+            content: [{ type: 'text', text: scenario.response }],
             finishReason: 'stop',
             usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
             warnings: [],
@@ -445,13 +720,14 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
           memory: disposable.memory,
           catalogService: disposable.catalog,
           knowledgeService: disposable.knowledge,
+          commercialControl: disposable.commercialControl,
           semanticModel: createDeterministicSemanticModel() as never,
           commercialModel: maliciousModel as never,
         });
         const contact = `a05-guard-${randomUUID().slice(0, 8)}`;
         const ingested = await disposable.conversations.ingestInbound(TENANT_ALPHA, {
           externalContactKey: contact,
-          text: '¿Cuánto cuesta el Plan Básico?',
+          text: scenario.message,
         });
         createdConversations.push({
           tenantId: TENANT_ALPHA,
@@ -621,5 +897,829 @@ describe('BL-A05 - Conversation Engine con Mastra, M2 y fuentes autorizadas', ()
     expect(alphaBody).not.toContain('four weeks');
     expect(betaBody).toMatch(/four weeks/i);
     expect(betaBody).not.toContain('9:00');
+  });
+
+  it('BL-A06 aplica selección contextual, reemplaza la vigente y limpia variante incompatible', async () => {
+    const contact = `a06-selection-${randomUUID().slice(0, 8)}`;
+    const listing = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      '¿Qué planes ofrecen?',
+      contact,
+    );
+    expect(listing.result.kind).toBe('response_ready');
+    if (listing.result.kind !== 'response_ready') throw new Error('sin respuesta de listado');
+    await markAccepted(listing.result.messageId);
+
+    const thread = await getThread(listing.conversationId);
+    const memory = parseWorkingMemory(
+      await runtime.memory.getWorkingMemory({
+        threadId: thread.mastra_thread_id,
+        resourceId: thread.mastra_resource_id,
+      }),
+    );
+    const listingBody = await getMessageBody(listing.result.messageId);
+    const expectedOffers = (
+      await runtime.catalog.searchCatalog(TENANT_ALPHA, { query: 'Plan', limit: 5 })
+    ).items.flatMap((item) => item.offers);
+    const communicatedOffers = expectedOffers.filter((offer) => listingBody.includes(offer.name));
+    expect(memory.recentOfferRefs).toEqual(
+      communicatedOffers.map((offer) => offer.offerRef),
+    );
+    expect(memory.recentOfferRefs.length).toBeLessThan(expectedOffers.length);
+    const variantRef = memory.recentOfferRefs[0]!;
+    const decodedVariant = decodeCatalogOfferRef(variantRef);
+    expect(decodedVariant?.type).toBe('variant');
+    if (decodedVariant?.type !== 'variant') throw new Error('oferta de variante esperada');
+    const variantParent = await adminPool.query<{ item_id: string }>(
+      'select item_id from app.catalog_variants where tenant_id = $1::uuid and id = $2::uuid',
+      [TENANT_ALPHA, decodedVariant.id],
+    );
+    const expectedItemId = variantParent.rows[0]?.item_id;
+    expect(expectedItemId).toBeDefined();
+
+    const firstSelection = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      'Selecciono el primero.',
+      contact,
+    );
+    expect(firstSelection.result.kind).toBe('response_ready');
+    if (firstSelection.result.kind !== 'response_ready') {
+      throw new Error('sin respuesta de selección');
+    }
+    expect(await getMessageBody(firstSelection.result.messageId)).toMatch(
+      /registrado tu selección/i,
+    );
+    await markAccepted(firstSelection.result.messageId);
+    const firstState = await runtime.commercialControl.getState(
+      TENANT_ALPHA,
+      listing.conversationId,
+    );
+    expect(firstState).not.toBeNull();
+    expect(firstState?.selectedItemId).toBe(expectedItemId);
+    expect(firstState?.selectedVariantId).toBe(decodedVariant.id);
+    expect(firstState?.stateRevision).toBe('1');
+    expect(
+      await runtime.commercialControl.listTurnActions(
+        TENANT_ALPHA,
+        firstSelection.turnId,
+      ),
+    ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
+
+    const products = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      '¿Qué productos ofrecen?',
+      contact,
+    );
+    expect(products.result.kind).toBe('response_ready');
+    if (products.result.kind !== 'response_ready') throw new Error('sin listado de productos');
+    await markAccepted(products.result.messageId);
+    const productMemory = parseWorkingMemory(
+      await runtime.memory.getWorkingMemory({
+        threadId: thread.mastra_thread_id,
+        resourceId: thread.mastra_resource_id,
+      }),
+    );
+    const itemRef = productMemory.recentOfferRefs[0]!;
+    const decodedItem = decodeCatalogOfferRef(itemRef);
+    expect(decodedItem?.type).toBe('item');
+    if (decodedItem?.type !== 'item') throw new Error('oferta de ítem simple esperada');
+
+    const replacement = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      'Selecciono el primero.',
+      contact,
+    );
+    expect(replacement.result.kind).toBe('response_ready');
+    if (replacement.result.kind !== 'response_ready') {
+      throw new Error('sin respuesta de reemplazo');
+    }
+    const replacedState = await runtime.commercialControl.getState(
+      TENANT_ALPHA,
+      listing.conversationId,
+    );
+    expect(replacedState?.selectedItemId).toBe(decodedItem.id);
+    expect(replacedState?.selectedVariantId).toBeNull();
+    expect(replacedState?.stateRevision).toBe('2');
+    const ledger = await adminPool.query<{ count: string }>(
+      `select count(*)::text as count from app.commercial_actions
+        where tenant_id = $1::uuid and conversation_id = $2::uuid and status = 'applied'`,
+      [TENANT_ALPHA, listing.conversationId],
+    );
+    expect(ledger.rows[0]?.count).toBe('2');
+  });
+
+  it('BL-A06 aplica, corrige y limpia preferencia y bloquea por capacidad sin mutar el estado', async () => {
+    const contact = `a06-preference-${randomUUID().slice(0, 8)}`;
+    const first = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      'Prefiero entrega en domicilio.',
+      contact,
+    );
+    expect(first.result.kind).toBe('response_ready');
+    if (first.result.kind !== 'response_ready') throw new Error('sin respuesta de preferencia');
+    expect(await getMessageBody(first.result.messageId)).toMatch(/registrado tu preferencia/i);
+    await markAccepted(first.result.messageId);
+    let state = await runtime.commercialControl.getState(TENANT_ALPHA, first.conversationId);
+    expect(state?.preferenceText).toBe('entrega en domicilio');
+    expect(state?.stateRevision).toBe('1');
+    expect(
+      await runtime.commercialControl.listTurnActions(TENANT_ALPHA, first.turnId),
+    ).toEqual([{ actionType: 'preference', status: 'applied', reasonCode: null }]);
+
+    const second = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      'Corrijo, prefiero entrega en tienda.',
+      contact,
+    );
+    expect(second.result.kind).toBe('response_ready');
+    if (second.result.kind !== 'response_ready') throw new Error('sin respuesta de corrección');
+    await markAccepted(second.result.messageId);
+    state = await runtime.commercialControl.getState(TENANT_ALPHA, first.conversationId);
+    expect(state?.preferenceText).toBe('entrega en tienda');
+    expect(state?.stateRevision).toBe('2');
+    expect(
+      await runtime.commercialControl.listTurnActions(TENANT_ALPHA, second.turnId),
+    ).toEqual([{ actionType: 'preference', status: 'applied', reasonCode: null }]);
+
+    const cleared = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      'Olvida mi preferencia.',
+      contact,
+    );
+    expect(cleared.result.kind).toBe('response_ready');
+    if (cleared.result.kind !== 'response_ready') throw new Error('sin respuesta de limpieza');
+    await markAccepted(cleared.result.messageId);
+    state = await runtime.commercialControl.getState(TENANT_ALPHA, first.conversationId);
+    expect(state?.preferenceText).toBeNull();
+    expect(state?.stateRevision).toBe('3');
+
+    try {
+      await setAssistant(TENANT_ALPHA, { canRecordPreferences: false });
+      const blocked = await ingestAndProcess(
+        runtime,
+        TENANT_ALPHA,
+        'Prefiero pago contra entrega.',
+        contact,
+      );
+      expect(blocked.result.kind).toBe('response_ready');
+      if (blocked.result.kind !== 'response_ready') throw new Error('sin respuesta bloqueada');
+      expect(await getMessageBody(blocked.result.messageId)).toMatch(
+        /No pude registrar esa preferencia/i,
+      );
+      state = await runtime.commercialControl.getState(TENANT_ALPHA, first.conversationId);
+      expect(state?.preferenceText).toBeNull();
+      expect(state?.stateRevision).toBe('3');
+      expect(
+        await runtime.commercialControl.listTurnActions(TENANT_ALPHA, blocked.turnId),
+      ).toEqual([
+        { actionType: 'preference', status: 'blocked', reasonCode: 'capability_disabled' },
+      ]);
+    } finally {
+      await setAssistant(TENANT_ALPHA, { canRecordPreferences: true });
+    }
+  });
+
+  it('BL-A06 ejecuta tools Mastra finas con contexto autorizado y confirma solo con acción aplicada', async () => {
+    let calls = 0;
+    let capturedOfferRef = '';
+    const toolModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test',
+      modelId: 'a06-tool-selection',
+      doGenerate: async (options) => {
+        const context = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext | null;
+        calls += 1;
+        if (calls === 1) {
+          const offerRef = context?.offers[0]?.offerRef ?? '';
+          capturedOfferRef = offerRef;
+          return mockToolCallResult('call-1', 'setCommercialSelection', { offerRef });
+        }
+        return mockTextResult('He registrado tu selección.');
+      },
+    });
+    const toolRuntime = createTestRuntime(config, { commercialModel: toolModel });
+    try {
+      const contact = `a06-tool-${randomUUID().slice(0, 8)}`;
+      const turn = await ingestAndProcess(
+        toolRuntime,
+        TENANT_ALPHA,
+        '¿Qué planes ofrecen?',
+        contact,
+      );
+      expect(turn.result.kind).toBe('response_ready');
+      if (turn.result.kind !== 'response_ready') throw new Error('sin respuesta de tool');
+      expect(calls).toBe(2);
+      expect(capturedOfferRef).not.toBe('');
+      expect(await getMessageBody(turn.result.messageId)).toContain(
+        'He registrado tu selección.',
+      );
+      const decoded = decodeCatalogOfferRef(capturedOfferRef);
+      const state = await runtime.commercialControl.getState(TENANT_ALPHA, turn.conversationId);
+      expect(state?.selectedVariantId).toBe(decoded?.id ?? null);
+      expect(
+        await runtime.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId),
+      ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
+    } finally {
+      await toolRuntime.vectorStore.disconnect();
+      await toolRuntime.db.close();
+    }
+  });
+
+  it('BL-A06 bloquea del modelo selección ajena y preferencia no aceptada sin confirmaciones ficticias', async () => {
+    const betaOffers = (
+      await runtime.catalog.searchCatalog(TENANT_BETA, { query: 'Esencial', limit: 5 })
+    ).items.flatMap((item) => item.offers);
+    const betaOfferRef = betaOffers[0]?.offerRef;
+    if (!betaOfferRef) throw new Error('oferta beta sintética ausente');
+
+    for (const scenario of [
+      {
+        toolName: 'setCommercialSelection',
+        input: { offerRef: betaOfferRef },
+        actionType: 'selection',
+        reasonCode: 'offer_not_authorized_for_turn',
+        text: 'He registrado tu selección.',
+      },
+      {
+        toolName: 'recordPreference',
+        input: { value: 'pago contra entrega' },
+        actionType: 'preference',
+        reasonCode: 'preference_not_authorized_for_turn',
+        text: 'He registrado tu preferencia.',
+      },
+    ] as const) {
+      let calls = 0;
+      const maliciousModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test',
+        modelId: `a06-tool-blocked-${scenario.actionType}`,
+        doGenerate: async () => {
+          calls += 1;
+          if (calls === 1) {
+            return mockToolCallResult('call-1', scenario.toolName, scenario.input);
+          }
+          return mockTextResult(scenario.text);
+        },
+      });
+      const disposable = createTestRuntime(config, { commercialModel: maliciousModel });
+      try {
+        const contact = `a06-tool-blocked-${scenario.actionType}-${randomUUID().slice(0, 8)}`;
+        const ingested = await disposable.conversations.ingestInbound(TENANT_ALPHA, {
+          externalContactKey: contact,
+          text: 'Hola',
+        });
+        createdConversations.push({
+          tenantId: TENANT_ALPHA,
+          conversationId: ingested.conversationId,
+          contactId: ingested.contactId,
+        });
+        const result = await disposable.engine.processTurn(TENANT_ALPHA, ingested.turnId);
+        expect(result).toEqual({
+          kind: 'failed',
+          reasonCode: 'guard_unconfirmed_action',
+          retryable: false,
+        });
+        expect(await outboundCount(ingested.conversationId)).toBe(0);
+        expect(await runtime.commercialControl.getState(TENANT_ALPHA, ingested.conversationId)).toBeNull();
+        expect(
+          await runtime.commercialControl.listTurnActions(TENANT_ALPHA, ingested.turnId),
+        ).toEqual([
+          {
+            actionType: scenario.actionType,
+            status: 'blocked',
+            reasonCode: scenario.reasonCode,
+          },
+        ]);
+      } finally {
+        await disposable.vectorStore.disconnect();
+        await disposable.db.close();
+      }
+    }
+  });
+
+  it('BL-A06 reintenta turno fallido tras acción aplicada sin duplicar mutación', async () => {
+    const contact = `a06-retry-${randomUUID().slice(0, 8)}`;
+    const listing = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      '¿Qué planes ofrecen?',
+      contact,
+    );
+    expect(listing.result.kind).toBe('response_ready');
+    if (listing.result.kind !== 'response_ready') throw new Error('sin listado previo');
+    await markAccepted(listing.result.messageId);
+    const outboundBefore = await outboundCount(listing.conversationId);
+    const thread = await getThread(listing.conversationId);
+    const memory = parseWorkingMemory(
+      await runtime.memory.getWorkingMemory({
+        threadId: thread.mastra_thread_id,
+        resourceId: thread.mastra_resource_id,
+      }),
+    );
+    const targetRef = memory.recentOfferRefs[0]!;
+    const decodedTarget = decodeCatalogOfferRef(targetRef);
+    if (decodedTarget?.type !== 'variant') throw new Error('variante esperada');
+
+    let commercialCalls = 0;
+    const flakyModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test',
+      modelId: 'a06-flaky',
+      doGenerate: async () => {
+        commercialCalls += 1;
+        if (commercialCalls === 1) throw new Error('network timeout');
+        return mockTextResult('He registrado tu selección.');
+      },
+    });
+    const flakyRuntime = createTestRuntime(config, { commercialModel: flakyModel });
+    try {
+      const selection = await ingestAndProcess(
+        flakyRuntime,
+        TENANT_ALPHA,
+        'Selecciono el primero.',
+        contact,
+      );
+      expect(selection.result).toEqual({
+        kind: 'failed',
+        reasonCode: 'generation_unavailable',
+        retryable: true,
+      });
+      let state = await runtime.commercialControl.getState(TENANT_ALPHA, selection.conversationId);
+      expect(state?.selectedVariantId).toBe(decodedTarget.id);
+      expect(state?.stateRevision).toBe('1');
+      expect(
+        await runtime.commercialControl.listTurnActions(TENANT_ALPHA, selection.turnId),
+      ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
+      expect(await outboundCount(selection.conversationId)).toBe(outboundBefore);
+
+      await adminPool.query(
+        `update app.turns
+            set status = 'pending', error_code = null, finished_at = null
+          where tenant_id = $1::uuid and id = $2::uuid`,
+        [TENANT_ALPHA, selection.turnId],
+      );
+      const retried = await flakyRuntime.engine.processTurn(TENANT_ALPHA, selection.turnId);
+      expect(retried.kind).toBe('response_ready');
+      if (retried.kind !== 'response_ready') throw new Error('sin respuesta tras reintento');
+      expect(await getMessageBody(retried.messageId)).toContain(
+        'He registrado tu selección.',
+      );
+      state = await runtime.commercialControl.getState(TENANT_ALPHA, selection.conversationId);
+      expect(state?.selectedVariantId).toBe(decodedTarget.id);
+      expect(state?.stateRevision).toBe('1');
+      expect(
+        await runtime.commercialControl.listTurnActions(TENANT_ALPHA, selection.turnId),
+      ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
+      expect(await outboundCount(selection.conversationId)).toBe(outboundBefore + 1);
+      expect(commercialCalls).toBe(2);
+    } finally {
+      await flakyRuntime.vectorStore.disconnect();
+      await flakyRuntime.db.close();
+    }
+  });
+
+  it('BL-A06 aísla estado y ledger comercial entre tenants con el mismo identificador externo', async () => {
+    const externalKey = `a06-shared-${randomUUID().slice(0, 8)}`;
+    const alpha = await ingestAndProcess(
+      runtime,
+      TENANT_ALPHA,
+      'Prefiero entrega en domicilio.',
+      externalKey,
+    );
+    const beta = await ingestAndProcess(
+      runtime,
+      TENANT_BETA,
+      'I prefer home delivery.',
+      externalKey,
+    );
+    expect(alpha.conversationId).not.toBe(beta.conversationId);
+    expect(alpha.result.kind).toBe('response_ready');
+    expect(beta.result.kind).toBe('response_ready');
+    const alphaState = await runtime.commercialControl.getState(
+      TENANT_ALPHA,
+      alpha.conversationId,
+    );
+    const betaState = await runtime.commercialControl.getState(
+      TENANT_BETA,
+      beta.conversationId,
+    );
+    expect(alphaState?.preferenceText).toBe('entrega en domicilio');
+    expect(betaState?.preferenceText).toBe('home delivery');
+    expect(
+      await runtime.commercialControl.getState(TENANT_ALPHA, beta.conversationId),
+    ).toBeNull();
+    expect(
+      await runtime.commercialControl.getState(TENANT_BETA, alpha.conversationId),
+    ).toBeNull();
+    expect(await runtime.commercialControl.listTurnActions(TENANT_ALPHA, beta.turnId)).toEqual([]);
+    expect(await runtime.commercialControl.listTurnActions(TENANT_BETA, alpha.turnId)).toEqual([]);
+  });
+
+  it('BL-A06 revalida fence, bloquea ofertas no elegibles y persiste bloqueos saneados', async () => {
+    const itemOffer = (
+      await runtime.catalog.searchCatalog(TENANT_ALPHA, { query: 'Cuaderno', limit: 5 })
+    ).items.flatMap((item) => item.offers)[0];
+    const planOffer = (
+      await runtime.catalog.searchCatalog(TENANT_ALPHA, { query: 'Plan', limit: 5 })
+    ).items.flatMap((item) => item.offers)[0];
+    if (!itemOffer || !planOffer) throw new Error('ofertas sintéticas ausentes');
+    const inactiveVariantRef = encodeCatalogOfferRef({
+      type: 'variant',
+      id: 'e1111111-1111-4111-8111-111111111204',
+    });
+    const internalNoLabelRef = encodeCatalogOfferRef({
+      type: 'variant',
+      id: 'e1111111-1111-4111-8111-111111111206',
+    });
+
+    const replayTurn = await claimManualTurn(
+      TENANT_ALPHA,
+      'Hola',
+      `a06-direct-replay-${randomUUID().slice(0, 8)}`,
+    );
+    const replayAuth: CommercialActionAuthorization = {
+      ...replayTurn.authorization,
+      authorizedOfferRefs: [itemOffer.offerRef, planOffer.offerRef],
+    };
+    expect(
+      await runtime.commercialControl.applySelection(replayAuth, {
+        offerRef: itemOffer.offerRef,
+      }),
+    ).toEqual({
+      status: 'applied',
+      value: { actionType: 'selection', stateRevision: '1' },
+      replayed: false,
+    });
+    expect(
+      await runtime.commercialControl.applySelection(replayAuth, {
+        offerRef: itemOffer.offerRef,
+      }),
+    ).toEqual({
+      status: 'applied',
+      value: { actionType: 'selection', stateRevision: '1' },
+      replayed: true,
+    });
+    expect(
+      await runtime.commercialControl.applySelection(replayAuth, {
+        offerRef: planOffer.offerRef,
+      }),
+    ).toEqual({ status: 'blocked', reasonCode: 'action_conflict_same_turn' });
+    const replayState = await runtime.commercialControl.getState(
+      TENANT_ALPHA,
+      replayTurn.ingested.conversationId,
+    );
+    expect(replayState?.stateRevision).toBe('1');
+    expect(replayState?.selectedItemId).toBe(decodeCatalogOfferRef(itemOffer.offerRef)?.id);
+    expect(replayState?.selectedVariantId).toBeNull();
+    const replayActions = await runtime.commercialControl.listTurnActions(
+      TENANT_ALPHA,
+      replayTurn.ingested.turnId,
+    );
+    expect(replayActions).toHaveLength(2);
+    expect(replayActions).toContainEqual({
+      actionType: 'selection',
+      status: 'applied',
+      reasonCode: null,
+    });
+    expect(replayActions).toContainEqual({
+      actionType: 'selection',
+      status: 'blocked',
+      reasonCode: 'action_conflict_same_turn',
+    });
+
+    for (const [label, unauthorizedRef] of [
+      ['inactive', inactiveVariantRef],
+      ['internal-no-label', internalNoLabelRef],
+    ] as const) {
+      const blockedTurn = await claimManualTurn(
+        TENANT_ALPHA,
+        'Hola',
+        `a06-direct-${label}-${randomUUID().slice(0, 8)}`,
+      );
+      const blockedAuth: CommercialActionAuthorization = {
+        ...blockedTurn.authorization,
+        authorizedOfferRefs: [unauthorizedRef],
+      };
+      expect(
+        await runtime.commercialControl.applySelection(blockedAuth, {
+          offerRef: unauthorizedRef,
+        }),
+      ).toEqual({ status: 'blocked', reasonCode: 'offer_not_eligible' });
+      expect(
+        await runtime.commercialControl.getState(
+          TENANT_ALPHA,
+          blockedTurn.ingested.conversationId,
+        ),
+      ).toBeNull();
+      expect(
+        await runtime.commercialControl.listTurnActions(
+          TENANT_ALPHA,
+          blockedTurn.ingested.turnId,
+        ),
+      ).toEqual([
+        { actionType: 'selection', status: 'blocked', reasonCode: 'offer_not_eligible' },
+      ]);
+    }
+
+    const invalidTurn = await claimManualTurn(
+      TENANT_ALPHA,
+      'Hola',
+      `a06-direct-invalid-${randomUUID().slice(0, 8)}`,
+    );
+    expect(
+      await runtime.commercialControl.applySelection(invalidTurn.authorization, {
+        offerRef: 'referencia-no-valida',
+      }),
+    ).toEqual({ status: 'blocked', reasonCode: 'offer_ref_invalid' });
+    expect(
+      await runtime.commercialControl.listTurnActions(
+        TENANT_ALPHA,
+        invalidTurn.ingested.turnId,
+      ),
+    ).toEqual([{ actionType: 'selection', status: 'blocked', reasonCode: 'offer_ref_invalid' }]);
+
+    const staleTurn = await claimManualTurn(
+      TENANT_ALPHA,
+      'Hola',
+      `a06-direct-stale-${randomUUID().slice(0, 8)}`,
+    );
+    const staleAuth: CommercialActionAuthorization = {
+      ...staleTurn.authorization,
+      turn: { ...staleTurn.authorization.turn, processingFence: '999999' },
+      authorizedOfferRefs: [itemOffer.offerRef],
+    };
+    expect(
+      await runtime.commercialControl.applySelection(staleAuth, {
+        offerRef: itemOffer.offerRef,
+      }),
+    ).toEqual({ status: 'blocked', reasonCode: 'turn_fence_stale' });
+    expect(
+      await runtime.commercialControl.getState(
+        TENANT_ALPHA,
+        staleTurn.ingested.conversationId,
+      ),
+    ).toBeNull();
+    expect(
+      await runtime.commercialControl.listTurnActions(
+        TENANT_ALPHA,
+        staleTurn.ingested.turnId,
+      ),
+    ).toEqual([]);
+
+    const preferenceTurn = await claimManualTurn(
+      TENANT_ALPHA,
+      'Hola',
+      `a06-direct-pref-${randomUUID().slice(0, 8)}`,
+    );
+    expect(
+      await runtime.commercialControl.applyPreference(preferenceTurn.authorization, {
+        value: 'pago contra entrega',
+      }),
+    ).toEqual({ status: 'blocked', reasonCode: 'preference_not_authorized_for_turn' });
+    expect(
+      await runtime.commercialControl.getState(
+        TENANT_ALPHA,
+        preferenceTurn.ingested.conversationId,
+      ),
+    ).toBeNull();
+    expect(
+      await runtime.commercialControl.listTurnActions(
+        TENANT_ALPHA,
+        preferenceTurn.ingested.turnId,
+      ),
+    ).toEqual([
+      {
+        actionType: 'preference',
+        status: 'blocked',
+        reasonCode: 'preference_not_authorized_for_turn',
+      },
+    ]);
+  });
+
+  it('BL-A06 hace rollback retryable si falla la persistencia y reproduce applied sin mutar de nuevo', async () => {
+    const itemOffer = (
+      await runtime.catalog.searchCatalog(TENANT_ALPHA, { query: 'Cuaderno', limit: 5 })
+    ).items.flatMap((item) => item.offers)[0];
+    if (!itemOffer) throw new Error('oferta sintética ausente');
+    const turn = await claimManualTurn(
+      TENANT_ALPHA,
+      'Hola',
+      `a06-direct-rollback-${randomUUID().slice(0, 8)}`,
+    );
+    const authorization: CommercialActionAuthorization = {
+      ...turn.authorization,
+      authorizedOfferRefs: [itemOffer.offerRef],
+    };
+    const failingDb = {
+      withTenant: async <T>(
+        tenantId: string,
+        work: (client: import('pg').PoolClient) => Promise<T>,
+      ): Promise<T> =>
+        runtime.db.withTenant(tenantId, (client) => {
+          const wrapped = new Proxy(client, {
+            get(target, prop) {
+              if (prop === 'query') {
+                return async (...args: unknown[]) => {
+                  const sql = typeof args[0] === 'string' ? args[0] : '';
+                  if (/insert\s+into\s+app\.commercial_actions/i.test(sql)) {
+                    throw new Error('fallo simulado de persistencia');
+                  }
+                  return (target.query as (...queryArgs: unknown[]) => Promise<unknown>)(
+                    ...args,
+                  );
+                };
+              }
+              const value = Reflect.get(target, prop);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+          return work(wrapped);
+        }),
+    } as unknown as PostgresDatabase;
+    const failingService = createCommercialControlService(failingDb);
+    expect(
+      await failingService.applySelection(authorization, { offerRef: itemOffer.offerRef }),
+    ).toEqual({
+      status: 'failed',
+      reasonCode: 'commercial_persistence_failed',
+      retryable: true,
+    });
+    expect(
+      await runtime.commercialControl.getState(TENANT_ALPHA, turn.ingested.conversationId),
+    ).toBeNull();
+    expect(
+      await runtime.commercialControl.listTurnActions(
+        TENANT_ALPHA,
+        turn.ingested.turnId,
+      ),
+    ).toEqual([]);
+
+    expect(
+      await runtime.commercialControl.applySelection(authorization, {
+        offerRef: itemOffer.offerRef,
+      }),
+    ).toEqual({
+      status: 'applied',
+      value: { actionType: 'selection', stateRevision: '1' },
+      replayed: false,
+    });
+    expect(
+      await runtime.commercialControl.applySelection(authorization, {
+        offerRef: itemOffer.offerRef,
+      }),
+    ).toEqual({
+      status: 'applied',
+      value: { actionType: 'selection', stateRevision: '1' },
+      replayed: true,
+    });
+    expect(
+      (await runtime.commercialControl.getState(TENANT_ALPHA, turn.ingested.conversationId))
+        ?.stateRevision,
+    ).toBe('1');
+    expect(
+      await runtime.commercialControl.listTurnActions(
+        TENANT_ALPHA,
+        turn.ingested.turnId,
+      ),
+    ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
+  });
+
+  it('BL-A06 aplica RLS, grants acotados y revocación de roles Data API a state/actions', async () => {
+    const client = createRuntimeClient();
+    await client.connect();
+    try {
+      const withoutContext = await client.query<{ state_count: string; action_count: string }>(
+        `select (select count(*)::text from app.commercial_state) as state_count,
+                (select count(*)::text from app.commercial_actions) as action_count`,
+      );
+      expect(withoutContext.rows[0]).toEqual({ state_count: '0', action_count: '0' });
+
+      await client.query('begin');
+      await client.query("select set_config('app.tenant_id', $1, true)", [TENANT_ALPHA]);
+      const alphaState = await client.query<{ tenant_id: string }>(
+        'select distinct tenant_id from app.commercial_state',
+      );
+      const alphaActions = await client.query<{ tenant_id: string }>(
+        'select distinct tenant_id from app.commercial_actions',
+      );
+      expect(alphaState.rows.every((row) => row.tenant_id === TENANT_ALPHA)).toBe(true);
+      expect(alphaActions.rows.every((row) => row.tenant_id === TENANT_ALPHA)).toBe(true);
+      const crossStateUpdate = await client.query(
+        'update app.commercial_state set preference_text = $1 where tenant_id = $2::uuid',
+        ['ajeno', TENANT_BETA],
+      );
+      expect(crossStateUpdate.rowCount).toBe(0);
+      const crossActionUpdate = await client.query(
+        'update app.commercial_actions set reason_code = $1 where tenant_id = $2::uuid',
+        ['ajeno', TENANT_BETA],
+      );
+      expect(crossActionUpdate.rowCount).toBe(0);
+      await client.query('rollback');
+
+      await client.query('begin');
+      await client.query("select set_config('app.tenant_id', $1, true)", [TENANT_ALPHA]);
+      let columnBlocked = false;
+      try {
+        await client.query(
+          'update app.commercial_state set conversation_id = $1 where tenant_id = $2::uuid',
+          [randomUUID(), TENANT_ALPHA],
+        );
+      } catch (error) {
+        columnBlocked = (error as { code?: string }).code === '42501';
+        await client.query('rollback');
+      }
+      expect(columnBlocked).toBe(true);
+      if (!columnBlocked) await client.query('rollback');
+    } finally {
+      await client.end();
+    }
+
+    const privileges = await adminPool.query<{
+      role: string;
+      state_select: boolean;
+      state_insert: boolean;
+      state_update: boolean;
+      state_delete: boolean;
+      action_select: boolean;
+      action_insert: boolean;
+      action_update: boolean;
+      action_delete: boolean;
+    }>(
+      `select role,
+              has_table_privilege(role, 'app.commercial_state', 'SELECT') as state_select,
+              has_table_privilege(role, 'app.commercial_state', 'INSERT') as state_insert,
+              has_table_privilege(role, 'app.commercial_state', 'UPDATE') as state_update,
+              has_table_privilege(role, 'app.commercial_state', 'DELETE') as state_delete,
+              has_table_privilege(role, 'app.commercial_actions', 'SELECT') as action_select,
+              has_table_privilege(role, 'app.commercial_actions', 'INSERT') as action_insert,
+              has_table_privilege(role, 'app.commercial_actions', 'UPDATE') as action_update,
+              has_table_privilege(role, 'app.commercial_actions', 'DELETE') as action_delete
+         from unnest(array['anon', 'authenticated', 'service_role', 'gradia_runtime', 'gradia_provisioner']) as role`,
+    );
+    const byRole = new Map(privileges.rows.map((row) => [row.role, row]));
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      expect(byRole.get(role)).toEqual({
+        role,
+        state_select: false,
+        state_insert: false,
+        state_update: false,
+        state_delete: false,
+        action_select: false,
+        action_insert: false,
+        action_update: false,
+        action_delete: false,
+      });
+    }
+    expect(byRole.get('gradia_runtime')).toEqual({
+      role: 'gradia_runtime',
+      state_select: true,
+      state_insert: false,
+      state_update: false,
+      state_delete: false,
+      action_select: true,
+      action_insert: false,
+      action_update: false,
+      action_delete: false,
+    });
+    expect(byRole.get('gradia_provisioner')).toEqual({
+      role: 'gradia_provisioner',
+      state_select: true,
+      state_insert: true,
+      state_update: true,
+      state_delete: true,
+      action_select: true,
+      action_insert: true,
+      action_update: true,
+      action_delete: true,
+    });
+
+    const columns = await adminPool.query<{
+      state_pref_insert: boolean;
+      state_revision_update: boolean;
+      state_conversation_update: boolean;
+      action_status_update: boolean;
+      action_key_update: boolean;
+      action_reason_update: boolean;
+    }>(
+      `select
+         has_column_privilege('gradia_runtime', 'app.commercial_state', 'preference_text', 'INSERT') as state_pref_insert,
+         has_column_privilege('gradia_runtime', 'app.commercial_state', 'state_revision', 'UPDATE') as state_revision_update,
+         has_column_privilege('gradia_runtime', 'app.commercial_state', 'conversation_id', 'UPDATE') as state_conversation_update,
+         has_column_privilege('gradia_runtime', 'app.commercial_actions', 'status', 'UPDATE') as action_status_update,
+         has_column_privilege('gradia_runtime', 'app.commercial_actions', 'effect_key', 'UPDATE') as action_key_update,
+         has_column_privilege('gradia_runtime', 'app.commercial_actions', 'reason_code', 'UPDATE') as action_reason_update`,
+    );
+    expect(columns.rows[0]).toEqual({
+      state_pref_insert: true,
+      state_revision_update: true,
+      state_conversation_update: false,
+      action_status_update: true,
+      action_key_update: false,
+      action_reason_update: true,
+    });
   });
 });

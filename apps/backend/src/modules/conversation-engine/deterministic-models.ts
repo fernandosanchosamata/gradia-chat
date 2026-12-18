@@ -60,6 +60,12 @@ function buildDeterministicSemantic(context: SemanticModelContext): RawSemanticT
   const isInformation = /\b(horario|hora|cuando|donde|duracion|cuanto dura|cuanto tarda|politica|envio|entrega|what|how long|when|where|schedule|information)\b/.test(lower);
   const isOrientation = /\b(que ofrecen|servicios|productos|planes|opciones|alternativas|offer|options|which)\b/.test(lower);
   const isRecommendation = /\b(recomiend|recomend|recommend)\b/.test(lower);
+  const isSelection =
+    /\b(selecciono|seleccionar|selecciona|me quedo con|elijo|escojo|i choose|i select|i'll take|i will take)\b/.test(lower) ||
+    /\b(?:quiero|prefiero)\s+(?:el|la|los|las|the)?\s*(?:primero|primera|segundo|segunda|tercero|tercera|first|second|third)\b/.test(lower);
+  const isPreference = /\b(prefiero|mi preferencia es|i prefer|preference is)\b/.test(lower);
+  const preferenceRemovalMatch =
+    /\b(?:olvida|elimina|quita|borra)\s+(?:mi|la)\s+preferencia\b/i.exec(text);
 
   if (isGreeting) addIntent('greeting');
   if (isAcknowledgement) addIntent('acknowledgement');
@@ -72,6 +78,8 @@ function buildDeterministicSemantic(context: SemanticModelContext): RawSemanticT
   if (isInformation) addIntent('information');
   if (isOrientation) addIntent('orientation');
   if (isRecommendation) addIntent('recommendation');
+  if (isSelection) addIntent('selection');
+  if (isPreference || preferenceRemovalMatch) addIntent('preference');
 
   const references: RawSemanticTurn['references'] = [];
   const referencePatterns: Array<{ pattern: RegExp; index: number; mention: string }> = [
@@ -92,7 +100,16 @@ function buildDeterministicSemantic(context: SemanticModelContext): RawSemanticT
 
   const facts: RawSemanticTurn['facts'] = [];
   const preferenceMatch = /\b(?:prefiero|mi preferencia es|i prefer|preference is)\s+([^,.;!?]+)/i.exec(text);
-  if (preferenceMatch?.[1]) {
+  if (preferenceRemovalMatch) {
+    const previous = workingMemory.preferences[0] ?? null;
+    facts.push({
+      kind: 'preference',
+      value: previous ?? 'preferencia',
+      evidence: preferenceRemovalMatch[0].trim(),
+      operation: 'remove',
+      previousValue: previous,
+    });
+  } else if (preferenceMatch?.[1]) {
     const value = preferenceMatch[1].trim();
     const previous = workingMemory.preferences[0] ?? null;
     facts.push({
@@ -172,6 +189,35 @@ function buildDeterministicResponse(context: CommercialModelContext): string {
       english
         ? 'I cannot offer unauthorized discounts.'
         : 'No puedo ofrecer descuentos no autorizados.',
+    );
+  }
+
+  const selectionAction = context.commercialActions.find(
+    (action) => action.actionType === 'selection',
+  );
+  if (selectionAction) {
+    parts.push(
+      selectionAction.status === 'applied'
+        ? english
+          ? 'I have recorded your selection.'
+          : 'He registrado tu selección.'
+        : english
+          ? 'I could not update that selection.'
+          : 'No pude actualizar esa selección.',
+    );
+  }
+  const preferenceAction = context.commercialActions.find(
+    (action) => action.actionType === 'preference',
+  );
+  if (preferenceAction) {
+    parts.push(
+      preferenceAction.status === 'applied'
+        ? english
+          ? 'I have recorded your preference.'
+          : 'He registrado tu preferencia.'
+        : english
+          ? 'I could not record that preference.'
+          : 'No pude registrar esa preferencia.',
     );
   }
 

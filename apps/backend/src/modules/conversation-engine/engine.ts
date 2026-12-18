@@ -12,12 +12,19 @@ import { getAssistantForTenant } from '../assistant-config/assistant-repository.
 import type { AssistantProfile } from '../assistant-config/assistant-repository.js';
 import type { CatalogOffer } from '../catalog/catalog-contracts.js';
 import type { CatalogService } from '../catalog/catalog-service.js';
+import type {
+  CommercialActionAuthorization,
+  CommercialActionSummary,
+  CommercialTurnActionSummary,
+} from '../commercial-control/commercial-contracts.js';
+import type { CommercialControlService } from '../commercial-control/commercial-service.js';
 import type { KnowledgeService } from '../knowledge/knowledge-service.js';
 import {
   claimPendingTurnRepository,
   finishTurnRepository,
   getEffectiveHistoryRepository,
   insertPendingAssistantMessageRepository,
+  validateAuthorizedTurnRepository,
 } from '../conversations/conversation-repository.js';
 import type {
   AuthorizedTurnContext,
@@ -32,7 +39,8 @@ import {
   type SemanticModelContext,
 } from './agent-context.js';
 import { CONVERSATION_MEMORY_OPTIONS } from './native-memory.js';
-import { guardCandidateResponse } from './output-guard.js';
+import { createCommercialControlTools } from './commercial-tools.js';
+import { guardCandidateResponse, type OutputGuardContext } from './output-guard.js';
 import {
   SEMANTIC_BASE_INSTRUCTIONS,
   semanticTurnSchema,
@@ -40,6 +48,7 @@ import {
 } from './semantic-schema.js';
 import {
   applyAcceptedFacts,
+  deriveCommunicatedOfferRefs,
   parseWorkingMemory,
   workingMemorySchema,
   type AcceptedFact,
@@ -51,6 +60,7 @@ export interface ConversationEngineDependencies {
   memory: Memory;
   catalogService: CatalogService;
   knowledgeService: KnowledgeService;
+  commercialControl: CommercialControlService;
   semanticModel: MastraModelConfig;
   commercialModel: MastraModelConfig;
 }
@@ -68,6 +78,27 @@ function normalizeForMatch(value: string): string {
     .trim();
 }
 
+function deriveAcceptedSelectionOfferRef(accepted: AcceptedInterpretation): string | null {
+  if (!accepted.intents.includes('selection')) return null;
+  const reference = accepted.references.find(
+    (candidate) =>
+      (candidate.resolution === 'explicit' || candidate.resolution === 'contextual') &&
+      candidate.offerRef !== null,
+  );
+  return reference?.offerRef ?? null;
+}
+
+function deriveAcceptedPreferenceAction(
+  accepted: AcceptedInterpretation,
+): { value: string | null } | null {
+  const preferenceFacts = accepted.facts.filter((fact) => fact.kind === 'preference');
+  if (preferenceFacts.length === 0) return null;
+  const lastFact = preferenceFacts[preferenceFacts.length - 1];
+  if (!lastFact) return null;
+  if (lastFact.operation === 'remove') return { value: null };
+  return { value: lastFact.value };
+}
+
 function errorLooksInvalid(error: unknown): boolean {
   const text = `${error instanceof Error ? error.name : ''} ${error instanceof Error ? error.message : String(error)}`;
   return /schema|validation|json|structured|parse|invalid/i.test(text);
@@ -76,7 +107,15 @@ function errorLooksInvalid(error: unknown): boolean {
 export function createConversationEngine(
   deps: ConversationEngineDependencies,
 ): ConversationEngine {
-  const { db, memory, catalogService, knowledgeService, semanticModel, commercialModel } = deps;
+  const {
+    db,
+    memory,
+    catalogService,
+    knowledgeService,
+    commercialControl,
+    semanticModel,
+    commercialModel,
+  } = deps;
 
   async function finishTurn(
     tenantId: string,
@@ -132,28 +171,46 @@ export function createConversationEngine(
   }
 
   async function updateWorkingMemoryLocked(
-    threadId: string,
-    resourceId: string,
+    tenantId: string,
+    authorization: CommercialActionAuthorization,
     mutate: (current: WorkingMemory) => WorkingMemory,
-  ): Promise<WorkingMemory> {
+  ): Promise<{ ok: true; memory: WorkingMemory } | { ok: false; reasonCode: string }> {
+    const { threadId, resourceId } = authorization.turn;
     const client = await db.pool.connect();
     const lockKey = `gradia:wm:${threadId}`;
     try {
-      await client.query("select pg_advisory_lock(hashtextextended($1, 0))", [lockKey]);
+      await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [lockKey]);
       try {
-        await ensureThread(threadId, resourceId);
-        const raw = await memory.getWorkingMemory({ threadId, resourceId });
-        const current = parseWorkingMemory(raw);
-        const next = workingMemorySchema.parse(mutate(current));
-        await memory.updateWorkingMemory({
-          threadId,
-          resourceId,
-          workingMemory: JSON.stringify(next),
-        });
-        return next;
+        await client.query('begin');
+        try {
+          await client.query("select set_config('app.tenant_id', $1, true)", [tenantId]);
+          const authorizationFailure = await validateAuthorizedTurnRepository(
+            client,
+            authorization.turn,
+            authorization.assistantConfigRevision,
+          );
+          if (authorizationFailure) {
+            await client.query('rollback');
+            return { ok: false, reasonCode: authorizationFailure };
+          }
+          await ensureThread(threadId, resourceId);
+          const raw = await memory.getWorkingMemory({ threadId, resourceId });
+          const current = parseWorkingMemory(raw);
+          const next = workingMemorySchema.parse(mutate(current));
+          await memory.updateWorkingMemory({
+            threadId,
+            resourceId,
+            workingMemory: JSON.stringify(next),
+          });
+          await client.query('commit');
+          return { ok: true, memory: next };
+        } catch (error) {
+          await client.query('rollback').catch(() => undefined);
+          throw error;
+        }
       } finally {
         await client
-          .query("select pg_advisory_unlock(hashtextextended($1, 0))", [lockKey])
+          .query('select pg_advisory_unlock(hashtextextended($1, 0))', [lockKey])
           .catch(() => undefined);
       }
     } finally {
@@ -427,6 +484,64 @@ export function createConversationEngine(
       }
 
       const offers = [...offersForTurn.values()];
+      const acceptedPreferenceFacts = accepted.facts
+        .filter((fact) => fact.kind === 'preference')
+        .map((fact) => ({
+          value: fact.value,
+          operation: fact.operation,
+          previousValue: fact.previousValue,
+        }));
+      const commercialAuthorization: CommercialActionAuthorization = {
+        turn: context,
+        policySnapshot,
+        assistantConfigRevision: assistant.configRevision,
+        authorizedOfferRefs: [...offersForTurn.keys()],
+        acceptedPreferenceFacts,
+      };
+      const commercialActions: CommercialActionSummary[] = [];
+      const acceptedSelectionOfferRef = deriveAcceptedSelectionOfferRef(accepted);
+      if (acceptedSelectionOfferRef !== null) {
+        const selectionResult = await commercialControl.applySelection(
+          commercialAuthorization,
+          { offerRef: acceptedSelectionOfferRef },
+        );
+        commercialActions.push({
+          actionType: 'selection',
+          status: selectionResult.status,
+        });
+        if (selectionResult.status === 'failed') {
+          return failTurn(
+            tenantId,
+            context,
+            selectionResult.reasonCode,
+            selectionResult.retryable,
+          );
+        }
+      }
+      const acceptedPreferenceAction = deriveAcceptedPreferenceAction(accepted);
+      if (acceptedPreferenceAction !== null) {
+        const preferenceResult = await commercialControl.applyPreference(
+          commercialAuthorization,
+          acceptedPreferenceAction,
+        );
+        commercialActions.push({
+          actionType: 'preference',
+          status: preferenceResult.status,
+        });
+        if (preferenceResult.status === 'failed') {
+          return failTurn(
+            tenantId,
+            context,
+            preferenceResult.reasonCode,
+            preferenceResult.retryable,
+          );
+        }
+      }
+      const { setCommercialSelection, recordPreference } = createCommercialControlTools({
+        authorization: commercialAuthorization,
+        commercialControl,
+      });
+
       const commercialContext: CommercialModelContext = {
         language: assistant.language,
         currentMessage: context.inboundText,
@@ -441,6 +556,7 @@ export function createConversationEngine(
         })),
         knowledgeStatus,
         catalogStatus,
+        commercialActions,
         policySnapshot,
       };
 
@@ -450,6 +566,7 @@ export function createConversationEngine(
         name: 'gradia-commercial-agent',
         instructions: commercialInstructions,
         model: commercialModel,
+        tools: { setCommercialSelection, recordPreference },
         memory,
       });
 
@@ -471,7 +588,7 @@ export function createConversationEngine(
               resource: context.resourceId,
               options: CONVERSATION_MEMORY_OPTIONS,
             },
-            maxSteps: 1,
+            maxSteps: 2,
           },
         );
         candidateText = typeof commercialResult.text === 'string' ? commercialResult.text.trim() : '';
@@ -484,10 +601,28 @@ export function createConversationEngine(
         );
       }
 
-      const allowedPriceAmounts = assistant.allowPriceInformation
-        ? offers
-            .map((offer) => (offer.priceAmount === null ? null : Number(offer.priceAmount)))
-            .filter((value): value is number => value !== null && Number.isFinite(value))
+      let turnActions: CommercialTurnActionSummary[];
+      try {
+        turnActions = await commercialControl.listTurnActions(tenantId, context.turnId);
+      } catch {
+        return failTurn(tenantId, context, 'commercial_state_unavailable', true);
+      }
+      const commercialActionState: NonNullable<OutputGuardContext['commercialActionState']> = {
+        selectionApplied: turnActions.some(
+          (action) => action.actionType === 'selection' && action.status === 'applied',
+        ),
+        preferenceApplied: turnActions.some(
+          (action) => action.actionType === 'preference' && action.status === 'applied',
+        ),
+      };
+
+      const allowedPrices = assistant.allowPriceInformation
+        ? offers.flatMap((offer) => {
+            if (offer.priceAmount === null) return [];
+            const amount = Number(offer.priceAmount);
+            if (!Number.isFinite(amount)) return [];
+            return [{ offerName: offer.name, currency: offer.currency, amount }];
+          })
         : [];
       const internalValues = [
         context.tenantId,
@@ -503,8 +638,9 @@ export function createConversationEngine(
       const guard = guardCandidateResponse(candidateText, {
         priceInformationAllowed: assistant.allowPriceInformation,
         discountAllowed: assistant.allowAuthorizedDiscount,
-        allowedPriceAmounts,
+        allowedPrices,
         internalValues,
+        commercialActionState,
       });
       if (!guard.ok) {
         return failTurn(tenantId, context, guard.reasonCode, false);
@@ -512,22 +648,31 @@ export function createConversationEngine(
 
       const resolvedCurrentRef =
         accepted.references.find((reference) => reference.offerRef !== null)?.offerRef ?? null;
-      const recentOfferRefs =
-        offers.length > 0 ? offers.map((offer) => offer.offerRef).slice(0, 5) : null;
+      const recentOfferRefs = deriveCommunicatedOfferRefs(candidateText, offers, 5);
 
+      let workingMemoryResult:
+        | { ok: true; memory: WorkingMemory }
+        | { ok: false; reasonCode: string };
       try {
-        await updateWorkingMemoryLocked(
-          context.threadId,
-          context.resourceId,
+        workingMemoryResult = await updateWorkingMemoryLocked(
+          tenantId,
+          commercialAuthorization,
           (current) => {
             let next = applyAcceptedFacts(current, accepted.facts);
             if (resolvedCurrentRef) next = { ...next, currentItemRef: resolvedCurrentRef };
-            if (recentOfferRefs) next = { ...next, recentOfferRefs };
+            if (recentOfferRefs.length > 0) {
+              next = { ...next, recentOfferRefs };
+            }
             return next;
           },
         );
       } catch {
         return failTurn(tenantId, context, 'working_memory_failed', true);
+      }
+      if (!workingMemoryResult.ok) {
+        return workingMemoryResult.reasonCode === 'turn_lease_expired'
+          ? { kind: 'failed', reasonCode: workingMemoryResult.reasonCode, retryable: true }
+          : { kind: 'skipped', reasonCode: workingMemoryResult.reasonCode };
       }
 
       return savePendingResponse(tenantId, context, candidateText);

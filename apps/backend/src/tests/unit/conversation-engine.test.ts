@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EMPTY_WORKING_MEMORY,
   applyAcceptedFacts,
+  deriveCommunicatedOfferRefs,
   parseWorkingMemory,
   workingMemorySchema,
 } from '../../modules/conversation-engine/working-memory.js';
@@ -59,18 +60,43 @@ describe('BL-A05 - Working Memory nativa y correcciones', () => {
     expect(removed.preferences).toEqual(['entrega en tienda']);
     expect(removed.relevantDetails).toEqual(['talla mediana']);
   });
+
+  it('conserva solo ofertas comunicadas y en el orden de la respuesta', () => {
+    const offers = [
+      { offerRef: 'ref-basico', name: 'Plan Básico' },
+      { offerRef: 'ref-ampliado', name: 'Plan Ampliado' },
+      { offerRef: 'ref-especializado', name: 'Plan Especializado' },
+    ];
+    expect(
+      deriveCommunicatedOfferRefs(
+        'Opciones disponibles: Plan Especializado (PEN 129); Plan Básico (PEN 49).',
+        offers,
+      ),
+    ).toEqual(['ref-especializado', 'ref-basico']);
+    expect(deriveCommunicatedOfferRefs('Te recomiendo el Plan Ampliado.', offers)).toEqual([
+      'ref-ampliado',
+    ]);
+    expect(deriveCommunicatedOfferRefs('No hay opciones disponibles.', offers)).toEqual([]);
+    expect(
+      deriveCommunicatedOfferRefs('Plan Básico y Plan Básico', offers, 1),
+    ).toEqual(['ref-basico']);
+  });
 });
 
 describe('BL-A05 - guardas de salida', () => {
   const base = {
     priceInformationAllowed: true,
     discountAllowed: false,
-    allowedPriceAmounts: [49, 750],
+    allowedPrices: [
+      { offerName: 'Plan Básico', currency: 'PEN', amount: 49 },
+      { offerName: 'Diseño Integral', currency: 'USD', amount: 750 },
+    ],
     internalValues: ['11111111-1111-4111-8111-111111111111', 'offer-ref-interno'],
   };
 
   it('permite precios oficiales autorizados y bloquea importes sin evidencia', () => {
     expect(guardCandidateResponse('El Plan Básico cuesta PEN 49.', base)).toEqual({ ok: true });
+    expect(guardCandidateResponse('El Diseño Integral cuesta USD 750.', base)).toEqual({ ok: true });
     expect(guardCandidateResponse('El Plan Básico cuesta PEN 999.', base)).toEqual({
       ok: false,
       reasonCode: 'guard_ungrounded_price',
@@ -85,6 +111,24 @@ describe('BL-A05 - guardas de salida', () => {
       ok: false,
       reasonCode: 'guard_discount_not_allowed',
     });
+  });
+
+  it('bloquea importes o monedas que no corresponden a la oferta mencionada', () => {
+    expect(
+      guardCandidateResponse('El Plan Básico cuesta PEN 750.', base),
+    ).toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
+    expect(
+      guardCandidateResponse('El Plan Básico cuesta USD 49.', base),
+    ).toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
+    expect(
+      guardCandidateResponse('El Plan Básico cuesta 49.', base),
+    ).toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
+    expect(
+      guardCandidateResponse('Opciones: Plan Básico (PEN 49); Diseño Integral (USD 750).', base),
+    ).toEqual({ ok: true });
+    expect(
+      guardCandidateResponse('El Plan Básico cuesta PEN 49 y el Diseño Integral cuesta PEN 750.', base),
+    ).toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
   });
 
   it('bloquea exposición interna, acciones no confirmadas y respuestas inválidas', () => {

@@ -1,4 +1,5 @@
 import type { CatalogOffer } from '../catalog/catalog-contracts.js';
+import type { CommercialActionSummary } from '../commercial-control/commercial-contracts.js';
 import type { KnowledgeHit, KnowledgeUnavailableReason } from '../knowledge/knowledge-contracts.js';
 import type { AssistantPolicySnapshot } from '../assistant-config/assistant-instructions.js';
 import type { EffectiveHistoryMessage } from '../conversations/conversation-contracts.js';
@@ -93,6 +94,7 @@ export interface CommercialModelContext {
   knowledgeHits: ReadonlyArray<{ title: string; content: string; score: number }>;
   knowledgeStatus: 'found' | 'not_found' | 'disabled' | 'unavailable';
   catalogStatus: 'ok' | 'disabled' | 'unavailable';
+  commercialActions: readonly CommercialActionSummary[];
   policySnapshot: AssistantPolicySnapshot;
 }
 
