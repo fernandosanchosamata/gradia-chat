@@ -1,13 +1,27 @@
 # Handoff de desarrollo — gradIA chat
 
-- **Actualizado:** 2026-12-18
-- **Agente / sesión:** OpenCode — despliegue del frontend A07, commit/push y despliegue de la primera fase BL-A08 (M05 + `backend:v9`)
-- **Etapa / BL actual:** BL-A07 `Pendiente de validación` (backend `v8`/frontend Pages desplegados; falta E2E navegador); BL-A08 `En curso` (primera fase de recepción Zernio versionada, publicada, migración 08 aplicada en staging y webhook desplegado en `v9`; falta ejecutor de turnos, Send Gate y envío)
-- **Rama y último commit relevante:** `main` · publicados en `origin/main`: `e3435f9` (`feat(a08): inicia recepción durable de webhook Zernio`) y el commit de documentación que contiene este handoff
-- **Estado del working tree:** limpio tras el commit de documentación de esta sesión
-- **Estado del trabajo:** BL-A01 `Aceptado`; D-01 aprobada como M2 e implementada/corregida en A05 (`readOnly:true`); BL-A02/A03/A04 `Pendiente de validación`; BL-A05/BL-A06 `Pendiente de validación` (staging `v9`; faltan revisión, LLM real y Evals); BL-A07 `Pendiente de validación` (backend `v9` y frontend Pages A07 desplegados; falta E2E navegador); BL-A08 `En curso` (recepción durable Zernio en staging `v9`; faltan ejecutor/Send Gate/envío real); BL-A09 no iniciado
+- **Actualizado:** 2026-12-19
+- **Agente / sesión:** Codex — ejecución local de BL-A08 y verificación de acceso A07
+- **Etapa / BL actual:** BL-A08 `En curso`. Ejecutor y despacho probados en local. Staging conserva la recepción de la primera fase.
+- **Rama y último commit relevante:** `main` · publicados en `origin/main`: `e3435f9` (`feat(a08): inicia recepción durable de webhook Zernio`) y `dfc5456` (documentación)
+- **Estado del working tree:** HANDOFF y MVP_BACKLOG con cambios previos conservados. Backend, pruebas y documentación local sin commit ni push.
+- **Estado del trabajo:** BL-A01 `Aceptado`; D-01 aprobada como M2 e implementada/corregida en A05 (`readOnly:true`); BL-A02/A03/A04 `Pendiente de validación`; BL-A05/BL-A06 `Pendiente de validación` (staging `v9`; faltan revisión, LLM real y Evals); BL-A07 `Pendiente de validación` (backend `v9` y frontend Pages A07 desplegados; falta E2E navegador); BL-A08 `En curso` (recepción durable Zernio en staging `v9`, ejecutor y Send Gate locales, pendientes aislamiento y validación remota); BL-A09 no iniciado
 
-## Objetivo de la sesión
+## Ejecución local A08 (2026-12-19)
+
+Objetivo cumplido en local desde webhook firmado sintético hasta respuesta persistida, despacho simulado y conciliación. Ver [evidencia y límites](../validation/BL-A08_LOCAL.md). El módulo `application/channel-worker.ts` se compila por separado y ejecuta un trabajo por llamada, sin activar envíos en el servidor HTTP. Se probaron dos instancias, recuperación de lease, timeout sin reenvío, referencias de ofertas aceptadas y barrera de desactivación.
+
+El responsable aplazó la prueba manual con Zernio o herramienta de desarrollo hasta después de las Evals. Esperar su indicación para iniciar A09, preparar el dataset sintético inspirado en Senses y evaluar conversaciones de varios turnos. No se creó una API de prueba ni se usaron proveedores de pago.
+
+## Acceso A07 (2026-12-19)
+
+Objetivo: investigar network_error en el dominio estable. Node 24.22.1 con Chrome 158.0.8127.108 (headless, perfil temporal, CDP) en https://gradia-chat-web.pages.dev, staging v9. Para reproducir, iniciar sesión con el administrador sintético Alfa de staging y comprobar rol y bandeja. Supabase Auth y GET /api/session, /api/tenant, /api/assistant, /api/connection y /api/conversations respondieron 200. Se mostraron Administrador del negocio y Conversaciones. El fallo original no se reprodujo. Si reaparece, identificar ruta y error del navegador sin capturar tokens. El dominio alternativo de despliegue carece de permiso CORS y no fue el utilizado.
+
+Prueba parcial. Faltan detalle, paginación y estados de entrega en navegador. Sin repetir suites ni desplegar.
+
+El responsable confirmó acceso al panel y autorizó usar una selección de información de negocio de senses_bot_db para crear datos sintéticos. Wrangler d1 list y d1 execute (solo esquema) identificaron kb_docs, commercial_offers y settings como candidatas. Verificar campos y seleccionar únicamente contenido comercial público, sin datos personales, secretos, conversaciones ni registros de clientes. No se importó contenido. Posponer consumo de IA de pago hasta completar la implementación local A08 y concretar proveedor, límites y momento de prueba. No se autorizó envío real ni nueva infraestructura.
+
+## Objetivo de la sesión anterior (2026-12-18)
 
 - Publicar el frontend A07 en Cloudflare Pages.
 - Iniciar BL-A08 con el contrato Zernio de referencia, dejando la primera fase local probada.
@@ -34,14 +48,14 @@ No se ejecutaron mensajes reales Zernio, LLM reales, Evals pagadas ni datos real
 
 ## Pendiente / bloqueos / riesgos
 
-- **BL-A08 continúa En curso:** falta ejecutor durable de `process_turn` (el motor no está conectado al runtime HTTP y no hay LLM real configurado), Send Gate, envío con `sendZernioTextMessage`, reintentos/reconciliación, estados `accepted/failed/uncertain`, actualización de `recentOfferRefs` solo con `accepted`, y cierre de fencing/lease y aislamiento nativo. Configurar Zernio ahora solo deja mensajes entrantes en la bandeja, sin respuesta automática.
-- **Secretos Zernio no configurados en staging:** `ZERNIO_API_KEY` y `ZERNIO_WEBHOOK_SECRET` deben cargarse en Secret Manager/Cloud Run (no en Git/chat/`.tmp/cloudrun-env.yaml`); para CLI local/staging van en `.env.local`/`.env.staging.local`. La conexión de cada tenant en `app.channel_connections` necesita `external_account_id` de Zernio y `status='active'`. El webhook de Zernio debe usar `https://gradia-chat-backend-893518776041.us-east5.run.app/webhooks/zernio`, evento `message.received` y el mismo secreto.
+- **BL-A08 continúa En curso.** Falta aprobar y validar aislamiento nativo de Mastra/PgVector, probar la pérdida de la conexión que protege una escritura nativa en vuelo y validar la coordinación con cambios de conexión y fuentes. Faltan ejecución remota y E2E real aplazado. Staging sigue sin respuesta automática.
+- **Secretos Zernio vinculados (2026-12-19):** gcloud secrets list y run services describe confirmaron ambas referencias en Cloud Run, última revisión lista gradia-chat-backend-00012-pzf. No se leyeron valores ni se probó firma o envío. Para CLI local/staging van en `.env.local`/`.env.staging.local`. La conexión de cada tenant en `app.channel_connections` necesita `external_account_id` de Zernio y `status='active'`. El webhook de Zernio debe usar `https://gradia-chat-backend-893518776041.us-east5.run.app/webhooks/zernio`, evento `message.received` y el mismo secreto.
 - **Ejecución durable (VAL-07/D-03):** no se creó Cloud Tasks/Scheduler ni worker persistente; decisión y costo pendientes de autorización.
 - **BL-A07:** falta E2E con navegador real de la bandeja.
 - **Aceptación/LLM/Evals:** BL-A05/A06/A07/A08 pendientes de revisión; LLM real/Evals y D-05 real de embeddings siguen pendientes antes de A09/piloto.
 - **Otros:** VAL-01–VAL-11 siguen `Pendiente`; no se ejecutaron carga, backup/restore ni producción.
 
-## Pruebas y evidencia
+## Evidencia de la primera fase (2026-12-18)
 
 Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabase local, pgvector `0.8.2`; sin llamadas externas.
 
@@ -56,10 +70,10 @@ Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabas
 
 ## Siguiente acción concreta
 
-Continuar BL-A08: implementar el ejecutor durable de turnos y el Send Gate/envío Zernio con pruebas locales, definir mecanismo de ejecución si se requiere Cloud Tasks/Scheduler, y después autorizar secretos Zernio y prueba real con número/destinatario de prueba. Revisar BL-A05/A06/A07 y decidir LLM real/Evals. No iniciar A09, GitHub Actions ni producción sin autorización.
+Revisar VAL-02/04/07/08 y D-03 con la evidencia de BL-A08 local. No cambiar esquema, roles, infraestructura ni staging sin autorización. A09 espera indicación explícita del responsable. El E2E remoto aplazado impide aceptar A08 y cerrar la puerta A aunque se puedan preparar las pruebas de A09 cuando se autoricen.
 
 ## Referencias y autorizaciones
 
 - Referencia técnica Zernio (solo lectura, sin modificar): `D:\git\ai\02_clients\sensespsicologos\senses-agente-ia` (`src/channels/zernio.ts`, `src/index.ts`, `docs/tutorial-deploy-bot.md`, `docs/traslado-numero-zernio-20261206.md`).
 - `docs/product/MVP_BACKLOG.md` BL-A07/BL-A08; `docs/design/IMPLEMENTATION_PLAN.md` A07–A08; `docs/operations/STAGING_A01.md`; `docs/decisions/D-01-historial-efectivo-m2.md`; `docs/validation/TECHNICAL_REVIEW.md`.
-- **Autorización vigente:** el responsable autorizó desplegar BL-A07 en staging, iniciar BL-A08 con la referencia Zernio, commit/push de esta primera fase, aplicar la migración 08 en staging y desplegar la imagen. **No** se autorizó configurar secretos/mensajes reales Zernio, implementar aún Cloud Tasks/Scheduler, LLM/Evals pagadas, datos reales, GitHub Actions, BL-A09, producción ni modificar la referencia.
+- **Autorización de la sesión anterior (2026-12-18):** el responsable autorizó desplegar BL-A07 en staging, iniciar BL-A08 con la referencia Zernio, commit/push de esta primera fase, aplicar la migración 08 en staging y desplegar la imagen. **No** se autorizó configurar secretos/mensajes reales Zernio, implementar aún Cloud Tasks/Scheduler, LLM/Evals pagadas, datos reales, GitHub Actions, BL-A09, producción ni modificar la referencia.
