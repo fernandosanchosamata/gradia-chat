@@ -748,6 +748,10 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
     expect(first.status).toBe(200);
     expect(await first.json()).toEqual({ ok: true });
 
+    const alternate = JSON.stringify({ ...JSON.parse(firstRaw), id: randomUUID() });
+    const repeatedMessage = await postWebhook(alternate);
+    expect(await repeatedMessage.json()).toEqual({ ok: true, duplicate: true });
+
     const duplicate = await postWebhook(firstRaw);
     expect(duplicate.status).toBe(200);
     expect(await duplicate.json()).toEqual({ ok: true, duplicate: true });

@@ -8,6 +8,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 export interface ZernioInboundEvent {
   eventType: string;
   eventKey: string;
+  providerMessageId?: string;
   accountId: string;
   conversationId: string;
   text: string;
@@ -139,15 +140,14 @@ export function parseZernioWebhookBody(body: unknown): ZernioWebhookParseResult 
   );
   if (!text) return { status: 'ignored', reason: 'non_text_or_empty' };
 
+  const providerMessageId = firstString(
+    readString(message, 'id'), readString(dataMessage, 'id'),
+    readString(message, 'messageId'), readString(dataMessage, 'messageId'),
+    readString(root, 'messageId'), readString(data, 'messageId'),
+  );
   const eventKey = firstString(
-    readString(root, 'id'),
-    readString(root, 'eventId'),
-    readString(data, 'id'),
-    readString(data, 'eventId'),
-    readString(message, 'id'),
-    readString(dataMessage, 'id'),
-    readString(message, 'messageId'),
-    readString(dataMessage, 'messageId'),
+    readString(root, 'id'), readString(root, 'eventId'),
+    readString(data, 'id'), readString(data, 'eventId'), providerMessageId,
   );
   if (!eventKey) return { status: 'ignored', reason: 'missing_event_identity' };
 
@@ -173,6 +173,7 @@ export function parseZernioWebhookBody(body: unknown): ZernioWebhookParseResult 
     event: {
       eventType: event || 'message.received',
       eventKey: eventKey.slice(0, 300),
+      ...(providerMessageId && { providerMessageId }),
       accountId,
       conversationId,
       text,

@@ -128,6 +128,7 @@ export function createZernioWebhookService(deps: {
             connectionId: connection.connection_id,
             seq,
             body: event.text,
+            ...(event.providerMessageId && { providerMessageId: event.providerMessageId }),
           });
           const turnId = await insertPendingTurnRepository(client, {
             tenantId,
@@ -181,7 +182,11 @@ export function createZernioWebhookService(deps: {
         }
         return outcome;
       } catch (error) {
-        if (error instanceof DuplicateChannelEventError) {
+        // The unique index is scoped to tenant + connection. Roll back the
+        // whole transaction (including seq allocation) before acknowledging.
+        if (error instanceof DuplicateChannelEventError ||
+            (error instanceof Error && 'code' in error && error.code === '23505' &&
+              'constraint' in error && error.constraint === 'messages_provider_message_unique')) {
           return { status: 'duplicate', eventKey: event.eventKey };
         }
         const safe = sanitizeError(error);

@@ -43,6 +43,7 @@ describe('BL-A08 - adaptador Zernio', () => {
       event: {
         eventType: 'message.received',
         eventKey: 'evt-1',
+        providerMessageId: 'msg-1',
         accountId: 'acc-1',
         conversationId: 'conv-1',
         text: 'Hola sintético',
