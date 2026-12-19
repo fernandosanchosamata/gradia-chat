@@ -1,12 +1,13 @@
 import { build } from 'esbuild';
 
 await build({
-  entryPoints: ['src/index.ts'],
+  entryPoints: ['src/index.ts', 'src/application/channel-worker.ts'],
   bundle: true,
   platform: 'node',
   format: 'esm',
   packages: 'external',
-  outfile: 'dist/index.js',
+  outdir: 'dist',
+  outbase: 'src',
   sourcemap: true,
   target: 'node24',
 });

@@ -1,3 +1,9 @@
+import { createChannelWorker } from '../../application/channel-worker.js';
+import { createDeterministicSemanticModel, createDeterministicCommercialModel } from '../../modules/conversation-engine/deterministic-models.js';
+import { createDeterministicEmbeddingProvider } from '../../modules/knowledge/knowledge-embeddings.js';
+import { PostgresDatabase } from '../../infrastructure/postgres/database.js';
+import { checkpointTurn, claimChannelJob } from '../../modules/jobs/channel-job-repository.js';
+import { finishTurnRepository } from '../../modules/conversations/conversation-repository.js';
 import { createHmac, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRuntime } from '../../bootstrap.js';
@@ -34,6 +40,7 @@ function webhookPayload(input: {
     message: {
       id: input.messageId,
       text: input.text,
+      timestamp: new Date(Date.now() - 5000).toISOString(),
       sender: {
         name: input.senderName ?? 'Cliente Zernio',
         phoneNumber: input.senderPhone ?? '+51900000001',
@@ -119,6 +126,10 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
           [TENANT_ALPHA, conversation.id],
         );
         await adminPool.query(
+          "delete from app.messages where tenant_id=$1 and conversation_id=$2 and direction='outbound'",
+          [TENANT_ALPHA, conversation.id],
+        );
+        await adminPool.query(
           'delete from app.turns where tenant_id = $1::uuid and conversation_id = $2::uuid',
           [TENANT_ALPHA, conversation.id],
         );
@@ -144,6 +155,142 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
     );
     await adminPool?.end();
   });
+
+  it('procesa dos entradas en orden, recupera leases y concilia sin repetir envíos', async () => {
+    const conversationId = 'worker-' + randomUUID();
+    conversationKeys.push(conversationId);
+    const sent: string[] = [];
+    let status = 200;
+    let verifyBarrier = false;
+    let activationLockBlocked = false;
+    const createWorker = () => createChannelWorker(config, {
+      embeddingProvider: createDeterministicEmbeddingProvider(),
+      semanticModel: createDeterministicSemanticModel() as never,
+      commercialModel: createDeterministicCommercialModel() as never,
+    }, {
+      tenantId: TENANT_ALPHA, accountId: testAccountId, conversationId,
+      apiKey: 'synthetic', apiBaseUrl: 'https://synthetic.invalid',
+      fetchImpl: async (url, init) => {
+        sent.push(String(url));
+        if (verifyBarrier) {
+          // A second connection cannot confirm deactivation during external I/O.
+          try {
+            await adminPool.query('select id from app.assistants where tenant_id=$1 for update nowait',
+              [TENANT_ALPHA]);
+          } catch (error) {
+            activationLockBlocked = (error as {code?:string}).code === '55P03';
+          }
+        }
+        if (!init?.body || status === 0) throw new Error('simulated_timeout');
+        return new Response(null, { status });
+      },
+    });
+    const first = createWorker();
+    const second = createWorker();
+    const old = new PostgresDatabase(config.database);
+    const original = await adminPool.query('select enabled from app.assistants where tenant_id=$1', [TENANT_ALPHA]);
+    const enable = (value: boolean) => adminPool.query(
+      'update app.assistants set enabled=$2 where tenant_id=$1', [TENANT_ALPHA, value],
+    );
+    const receive = async () => {
+      const raw = webhookPayload({ eventId: randomUUID(), messageId: randomUUID(),
+        text: 'Hola', conversationId, accountId: testAccountId });
+      expect((await postWebhook(raw)).status).toBe(200);
+      expect(await (await postWebhook(raw)).json()).toEqual({ ok: true, duplicate: true });
+    };
+    try {
+      await enable(true);
+      await receive();
+      await receive();
+      const stale = await old.withTenant(TENANT_ALPHA, c => claimChannelJob(c, TENANT_ALPHA, 'old', conversationId));
+      if (stale?.kind !== 'process_turn') throw new Error('claim_missing');
+      expect(stale.context.inboundSeq).toBe('1');
+      expect(await second.runNext()).toBeNull();
+      await adminPool.query("update app.jobs set lease_until=now()-interval '1 second' where id=$1", [stale.id]);
+      await adminPool.query("update app.conversations set processing_lease_until=now()-interval '1 second' where id=$1",
+        [stale.conversationId]);
+      expect(await first.runNext()).toMatchObject({kind:'response_ready'});
+      await expect(old.withTenant(TENANT_ALPHA, c => finishTurnRepository(
+        c, TENANT_ALPHA, stale.context, 'failed', 'obsolete',
+      ))).rejects.toThrow('turn_lease_lost');
+      verifyBarrier = true;
+      expect(await second.runNext()).toBe('accepted');
+      expect(activationLockBlocked).toBe(true);
+      verifyBarrier = false;
+      expect(sent).toEqual(['https://synthetic.invalid/v1/inbox/conversations/' + conversationId + '/messages']);
+      expect(await first.runNext()).toMatchObject({kind:'response_ready'});
+      status = 0;
+      expect(await second.runNext()).toBe('uncertain');
+      expect(await first.runNext()).toBeNull();
+      const pending = await adminPool.query(
+        "select id from app.messages where conversation_id=$1 and delivery_status='uncertain'",
+        [stale.conversationId],
+      );
+      expect(await first.reconcile(pending.rows[0].id, 'accepted')).toBe(true);
+      expect(await second.reconcile(pending.rows[0].id, 'accepted')).toBe(false);
+      expect(sent).toHaveLength(2);
+      await receive();
+      expect(await second.runNext()).toMatchObject({kind:'response_ready'});
+      await enable(false);
+      expect(await first.runNext()).toBe('cancelled');
+      expect(sent).toHaveLength(2);
+      await enable(true);
+      await receive();
+      status = 400;
+      expect(await first.runNext()).toMatchObject({kind:'response_ready'});
+      expect(await second.runNext()).toBe('failed');
+      expect(await first.runNext()).toBeNull();
+      expect(sent).toHaveLength(3);
+
+      // Two pools racing for the same inbound must produce a single answer.
+      await receive();
+      const race = await Promise.all([first.runNext(), second.runNext()]);
+      expect(race.filter(Boolean)).toHaveLength(1);
+      expect(race.find(Boolean)).toMatchObject({kind:'response_ready'});
+      const interrupted = await old.withTenant(TENANT_ALPHA, c =>
+        claimChannelJob(c, TENANT_ALPHA, 'crashed', conversationId));
+      if (interrupted?.kind !== 'send_message') throw new Error('missing_dispatch');
+      await adminPool.query("update app.messages set delivery_status='sending' where id=$1", [interrupted.messageId]);
+      await adminPool.query("update app.jobs set lease_until=now()-interval '1 second' where id=$1", [interrupted.id]);
+      expect(await second.runNext()).toBe('uncertain');
+      expect(await first.reconcile(interrupted.messageId, 'failed')).toBe(true);
+      expect(await second.runNext()).toBeNull();
+      expect(sent).toHaveLength(3);
+
+      await receive();
+      await adminPool.query(
+        `update app.channel_events set provider_occurred_at=now()-interval '25 hours'
+          where message_id in (select id from app.messages where conversation_id=$1)`, [stale.conversationId],
+      );
+      expect(await first.runNext()).toMatchObject({kind:'response_ready'});
+      expect(await second.runNext()).toBe('cancelled');
+      expect(sent).toHaveLength(3);
+
+      // Simulate a retryable engine failure and advance the persisted deadline.
+      await receive();
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const job = await old.withTenant(TENANT_ALPHA, client =>
+          claimChannelJob(client, TENANT_ALPHA, 'retry', conversationId));
+        if (job?.kind !== 'process_turn') throw new Error('retry_claim_missing');
+        expect(job.attempts).toBe(attempt);
+        await old.withTenant(TENANT_ALPHA, async client => {
+          await finishTurnRepository(client, TENANT_ALPHA, job.context, 'failed', 'semantic_unavailable');
+          await checkpointTurn(client, job, {kind:'failed', reasonCode:'semantic_unavailable', retryable:true});
+        });
+        const state = await adminPool.query(
+          'select status,available_at>now() as delayed from app.jobs where id=$1', [job.id]);
+        expect(state.rows[0].status).toBe(attempt < 3 ? 'pending' : 'failed');
+        if (attempt < 3) {
+          expect(state.rows[0].delayed).toBe(true);
+          await adminPool.query('update app.jobs set available_at=now() where id=$1', [job.id]);
+        }
+      }
+      expect(await first.runNext()).toBeNull();
+    } finally {
+      await enable(original.rows[0].enabled);
+      await Promise.all([old.close(), first.close(), second.close()]);
+    }
+  }, 60000);
 
   it('rechaza firma inválida, JSON inválido, eventos ignorados y configuración ausente', async () => {
     const invalidSignature = await postWebhook(
@@ -298,8 +445,9 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
       `select event_key, status, message_id
          from app.channel_events
         where tenant_id = $1::uuid and connection_id = $2::uuid
+          and message_id in (select id from app.messages where tenant_id=$1 and conversation_id=$3)
         order by created_at, event_key`,
-      [TENANT_ALPHA, conversation.connection_id],
+      [TENANT_ALPHA, conversation.connection_id, conversation.id],
     );
     expect(events.rows.map((row) => row.event_key).sort()).toEqual(
       [firstEventId, secondEventId].sort(),

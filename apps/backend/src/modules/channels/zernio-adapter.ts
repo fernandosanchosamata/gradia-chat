@@ -215,6 +215,8 @@ export async function sendZernioTextMessage(input: ZernioSendInput): Promise<Zer
   const fetchImpl = input.fetchImpl ?? fetch;
   const response = await fetchImpl(url, {
     method: 'POST',
+    signal: AbortSignal.timeout(5000),
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${input.apiKey}`,
