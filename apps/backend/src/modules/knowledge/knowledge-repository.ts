@@ -191,6 +191,8 @@ export async function failKnowledgeDocumentIndexRepository(
 
 export interface KnowledgeDocumentValidationRow {
   id: string;
+  title: string;
+  content: string;
   content_revision: string;
   indexed_revision: string | null;
   index_status: KnowledgeIndexStatus;
@@ -204,7 +206,7 @@ export async function listKnowledgeDocumentsForValidationRepository(
 ): Promise<Map<string, KnowledgeDocumentValidationRow>> {
   if (documentIds.length === 0) return new Map();
   const result = await client.query<KnowledgeDocumentValidationRow>(
-    `select id, content_revision, indexed_revision, index_status, active
+    `select id, title, content, content_revision, indexed_revision, index_status, active
        from app.knowledge_documents
       where tenant_id = $1::uuid and id = any($2::uuid[])`,
     [tenantId, [...documentIds]],

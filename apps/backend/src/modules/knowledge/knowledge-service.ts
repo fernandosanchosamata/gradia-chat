@@ -30,7 +30,7 @@ import {
   publishKnowledgeDocumentRevisionRepository,
   updateKnowledgeDocumentRepository,
 } from './knowledge-repository.js';
-import type { KnowledgeVectorStore } from './knowledge-vector-store.js';
+import { knowledgeVectorId, type KnowledgeVectorStore } from './knowledge-vector-store.js';
 
 export interface KnowledgeServiceDependencies {
   db: PostgresDatabase;
@@ -482,8 +482,9 @@ export function createKnowledgeService(deps: KnowledgeServiceDependencies): Know
         if (!metadata) continue;
         if (metadata.tenantId !== tenantId) continue;
         if (metadata.model !== embeddingProvider.id) continue;
-        if (raw.score < query.minScore) continue;
-        const key = `${metadata.documentId}:${metadata.position}`;
+        if (raw.id !== knowledgeVectorId(tenantId, metadata.documentId, metadata.revision, metadata.position)) continue;
+        if (!Number.isFinite(raw.score) || raw.score < query.minScore) continue;
+        const key = raw.id;
         const existing = candidates.get(key);
         if (existing && existing.score >= raw.score) continue;
         candidates.set(key, {
@@ -510,17 +511,23 @@ export function createKnowledgeService(deps: KnowledgeServiceDependencies): Know
         return { status: 'unavailable', reasonCode: 'document_validation_unavailable' };
       }
 
+      // Treat vector metadata as untrusted. Only publish text reproduced from the
+      // current relational source under the tenant's RLS, once per document.
+      const chunks = new Map<string, ReturnType<typeof chunkKnowledgeDocument>>();
       const hits = candidateList
-        .filter((hit) => {
+        .flatMap((hit) => {
           const document = validDocuments.get(hit.documentId);
-          return (
-            document !== undefined &&
-            document.active === true &&
-            document.index_status === 'ready' &&
-            document.indexed_revision !== null &&
-            document.indexed_revision === document.content_revision &&
-            document.content_revision === hit.revision
-          );
+          if (!document?.active || document.index_status !== 'ready' ||
+              document.indexed_revision !== document.content_revision ||
+              document.content_revision !== hit.revision || document.title !== hit.title) return [];
+          let parts = chunks.get(document.id);
+          if (!parts) {
+            parts = chunkKnowledgeDocument(document);
+            chunks.set(document.id, parts);
+          }
+          const part = parts[hit.position];
+          if (!part || part.text !== hit.content) return [];
+          return [{ ...hit, title: document.title, content: part.text }];
         })
         .sort((left, right) => right.score - left.score || left.documentId.localeCompare(right.documentId) || left.position - right.position)
         .slice(0, query.topK);

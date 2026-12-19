@@ -113,6 +113,35 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
     expect(unrelated).toEqual({ status: 'not_found' });
   });
 
+  it('A08 rechaza fragmentos suplantados incluso si la revisión y el tenant parecen válidos', async () => {
+    const title = 'Manual ' + randomUUID();
+    const content = 'La entrega sintética de Alfa se realiza los miércoles.';
+    const doc = await createDocument(TENANT_ALPHA, {title, content, active:true});
+    await processAll(TENANT_ALPHA);
+    const embeddingProvider = createDeterministicEmbeddingProvider();
+    const rows = await vectorStore.query({
+      tenantId: TENANT_ALPHA, queryVector: await embeddingProvider.embed(title + '\n' + content),
+      topK: 10, minScore: 0,
+    });
+    const hit = rows.find(row => row.metadata.documentId === doc.id);
+    if (!hit) throw new Error('missing_indexed_fixture');
+    const search = async (candidate: NonNullable<typeof hit>) => createKnowledgeService({
+      db, embeddingProvider, vectorStore: { ...vectorStore, query: async () => [candidate] },
+    }).searchKnowledge(TENANT_ALPHA, {query: title, minScore: 0});
+    expect((await search(hit)).status).toBe('found');
+    for (const candidate of [
+      { ...hit, id: hit.id.replace(TENANT_ALPHA, TENANT_BETA) },
+      { ...hit, metadata: {...hit.metadata, tenantId: TENANT_BETA} },
+      { ...hit, metadata: {...hit.metadata, content:'Contenido ajeno de Beta'} },
+      { ...hit, metadata: {...hit.metadata, title:'Título ajeno de Beta'} },
+    ]) {
+      expect(await search(candidate)).toEqual({status:'not_found'});
+    }
+    await expect(vectorStore.deleteDocument({tenantId: '', documentId:doc.id})).rejects.toThrow('vector_scope_invalid');
+    await vectorStore.deleteDocument({tenantId:TENANT_BETA, documentId:doc.id});
+    expect((await service.searchKnowledge(TENANT_ALPHA, {query:title, minScore:0})).status).toBe('found');
+  });
+
   it('aísla recuperación y vectores por tenant aunque el contenido sea idéntico', async () => {
     const token = `nocturno-${randomUUID().slice(0, 8)}`;
     const content = `## Horario ${token}\nEl club ${token} abre de 21:00 a 02:00 todos los viernes.\n\n## Preguntas frecuentes\n¿Cuándo abre el club ${token}? Abre los viernes de 21:00 a 02:00.`;
@@ -148,7 +177,8 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
   });
 
   it('un cambio de contenido invalida la revisión anterior y publica la nueva tras indexarla', async () => {
-    const token = randomUUID().replaceAll('-', '').slice(0, 10);
+    // Keep the local embedding coordinates stable across runs.
+    const token = 'revisionmostrador';
     const oldCode = `antiguo${token}`;
     const newCode = `nuevo${token}`;
     const document = await createDocument(TENANT_ALPHA, {
@@ -307,7 +337,8 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
   });
 
   it('un fallo de embeddings deja el trabajo fallido sin publicar contenido obsoleto', async () => {
-    const token = randomUUID().replaceAll('-', '').slice(0, 10);
+    // Random tokens can hash to a seeded FAQ's embedding coordinate.
+    const token = 'pruebadeindexacionfallida';
     const uniqueToken = `fallo${token}`;
     const failingProvider: EmbeddingProvider = {
       id: 'deterministic-local-v1',
@@ -342,6 +373,12 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
     expect(failedDocument.indexStatus).toBe('failed');
     expect(failedDocument.indexedRevision).toBeNull();
     expect(failedDocument.indexErrorCode).toBe('embedding_failed');
+    const indexed = await adminPool.query(
+      `select 1 from app_vectors.knowledge_chunks
+        where metadata->>'tenantId'=$1 and metadata->>'documentId'=$2`,
+      [TENANT_ALPHA, document.id],
+    );
+    expect(indexed.rowCount).toBe(0);
 
     const searchWithFailingProvider = await failingService.searchKnowledge(TENANT_ALPHA, {
       query: uniqueToken,
@@ -353,7 +390,16 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
     const searchWithWorkingProvider = await service.searchKnowledge(TENANT_ALPHA, {
       query: uniqueToken,
     });
-    expect(searchWithWorkingProvider).toEqual({ status: 'not_found' });
+    // A different document can match the same local embedding coordinate.
+    // The failed document must be absent even when the search returns hits.
+    if (searchWithWorkingProvider.status === 'found') {
+      for (const hit of searchWithWorkingProvider.hits) {
+        expect(hit.documentId).not.toBe(document.id);
+        expect(hit.content).not.toContain(uniqueToken);
+      }
+    } else {
+      expect(searchWithWorkingProvider).toEqual({ status: 'not_found' });
+    }
 
     const brokenVectorStore: KnowledgeVectorStore = {
       ...vectorStore,

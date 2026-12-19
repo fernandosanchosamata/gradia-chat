@@ -1,3 +1,4 @@
+import { isUuid } from '../../infrastructure/postgres/database.js';
 import { PgVector } from '@mastra/pg';
 import type { AppConfig } from '../../config/config.js';
 import {
@@ -7,6 +8,17 @@ import {
   KNOWLEDGE_VECTOR_NAMESPACE,
   KNOWLEDGE_VECTOR_SCHEMA,
 } from './knowledge-contracts.js';
+
+function checkScope(tenantId: string, documentId: string, revision: string) {
+  if (!isUuid(tenantId) || !isUuid(documentId) || typeof revision !== 'string' ||
+      !/^[1-9][0-9]*$/.test(revision)) {
+    throw new Error('vector_scope_invalid');
+  }
+}
+
+export function knowledgeVectorId(tenantId: string, documentId: string, revision: string, position: number) {
+  return `${tenantId}:${documentId}:${revision}:${position}`;
+}
 
 export interface KnowledgeVectorHit {
   id: string;
@@ -66,9 +78,10 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
 
   return {
     async upsertDocumentChunks(input): Promise<void> {
+      checkScope(input.tenantId, input.documentId, input.revision);
       if (input.chunks.length === 0) return;
       const ids = input.chunks.map(
-        (chunk) => `${input.tenantId}:${input.documentId}:${input.revision}:${chunk.position}`,
+        (chunk) => knowledgeVectorId(input.tenantId, input.documentId, input.revision, chunk.position),
       );
       const metadata = input.chunks.map((chunk) => ({
         tenantId: input.tenantId,
@@ -90,6 +103,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
     },
 
     async query(input): Promise<KnowledgeVectorHit[]> {
+      if (!isUuid(input.tenantId)) throw new Error('vector_scope_invalid');
       const results = await vector.query({
         indexName: KNOWLEDGE_VECTOR_INDEX,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
@@ -110,6 +124,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
     },
 
     async deleteDocument(input): Promise<void> {
+      if (!isUuid(input.tenantId) || !isUuid(input.documentId)) throw new Error('vector_scope_invalid');
       await vector.deleteVectors({
         indexName: KNOWLEDGE_VECTOR_INDEX,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
@@ -118,6 +133,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
     },
 
     async deleteRevision(input): Promise<void> {
+      checkScope(input.tenantId, input.documentId, input.revision);
       await vector.deleteVectors({
         indexName: KNOWLEDGE_VECTOR_INDEX,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
@@ -130,6 +146,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
     },
 
     async deleteOtherRevisions(input): Promise<void> {
+      checkScope(input.tenantId, input.documentId, input.revision);
       await vector.deleteVectors({
         indexName: KNOWLEDGE_VECTOR_INDEX,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
