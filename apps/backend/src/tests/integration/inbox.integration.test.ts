@@ -409,6 +409,30 @@ describe('BL-A07 - bandeja mínima, historial y aislamiento', () => {
     expect(oldestBody.nextBeforeSeq).toBeNull();
   });
 
+  it('A08 pagina por valor numérico al cruzar de 9 a 10 mensajes', async () => {
+    const fixture = await createConversationFixture({
+      tenantId: TENANT_ALPHA, externalContactKey: randomUUID(), displayName: 'Prueba de secuencias',
+      lastActivityAt: new Date().toISOString(),
+      messages: Array.from({ length: 12 }, (_, i) => ({
+        seq: String(i + 1), direction: 'inbound', origin: 'customer',
+        deliveryStatus: 'received', body: 'Mensaje sintético',
+      })),
+    });
+    let cursor: string | null = null;
+    for (const first of [9, 5, 1]) {
+      const response = await runtime.app.request(
+        `/api/conversations/${fixture.conversationId}/messages?limit=4` +
+          (cursor ? '&beforeSeq=' + cursor : ''),
+        { headers: authHeader(tokens.adminAlpha.accessToken) },
+      );
+      expect(response.status).toBe(200);
+      const page = await jsonOf<{messages: {seq: string}[]; nextBeforeSeq: string | null}>(response);
+      expect(page.messages.map(m => m.seq)).toEqual([0, 1, 2, 3].map(n => String(first + n)));
+      cursor = page.nextBeforeSeq;
+      expect(cursor).toBe(first === 1 ? null : String(first));
+    }
+  });
+
   it('protege autorización, aislamiento entre tenants y errores de entrada', async () => {
     const unauthenticated = await runtime.app.request('/api/conversations');
     expect(unauthenticated.status).toBe(401);

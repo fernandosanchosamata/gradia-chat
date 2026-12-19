@@ -844,7 +844,7 @@ export async function listConversationMessagesRepository(
       where tenant_id = $1::uuid
         and conversation_id = $2::uuid
         and ($3::bigint is null or seq < $3::bigint)
-      order by seq desc
+      order by messages.seq desc
       limit $4`,
     [tenantId, conversationId, options.beforeSeq, options.limit],
   );
