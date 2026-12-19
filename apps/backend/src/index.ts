@@ -15,7 +15,10 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const runtime = createRuntime(config);
+  const channelFactory = process.env.A08_CHANNEL_MODE === 'staging-synthetic'
+    ? (await import('./application/staging-channel.js')).createStagingChannel
+    : undefined;
+  const runtime = createRuntime(config, undefined, channelFactory);
 
   const server = serve(
     {
