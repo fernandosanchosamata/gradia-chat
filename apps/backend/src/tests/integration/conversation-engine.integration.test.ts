@@ -1,3 +1,4 @@
+import { projectAcceptedOffers } from '../../modules/conversation-engine/accepted-offers.js';
 import { randomUUID } from 'node:crypto';
 import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -247,10 +248,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
   }
 
   async function markAccepted(messageId: string): Promise<void> {
-    await adminPool.query(
-      "update app.messages set delivery_status = 'accepted', accepted_at = now() where id = $1::uuid",
+    const accepted = await adminPool.query(
+      "update app.messages set delivery_status = 'accepted', accepted_at = now() where id = $1::uuid returning tenant_id, conversation_id",
       [messageId],
     );
+    const { tenant_id, conversation_id } = accepted.rows[0];
+    await projectAcceptedOffers(runtime.db, runtime.memory, tenant_id, conversation_id);
   }
 
   async function outboundCount(conversationId: string): Promise<number> {
@@ -332,6 +335,10 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       );
       await adminPool.query(
         'delete from app.commercial_state where tenant_id = $1::uuid and conversation_id = $2::uuid',
+        [entry.tenantId, entry.conversationId],
+      );
+      await adminPool.query(
+        'delete from app.jobs where tenant_id=$1 and conversation_id=$2',
         [entry.tenantId, entry.conversationId],
       );
       await adminPool.query(
@@ -592,6 +599,78 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
+  it.each(['failed', 'cancelled', 'uncertain'])('no resuelve el segundo tras un envío %s', async status => {
+    const contact = 'a08-refs-' + randomUUID();
+    const listing = await ingestAndProcess(runtime, TENANT_ALPHA, '¿Qué planes ofrecen?', contact);
+    if (listing.result.kind !== 'response_ready') throw new Error('sin respuesta');
+    const messageId = listing.result.messageId;
+    expect(await getMessageBody(messageId)).toContain('Plan');
+    await adminPool.query('update app.messages set delivery_status=$2 where id=$1', [messageId, status]);
+    const next = await ingestAndProcess(runtime, TENANT_ALPHA, 'Quiero el segundo', contact);
+    if (next.result.kind !== 'response_ready') throw new Error('sin aclaración');
+    expect(await getMessageBody(next.result.messageId)).not.toContain('PEN');
+    expect(await runtime.commercialControl.listTurnActions(TENANT_ALPHA, next.turnId)).toEqual([]);
+    const thread = await getThread(listing.conversationId);
+    const references = async () => parseWorkingMemory(await runtime.memory.getWorkingMemory({
+      threadId: thread.mastra_thread_id, resourceId: thread.mastra_resource_id,
+    })).recentOfferRefs;
+    expect(await references()).toEqual([]);
+    if (status === 'uncertain') {
+      await markAccepted(messageId);
+      expect((await references()).length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('una aceptación tardía no desplaza las opciones más recientes', async () => {
+    const contact = 'a08-late-' + randomUUID();
+    const first = await ingestAndProcess(runtime, TENANT_ALPHA, '¿Qué planes ofrecen?', contact);
+    if (first.result.kind !== 'response_ready') throw new Error('sin listado');
+    await adminPool.query("update app.messages set delivery_status='uncertain' where id=$1",
+      [first.result.messageId]);
+    const next = await ingestAndProcess(runtime, TENANT_ALPHA, '¿Qué productos ofrecen?', contact);
+    if (next.result.kind !== 'response_ready') throw new Error('sin productos');
+    await markAccepted(next.result.messageId);
+    const thread = await getThread(next.conversationId);
+    const references = async () => parseWorkingMemory(await runtime.memory.getWorkingMemory({
+      threadId: thread.mastra_thread_id, resourceId: thread.mastra_resource_id,
+    })).recentOfferRefs;
+    const current = await references();
+    expect(current.length).toBeGreaterThan(0);
+    await markAccepted(first.result.messageId);
+    expect(await references()).toEqual(current);
+  });
+
+  it('un ejecutor sustituido no sobrescribe memoria ni crea otra respuesta', async () => {
+    const other = createTestRuntime(config);
+    try {
+      const turn = await runtime.conversations.ingestInbound(TENANT_ALPHA, {
+        externalContactKey: 'a08-reclaim-' + randomUUID(), text: 'Necesito una mochila resistente.',
+      });
+      trackConversation(TENANT_ALPHA, turn);
+      const old = await runtime.db.withTenant(TENANT_ALPHA, client =>
+        claimPendingTurnRepository(client, TENANT_ALPHA, turn.turnId));
+      if (!old) throw new Error('turn_missing');
+      await adminPool.query(
+        "update app.conversations set processing_lease_until=now()-interval '1 minute' where id=$1",
+        [turn.conversationId]);
+      const replacement = await other.db.withTenant(TENANT_ALPHA, client =>
+        claimPendingTurnRepository(client, TENANT_ALPHA, turn.turnId));
+      if (!replacement) throw new Error('reclaim_missing');
+      expect(BigInt(replacement.processingFence)).toBeGreaterThan(BigInt(old.processingFence));
+      expect(await runtime.engine.processClaimedTurn(old)).toMatchObject({
+        kind:'skipped', reasonCode:'turn_fence_stale',
+      });
+      const memory = await runtime.memory.getWorkingMemory({threadId:old.threadId,resourceId:old.resourceId});
+      expect(parseWorkingMemory(memory).needSummary).toBeNull();
+      expect(await outboundCount(turn.conversationId)).toBe(0);
+      expect(await other.engine.processClaimedTurn(replacement)).toMatchObject({kind:'response_ready'});
+      expect(await outboundCount(turn.conversationId)).toBe(1);
+    } finally {
+      await other.vectorStore.disconnect();
+      await other.db.close();
+    }
+  });
+
   it('recentOfferRefs conserva solo las ofertas comunicadas en el orden de la respuesta', async () => {
     const planOffers = (
       await runtime.catalog.searchCatalog(TENANT_ALPHA, { query: 'Plan', limit: 5 })
@@ -616,6 +695,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       );
       expect(turn.result.kind).toBe('response_ready');
       const thread = await getThread(turn.conversationId);
+      if (turn.result.kind !== 'response_ready') throw new Error('sin respuesta');
+      const before = await subsetRuntime.memory.getWorkingMemory({
+        threadId: thread.mastra_thread_id, resourceId: thread.mastra_resource_id,
+      });
+      expect(parseWorkingMemory(before).recentOfferRefs).toEqual([]);
+      await markAccepted(turn.result.messageId);
       const memory = parseWorkingMemory(
         await subsetRuntime.memory.getWorkingMemory({
           threadId: thread.mastra_thread_id,

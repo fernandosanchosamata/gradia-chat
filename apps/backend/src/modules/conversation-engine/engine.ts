@@ -1,3 +1,5 @@
+import { enqueueSendMessageJobRepository } from '../jobs/job-repository.js';
+import { stageOfferRefs, projectAcceptedOffers } from './accepted-offers.js';
 import { Agent } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import type { Memory } from '@mastra/memory';
@@ -66,6 +68,7 @@ export interface ConversationEngineDependencies {
 }
 
 export interface ConversationEngine {
+  processClaimedTurn(context: AuthorizedTurnContext): Promise<TurnResult>;
   processTurn(tenantId: string, turnId: string): Promise<TurnResult>;
 }
 
@@ -119,7 +122,7 @@ export function createConversationEngine(
 
   async function finishTurn(
     tenantId: string,
-    context: { turnId: string; conversationId: string },
+    context: AuthorizedTurnContext,
     status: 'awaiting_dispatch' | 'completed' | 'skipped' | 'failed' | 'needs_reconciliation',
     errorCode: string | null,
   ): Promise<void> {
@@ -130,7 +133,7 @@ export function createConversationEngine(
 
   async function failTurn(
     tenantId: string,
-    context: { turnId: string; conversationId: string },
+    context: AuthorizedTurnContext,
     reasonCode: string,
     retryable: boolean,
   ): Promise<TurnResult> {
@@ -140,7 +143,7 @@ export function createConversationEngine(
 
   async function skipTurn(
     tenantId: string,
-    context: { turnId: string; conversationId: string },
+    context: AuthorizedTurnContext,
     reasonCode: string,
   ): Promise<TurnResult> {
     await finishTurn(tenantId, context, 'skipped', reasonCode);
@@ -176,55 +179,36 @@ export function createConversationEngine(
     mutate: (current: WorkingMemory) => WorkingMemory,
   ): Promise<{ ok: true; memory: WorkingMemory } | { ok: false; reasonCode: string }> {
     const { threadId, resourceId } = authorization.turn;
-    const client = await db.pool.connect();
-    const lockKey = `gradia:wm:${threadId}`;
-    try {
-      await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [lockKey]);
-      try {
-        await client.query('begin');
-        try {
-          await client.query("select set_config('app.tenant_id', $1, true)", [tenantId]);
-          const authorizationFailure = await validateAuthorizedTurnRepository(
-            client,
-            authorization.turn,
-            authorization.assistantConfigRevision,
-          );
-          if (authorizationFailure) {
-            await client.query('rollback');
-            return { ok: false, reasonCode: authorizationFailure };
-          }
-          await ensureThread(threadId, resourceId);
-          const raw = await memory.getWorkingMemory({ threadId, resourceId });
-          const current = parseWorkingMemory(raw);
-          const next = workingMemorySchema.parse(mutate(current));
-          await memory.updateWorkingMemory({
-            threadId,
-            resourceId,
-            workingMemory: JSON.stringify(next),
-          });
-          await client.query('commit');
-          return { ok: true, memory: next };
-        } catch (error) {
-          await client.query('rollback').catch(() => undefined);
-          throw error;
-        }
-      } finally {
-        await client
-          .query('select pg_advisory_unlock(hashtextextended($1, 0))', [lockKey])
-          .catch(() => undefined);
-      }
-    } finally {
-      client.release();
-    }
+    return db.withTenant(tenantId, async client => {
+      // Claim/recovery and projection take the same conversation row lock.
+      // Hold it across the native call. Recheck time after reading native WM.
+      const check = () => validateAuthorizedTurnRepository(
+        client, authorization.turn, authorization.assistantConfigRevision,
+      );
+      const invalid = await check();
+      if (invalid) return { ok: false, reasonCode: invalid };
+      await ensureThread(threadId, resourceId);
+      const current = parseWorkingMemory(await memory.getWorkingMemory({ threadId, resourceId }));
+      const next = workingMemorySchema.parse(mutate(current));
+      const expired = await check();
+      if (expired) return { ok: false, reasonCode: expired };
+      await memory.updateWorkingMemory({
+        threadId, resourceId, workingMemory: JSON.stringify(next),
+      });
+      return { ok: true, memory: next };
+    });
   }
 
   async function savePendingResponse(
     tenantId: string,
     context: AuthorizedTurnContext,
     body: string,
+    refs: string[] = [],
   ): Promise<TurnResult> {
     try {
       const messageId = await db.withTenant(tenantId, async (client) => {
+        const invalid = await validateAuthorizedTurnRepository(client, context, context.configRevision);
+        if (invalid) throw new Error(invalid);
         const id = await insertPendingAssistantMessageRepository(client, {
           tenantId,
           conversationId: context.conversationId,
@@ -236,10 +220,12 @@ export function createConversationEngine(
           expectedActivationEpoch: context.assistantActivationEpoch,
           expectedConnectionRevision: context.connectionRevision,
         });
+        if (refs.length) await stageOfferRefs(memory, context, id, refs);
+        await enqueueSendMessageJobRepository(client, tenantId, context.conversationId, id);
         await finishTurnRepository(
           client,
           tenantId,
-          { turnId: context.turnId, conversationId: context.conversationId },
+          context,
           'awaiting_dispatch',
           null,
         );
@@ -251,7 +237,7 @@ export function createConversationEngine(
     }
   }
 
-  return {
+  const engine: ConversationEngine = {
     async processTurn(tenantId, turnId): Promise<TurnResult> {
       if (!isUuid(tenantId) || !isUuid(turnId)) {
         throw new AppError('invalid_request', 400, 'Turno inválido');
@@ -264,6 +250,14 @@ export function createConversationEngine(
         return { kind: 'skipped', reasonCode: 'turn_not_pending' };
       }
 
+      return engine.processClaimedTurn(context);
+    },
+
+    async processClaimedTurn(context): Promise<TurnResult> {
+      const { tenantId } = context;
+      if (context.configRevision !== context.assistantConfigRevision) {
+        return skipTurn(tenantId, context, 'assistant_config_changed');
+      }
       if (!context.assistantEnabled) {
         return skipTurn(tenantId, context, 'assistant_disabled');
       }
@@ -277,6 +271,14 @@ export function createConversationEngine(
         return skipTurn(tenantId, context, 'activation_epoch_changed');
       }
 
+      const invalid = await db.withTenant(tenantId, client =>
+        validateAuthorizedTurnRepository(client, context, context.configRevision));
+      if (invalid) {
+        if (invalid === 'turn_lease_expired') return {kind:'failed', reasonCode:invalid, retryable:true};
+        if (invalid.startsWith('turn_')) return {kind:'skipped', reasonCode:invalid};
+        return skipTurn(tenantId, context, invalid);
+      }
+
       let assistant: AssistantProfile | null;
       try {
         assistant = await db.withTenant(tenantId, (client) =>
@@ -286,6 +288,9 @@ export function createConversationEngine(
         return failTurn(tenantId, context, 'assistant_load_failed', true);
       }
       if (!assistant) return failTurn(tenantId, context, 'assistant_missing', false);
+      if (assistant.configRevision !== context.configRevision) {
+        return skipTurn(tenantId, context, 'assistant_config_changed');
+      }
 
       let effectiveHistory;
       try {
@@ -303,6 +308,11 @@ export function createConversationEngine(
 
       let workingMemory: WorkingMemory;
       try {
+        if (context.threadId !== `tenant:${tenantId}:conversation:${context.conversationId}` ||
+            context.resourceId !== `tenant:${tenantId}:contact:${context.contactId}`) {
+          return failTurn(tenantId, context, 'memory_scope_invalid', false);
+        }
+        await projectAcceptedOffers(db, memory, tenantId, context.conversationId);
         workingMemory = await loadWorkingMemory(context.threadId, context.resourceId);
       } catch {
         return failTurn(tenantId, context, 'working_memory_invalid', false);
@@ -368,7 +378,9 @@ export function createConversationEngine(
         let offerRef = reference.offerRef;
         let resolution = reference.resolution;
         if (resolution === 'explicit' || resolution === 'contextual') {
-          if (offerRef && policySnapshot.capabilities.queryCatalog) {
+          const known = resolution !== 'contextual' || (offerRef !== null &&
+            (workingMemory.recentOfferRefs.includes(offerRef) || workingMemory.currentItemRef === offerRef));
+          if (known && offerRef && policySnapshot.capabilities.queryCatalog) {
             try {
               const result = await catalogService.getOffer(tenantId, offerRef);
               if (result.status === 'found') {
@@ -660,9 +672,6 @@ export function createConversationEngine(
           (current) => {
             let next = applyAcceptedFacts(current, accepted.facts);
             if (resolvedCurrentRef) next = { ...next, currentItemRef: resolvedCurrentRef };
-            if (recentOfferRefs.length > 0) {
-              next = { ...next, recentOfferRefs };
-            }
             return next;
           },
         );
@@ -670,12 +679,16 @@ export function createConversationEngine(
         return failTurn(tenantId, context, 'working_memory_failed', true);
       }
       if (!workingMemoryResult.ok) {
+        if (!workingMemoryResult.reasonCode.startsWith('turn_')) {
+          return skipTurn(tenantId, context, workingMemoryResult.reasonCode);
+        }
         return workingMemoryResult.reasonCode === 'turn_lease_expired'
           ? { kind: 'failed', reasonCode: workingMemoryResult.reasonCode, retryable: true }
           : { kind: 'skipped', reasonCode: workingMemoryResult.reasonCode };
       }
 
-      return savePendingResponse(tenantId, context, candidateText);
+      return savePendingResponse(tenantId, context, candidateText, recentOfferRefs);
     },
   };
+  return engine;
 }

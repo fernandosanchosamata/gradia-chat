@@ -399,7 +399,7 @@ export async function validateAuthorizedTurnRepository(
             t.fence::text as turn_fence,
             c.processing_fence::text as processing_fence,
             c.active_turn_id,
-            (c.processing_lease_until is not null and c.processing_lease_until > now()) as lease_valid,
+            (c.processing_lease_until is not null and c.processing_lease_until > clock_timestamp()) as lease_valid,
             c.mode,
             c.protected_suspension,
             c.attention_epoch::text as attention_epoch,
@@ -451,6 +451,17 @@ export async function claimPendingTurnRepository(
   tenantId: string,
   turnId: string,
 ): Promise<TurnContextRow | null> {
+  // Serialize ownership changes with memory writes and completion.
+  const lock = await client.query(
+    `select c.processing_fence from app.conversations c
+      join app.turns t on t.tenant_id=c.tenant_id and t.conversation_id=c.id
+      where c.tenant_id=$1 and t.id=$2 and
+        (c.active_turn_id is null or
+          (c.active_turn_id=t.id and c.processing_lease_until <= clock_timestamp()))
+      for update of c`,
+    [tenantId, turnId],
+  );
+  if (!lock.rowCount) return null;
   const claimed = await client.query<{
     id: string;
     conversation_id: string;
@@ -460,12 +471,12 @@ export async function claimPendingTurnRepository(
     `update app.turns
         set status = 'running',
             attempt_count = attempt_count + 1,
-            fence = fence + 1,
+            fence = greatest(fence, $3::bigint) + 1,
             started_at = now(),
             error_code = null
-      where tenant_id = $1::uuid and id = $2::uuid and status = 'pending'
+      where tenant_id = $1::uuid and id = $2::uuid and status in ('pending','running')
       returning id, conversation_id, fence, attempt_count`,
-    [tenantId, turnId],
+    [tenantId, turnId, lock.rows[0].processing_fence],
   );
   const turn = claimed.rows[0];
   if (!turn) return null;
@@ -498,7 +509,7 @@ export async function claimPendingTurnRepository(
             c.id as conversation_id, c.connection_id, c.contact_id, c.assistant_id,
             c.mastra_thread_id as thread_id, c.mastra_resource_id as resource_id,
             m.id as inbound_message_id, m.seq::text as inbound_seq, m.body as inbound_text,
-            c.mode, c.protected_suspension, c.attention_epoch::text as attention_epoch,
+            c.mode, c.protected_suspension, t.attention_epoch::text as attention_epoch,
             t.activation_epoch::text as activation_epoch,
             t.config_revision::text as config_revision,
             a.enabled as assistant_enabled,
@@ -557,18 +568,25 @@ export async function claimPendingTurnRepository(
 export async function finishTurnRepository(
   client: pg.PoolClient,
   tenantId: string,
-  context: { turnId: string; conversationId: string },
+  context: AuthorizedTurnContext,
   status: 'awaiting_dispatch' | 'completed' | 'skipped' | 'failed' | 'needs_reconciliation',
   errorCode: string | null,
 ): Promise<void> {
-  await client.query(
+  const owned = await client.query(
+    `select 1 from app.conversations where tenant_id=$1 and id=$2 and active_turn_id=$3
+       and processing_fence=$4 and processing_lease_until > clock_timestamp() for update`,
+    [tenantId, context.conversationId, context.turnId, context.processingFence],
+  );
+  if (!owned.rowCount) throw new Error('turn_lease_lost');
+  const updated = await client.query(
     `update app.turns
         set status = $3,
             finished_at = case when $3 = 'awaiting_dispatch' then null else now() end,
             error_code = $4
-      where tenant_id = $1::uuid and id = $2::uuid`,
-    [tenantId, context.turnId, status, errorCode],
+      where tenant_id = $1::uuid and id = $2::uuid and status='running' and fence=$5`,
+    [tenantId, context.turnId, status, errorCode, context.processingFence],
   );
+  if (!updated.rowCount) throw new Error('turn_fence_stale');
   await client.query(
     `update app.conversations
         set active_turn_id = null,
