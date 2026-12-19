@@ -20,6 +20,31 @@ describe('configuración de la API', () => {
     expect(config.database.poolMax).toBe(10);
     expect(config.database.statementTimeoutMs).toBe(10_000);
     expect(config.corsAllowedOrigins).toEqual(['http://127.0.0.1:5173']);
+    expect(config.zernio).toEqual({
+      apiKey: null,
+      webhookSecret: null,
+      apiBaseUrl: 'https://zernio.com/api',
+    });
+  });
+
+  it('carga la configuración opcional de Zernio sin permitir credenciales en la URL', () => {
+    const config = loadConfig({
+      ...baseEnv,
+      ZERNIO_API_KEY: 'sk_test',
+      ZERNIO_WEBHOOK_SECRET: 'hook-secret',
+      ZERNIO_API_BASE_URL: 'https://example.test/api/',
+    });
+    expect(config.zernio).toEqual({
+      apiKey: 'sk_test',
+      webhookSecret: 'hook-secret',
+      apiBaseUrl: 'https://example.test/api',
+    });
+    expect(() =>
+      loadConfig({ ...baseEnv, ZERNIO_API_BASE_URL: 'http://example.test/api' }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      loadConfig({ ...baseEnv, ZERNIO_API_BASE_URL: 'https://user:pass@example.test/api' }),
+    ).toThrow(ConfigError);
   });
 
   it('rechaza TLS deshabilitado fuera de local o en producción', () => {

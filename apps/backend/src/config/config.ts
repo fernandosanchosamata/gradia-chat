@@ -29,6 +29,11 @@ export interface AppConfig {
     url: string;
     anonKey: string;
   };
+  zernio: {
+    apiKey: string | null;
+    webhookSecret: string | null;
+    apiBaseUrl: string;
+  };
   corsAllowedOrigins: string[];
 }
 
@@ -128,6 +133,23 @@ function parseSupabaseUrl(env: NodeJS.ProcessEnv): string {
   return url.toString().replace(/\/$/, '');
 }
 
+function parseZernioApiBaseUrl(env: NodeJS.ProcessEnv): string {
+  const raw = env.ZERNIO_API_BASE_URL?.trim() || 'https://zernio.com/api';
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ConfigError('ZERNIO_API_BASE_URL no es una URL válida');
+  }
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalHost(url.hostname))) {
+    throw new ConfigError('ZERNIO_API_BASE_URL debe usar https');
+  }
+  if (url.username || url.password) {
+    throw new ConfigError('ZERNIO_API_BASE_URL no debe incluir credenciales');
+  }
+  return url.toString().replace(/\/$/, '');
+}
+
 function parseCorsOrigins(env: NodeJS.ProcessEnv, nodeEnv: NodeEnvironment): string[] {
   const raw = env.CORS_ALLOWED_ORIGINS?.trim();
   if (!raw) {
@@ -209,6 +231,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     supabase: {
       url: supabaseUrl,
       anonKey: supabaseAnonKey,
+    },
+    zernio: {
+      apiKey: env.ZERNIO_API_KEY?.trim() || null,
+      webhookSecret: env.ZERNIO_WEBHOOK_SECRET?.trim() || null,
+      apiBaseUrl: parseZernioApiBaseUrl(env),
     },
     corsAllowedOrigins,
   };

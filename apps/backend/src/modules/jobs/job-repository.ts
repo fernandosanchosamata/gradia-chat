@@ -61,6 +61,36 @@ export async function enqueueIndexDocumentJobRepository(
   );
 }
 
+export async function enqueueProcessTurnJobRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  conversationId: string,
+  turnId: string,
+): Promise<void> {
+  await client.query(
+    `insert into app.jobs (
+       tenant_id, kind, dedupe_key, conversation_id, turn_id, status
+     ) values ($1::uuid, 'process_turn', $2, $3::uuid, $4::uuid, 'pending')
+     on conflict (tenant_id, dedupe_key) do nothing`,
+    [tenantId, `process_turn:${turnId}`, conversationId, turnId],
+  );
+}
+
+export async function enqueueSendMessageJobRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  conversationId: string,
+  messageId: string,
+): Promise<void> {
+  await client.query(
+    `insert into app.jobs (
+       tenant_id, kind, dedupe_key, conversation_id, message_id, status
+     ) values ($1::uuid, 'send_message', $2, $3::uuid, $4::uuid, 'pending')
+     on conflict (tenant_id, dedupe_key) do nothing`,
+    [tenantId, `send_message:${messageId}`, conversationId, messageId],
+  );
+}
+
 export async function claimNextIndexDocumentJobRepository(
   client: pg.PoolClient,
   tenantId: string,

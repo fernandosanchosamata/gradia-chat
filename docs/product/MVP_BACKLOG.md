@@ -146,6 +146,7 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 ### BL-A08 — WhatsApp textual mediante Zernio
 
 **Depende de:** BL-A01, BL-A05, BL-A06, BL-A07.  
+**Estado:** En curso (inicio local de A08: migración local `20261218000001_m05_channel_events_jobs.sql` con `channel_events`, extensión de `jobs` para `process_turn`/`send_message` y resolución acotada de conexión Zernio; adaptador Zernio con firma HMAC fail-closed, parser de `message.received` y cliente de envío; endpoint `POST /webhooks/zernio` con persistencia idempotente de evento, contacto, conversación, mensaje inbound, turno y job durable; pruebas unitarias e integración; sin commit, push ni despliegue todavía; pendiente ejecutor de turnos/Send Gate/envío real, migración en staging, pruebas con Zernio real y condiciones de cierre; evidencia en `docs/development/HANDOFF.md`).
 **Resultado:** recorrido completo WhatsApp → motor → WhatsApp, observable desde el CRM mínimo.
 
 - Configurar una conexión de prueba autorizada por negocio, mediante mecanismos controlados, no desde el panel.
@@ -397,7 +398,7 @@ Para cada entregable:
 | BL-A05 | Conversation Engine | P0 | A01–A04 | Pendiente de validación |
 | BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente de validación |
 | BL-A07 | Historial y bandeja mínima | P0 | A01, A05, A06 | Pendiente de validación |
-| BL-A08 | WhatsApp textual | P0 | A01, A05, A06, A07 | Pendiente |
+| BL-A08 | WhatsApp textual | P0 | A01, A05, A06, A07 | En curso |
 | BL-A09 | Calidad y diagnóstico | P0 | A01 para iniciar; A02–A08 para cierre | Pendiente |
 | BL-B01 | Control humano y envío manual | P1 | Puerta A | Pendiente |
 | BL-B02 | Tickets y derivación | P1 | B01, A06 | Pendiente |

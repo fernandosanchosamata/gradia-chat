@@ -107,7 +107,13 @@ export async function getOrCreateContactRepository(
   tenantId: string,
   connectionId: string,
   externalContactKey: string,
+  profile?: { displayName?: string | null; phoneE164?: string | null },
 ): Promise<ContactRow> {
+  const displayName = profile?.displayName?.trim().slice(0, 200) || null;
+  const phoneE164 =
+    profile?.phoneE164 && /^\+[1-9][0-9]{6,14}$/.test(profile.phoneE164)
+      ? profile.phoneE164
+      : null;
   const existing = await client.query<{
     id: string;
     tenant_id: string;
@@ -125,9 +131,11 @@ export async function getOrCreateContactRepository(
     const row = existing.rows[0];
     await client.query(
       `update app.contacts
-          set last_interaction_at = now()
+          set last_interaction_at = now(),
+              display_name = coalesce($3::text, display_name),
+              phone_e164 = coalesce($4::text, phone_e164)
         where tenant_id = $1::uuid and id = $2::uuid`,
-      [tenantId, row.id],
+      [tenantId, row.id, displayName, phoneE164],
     );
     return {
       id: row.id,
@@ -143,10 +151,11 @@ export async function getOrCreateContactRepository(
     connection_id: string;
     external_contact_key: string;
   }>(
-    `insert into app.contacts (tenant_id, connection_id, external_contact_key)
-     values ($1::uuid, $2::uuid, $3)
+    `insert into app.contacts (
+       tenant_id, connection_id, external_contact_key, display_name, phone_e164
+     ) values ($1::uuid, $2::uuid, $3, $4, $5)
      returning id, tenant_id, connection_id, external_contact_key`,
-    [tenantId, connectionId, externalContactKey],
+    [tenantId, connectionId, externalContactKey, displayName, phoneE164],
   );
   const row = inserted.rows[0];
   if (!row) throw new Error('No se pudo crear el contacto');

@@ -16,7 +16,7 @@
 | Cloud Run | `gradia-chat-backend` · revisión actual `gradia-chat-backend-00010-95m` · `https://gradia-chat-backend-893518776041.us-east5.run.app` (URL legacy: `https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app`) | Región `us-east5`; 1 vCPU, 512 MiB, min 0, max 2, concurrencia 5, timeout 120 s, `--allow-unauthenticated` (la API exige JWT en rutas privadas). |
 | Service Account | `gradia-chat-run@gradia-chat-staging.iam.gserviceaccount.com` | Usada por Cloud Run; permisos `artifactregistry.reader` y `secretmanager.secretAccessor` sobre `database-url`. |
 | Secret Manager | `database-url` (versión activa `latest`) | Contiene `DATABASE_URL` del rol `gradia_runtime`; no se documenta su valor. |
-| Cloudflare Pages | `gradia-chat-web` · `https://gradia-chat-web.pages.dev` | Rama de producción `main`; build Vite con variables públicas de staging. Proyecto propio, distinto de `gradia-smoke-web`. |
+| Cloudflare Pages | `gradia-chat-web` · `https://gradia-chat-web.pages.dev` · último deployment A07 `https://d516c8eb.gradia-chat-web.pages.dev` | Rama de producción `main`; build Vite con variables públicas de staging. Proyecto propio, distinto de `gradia-smoke-web`. |
 
 ## Configuración de staging
 
@@ -145,7 +145,7 @@ Se publicó el backend de la bandeja mínima de BL-A07, sin migración ni recurs
 - Imagen `backend:v8` construida y publicada en Artifact Registry (`sha256:e2a3fe0b0de55106917b817059deeb99d5f0daed6123b40648142a529fcbe9c9`) y desplegada en Cloud Run como revisión `gradia-chat-backend-00010-95m` con 100 % del tráfico, misma configuración, cuenta de servicio y secreto `database-url`.
 - Health: `https://gradia-chat-backend-893518776041.us-east5.run.app/health` respondió `200 {"status":"ok"}` en cinco comprobaciones consecutivas y la URL legacy respondió `200`; frontend `https://gradia-chat-web.pages.dev/` respondió `200`.
 - Verificación API de staging con JWT sintético de `operator.alpha@gradia.test`: `GET /api/conversations` respondió `200` con `0` conversaciones (sin datos conversacionales en staging), sin campos internos (`tenantId`, `threadId`, `contactId`, `resourceId`, `mastra`) en la respuesta; `superadmin@gradia.test` recibió `403`; sin token `401`. La regresión API de `verify-staging.mjs` se mantuvo igual que en `v7`.
-- El frontend de BL-A07 está en el repositorio y compila, pero **Cloudflare Pages no fue republicado** en esta actualización; la URL pública del frontend mantiene la vista mínima previa y no muestra todavía la bandeja. Se requiere autorización específica para publicar `apps/frontend/dist` en Pages.
+- El frontend de BL-A07 está en el repositorio y compila. Fue republicado en Cloudflare Pages el 2026-12-18 con deployment `https://d516c8eb.gradia-chat-web.pages.dev`; el alias `https://gradia-chat-web.pages.dev` sirve el bundle nuevo `assets/index-D-v2lw7T.js`. El build usó `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` de staging y `VITE_API_BASE_URL=https://gradia-chat-backend-893518776041.us-east5.run.app` (valores no documentados). No se publicó todavía código de BL-A08.
 - No se ejecutó E2E con navegador real de la bandeja ni un turno conversacional real contra staging.
 
 ## Verificación ejecutada

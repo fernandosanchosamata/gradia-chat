@@ -6,6 +6,7 @@ import { sanitizeError } from '../infrastructure/observability/logger.js';
 import type { AuthVerifier } from '../infrastructure/supabase/auth-verifier.js';
 import { isAppError } from '../infrastructure/errors.js';
 import type { IdentityService } from '../modules/identity/identity-service.js';
+import type { ZernioWebhookService } from '../modules/channels/zernio-webhook-service.js';
 import { createCrmRoutes } from './crm/routes.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import {
@@ -13,6 +14,7 @@ import {
   createRequestContextMiddleware,
 } from './middleware/request-context.js';
 import type { AppEnv } from './types.js';
+import { createZernioWebhookRoutes } from './webhooks/zernio-routes.js';
 
 export interface AppDependencies {
   config: Pick<AppConfig, 'corsAllowedOrigins'>;
@@ -20,6 +22,7 @@ export interface AppDependencies {
   authVerifier: AuthVerifier;
   identity: IdentityService;
   crm: CrmService;
+  zernioWebhooks?: ZernioWebhookService | null;
   healthCheck: () => Promise<void>;
 }
 
@@ -44,6 +47,7 @@ export function createApp(deps: AppDependencies): Hono<AppEnv> {
     authVerifier: deps.authVerifier,
     identity: deps.identity,
   }));
+  app.route('/webhooks', createZernioWebhookRoutes(deps.zernioWebhooks ?? null));
   app.route('/api', createCrmRoutes(deps.crm));
 
   app.notFound((c) =>
