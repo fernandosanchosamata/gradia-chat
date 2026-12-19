@@ -44,7 +44,8 @@ export async function dispatchMessage(db: PostgresDatabase, job: Dispatch, targe
     const result = await client.query(
       `update app.messages set delivery_status='sending',send_started_at=clock_timestamp()
         where tenant_id=$1 and id=$2 and delivery_status='pending' and origin='assistant'
-        returning id`, [tenantId, messageId],
+          and conversation_id=$3 and send_attempts=0
+        returning id`, [tenantId, messageId, job.conversationId],
     );
     if (!result.rowCount) return record(client, job, 'uncertain', 'interrupted_dispatch');
     return 'reserved';
@@ -52,9 +53,9 @@ export async function dispatchMessage(db: PostgresDatabase, job: Dispatch, targe
   if (reserved !== 'reserved') return reserved;
   return db.withTenant(tenantId, async client => {
     if (!await ownsJob(client, job)) return 'stale';
-    // Lock the same assistant row changed by activation until the bounded HTTP
-    // operation ends. Never keep this transaction open during model inference.
-    await client.query('select id from app.assistants where tenant_id=$1 for update', [tenantId]);
+    // Concurrent sends can share the barrier. A source or activation change needs an
+    // exclusive lock. Read eligibility in a fresh statement after any wait.
+    await client.query('select id from app.assistants where tenant_id=$1 for share', [tenantId]);
     const eligible = await client.query<{body:string}>(
       `select m.body from app.messages m
        join app.conversations c on c.tenant_id=m.tenant_id and c.id=m.conversation_id
@@ -69,26 +70,37 @@ export async function dispatchMessage(db: PostgresDatabase, job: Dispatch, targe
          and ch.channel='whatsapp' and ch.assistant_id=a.id and ch.id=m.connection_id
          and ct.connection_id=ch.id and ch.external_account_id=$3 and ct.external_contact_key=$4
          and e.connection_id=ch.id and e.status='applied'
-         and e.provider_occurred_at between clock_timestamp()-interval '23 hours 59 minutes' and clock_timestamp()
          and c.mode='automatic' and not c.protected_suspension and a.enabled
          and m.expected_attention_epoch=c.attention_epoch and m.expected_activation_epoch=a.activation_epoch
          and m.expected_connection_revision=ch.config_revision and t.config_revision=a.config_revision
          and t.status='awaiting_dispatch' and t.fence=c.processing_fence and c.active_turn_id is null
-         and not exists(select 1 from app.catalog_items where tenant_id=$1 and updated_at>t.started_at)
-         and not exists(select 1 from app.catalog_variants where tenant_id=$1 and updated_at>t.started_at)
-         and not exists(select 1 from app.knowledge_documents where tenant_id=$1 and updated_at>t.started_at)
-       for update of c,m`,
+         and t.expected_dispatch_revision=a.dispatch_revision
+       for update of c,m,t`,
       [tenantId,messageId,target.accountId,target.conversationId],
     );
     const row = eligible.rows[0];
+    if (!await ownsJob(client, job)) return 'stale';
     if (!row || !target.apiKey || tenantId !== target.tenantId || !target.conversationId || !target.accountId) {
       return record(client, job, 'cancelled', 'dispatch_not_authorized');
     }
-    await client.query(
-      'update app.messages set send_attempts=send_attempts+1 where tenant_id=$1 and id=$2',
-      [tenantId,messageId],
+    // Re-check the clock after all row waits. Count only authorized attempts.
+    const attempt = await client.query(
+      `update app.messages m set send_attempts=send_attempts+1
+         from app.jobs j, app.channel_events e, app.turns t
+        where m.tenant_id=$1 and m.id=$2 and m.delivery_status='sending' and m.send_attempts=0
+          and j.tenant_id=m.tenant_id and j.id=$3 and j.message_id=m.id
+          and j.status='running' and j.claimed_by=$4 and j.fence=$5
+          and j.lease_until>clock_timestamp()
+          and t.tenant_id=m.tenant_id and t.id=m.source_turn_id
+          and e.tenant_id=t.tenant_id and e.message_id=t.inbound_message_id
+          and e.connection_id=m.connection_id and e.status='applied'
+          and e.provider_occurred_at between clock_timestamp()-interval '23 hours 59 minutes' and clock_timestamp()`,
+      [tenantId, messageId, job.id, job.worker, job.fence],
     );
-    if (!await ownsJob(client, job)) return 'stale';
+    if (!attempt.rowCount) {
+      if (!await ownsJob(client, job)) return 'stale';
+      return record(client, job, 'cancelled', 'dispatch_expired');
+    }
     const input: ZernioSendInput = { ...target, text: row.body };
     let outcome: Outcome;
     try {

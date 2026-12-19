@@ -1,3 +1,4 @@
+import { dispatchMessage } from '../../modules/channels/send-gate.js';
 import { createConversationMemory, memoryClaim } from '../../modules/conversation-engine/native-memory.js';
 import { createChannelWorker } from '../../application/channel-worker.js';
 import { createDeterministicSemanticModel, createDeterministicCommercialModel } from '../../modules/conversation-engine/deterministic-models.js';
@@ -12,6 +13,7 @@ import type { Runtime } from '../../bootstrap.js';
 import type { AppConfig } from '../../config/config.js';
 import {
   TENANT_ALPHA,
+  TENANT_BETA,
   createAdminPool,
   loadIntegrationConfig,
 } from '../helpers/local-env.js';
@@ -157,6 +159,190 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
     await adminPool?.end();
   });
 
+  it('revierte la revisión con la transacción y protege ambos contadores', async () => {
+    const client = await adminPool.connect();
+    const revisions = async () => (await client.query(
+      `select dispatch_revision, config_revision from app.assistants where tenant_id=$1`, [TENANT_ALPHA],
+    )).rows[0];
+    try {
+      const roles = await client.query(
+        `select rolname from pg_roles where rolname in ('gradia_runtime','anon','authenticated','service_role')
+          and (has_function_privilege(rolname,'app.bump_dispatch_revision()','execute')
+            or has_column_privilege(rolname,'app.assistants','dispatch_revision','update')
+            or has_column_privilege(rolname,'app.turns','expected_dispatch_revision','update'))`,
+      );
+      expect(roles.rows).toEqual([]);
+      const initial = await revisions();
+      await client.query('begin');
+      const doc = await client.query(
+        `insert into app.knowledge_documents(tenant_id,title,content)
+          values ($1,'Documento sintético','Prueba transaccional') returning id`, [TENANT_ALPHA],
+      );
+      expect(BigInt((await revisions()).dispatch_revision)).toBe(BigInt(initial.dispatch_revision) + 1n);
+      await client.query('delete from app.knowledge_documents where tenant_id=$1 and id=$2',
+        [TENANT_ALPHA, doc.rows[0].id]);
+      const changed = await revisions();
+      expect(BigInt(changed.dispatch_revision)).toBe(BigInt(initial.dispatch_revision) + 2n);
+      expect(changed.config_revision).toBe(initial.config_revision);
+      await client.query('rollback');
+      expect(await revisions()).toEqual(initial);
+    } finally {
+      client.release(true);
+    }
+  });
+
+  it('coordina el inicio HTTP con cambios de conexión, negocio y fuentes', async () => {
+    const conversationId = 'gate-' + randomUUID();
+    conversationKeys.push(conversationId);
+    const original = await adminPool.query('select enabled from app.assistants where tenant_id=$1', [TENANT_ALPHA]);
+    const calls: string[] = [];
+    // The competing writer holds its own PostgreSQL session. Never commit its
+    // changes while probing locks, even on a regression.
+    const db = new PostgresDatabase({ ...config.database, poolMax: 1 });
+    const mutations = [
+      "update app.tenants set status='disabled' where id=$1",
+      "update app.channel_connections set status='disabled' where tenant_id=$1",
+      'update app.catalog_items set active=not active where tenant_id=$1',
+      'update app.catalog_variants set active=not active where tenant_id=$1',
+      'update app.knowledge_documents set active=not active where tenant_id=$1',
+    ];
+    const probe = async (sql: string, tenantId: string) => {
+      const writer = await adminPool.connect();
+      try {
+        await writer.query('begin');
+        await writer.query("set local lock_timeout='150ms'");
+        const changed = await writer.query(sql, [tenantId]);
+        return changed.rowCount ? 'unblocked' : 'missing_fixture';
+      } catch (error) {
+        return (error as {code:string}).code;
+      } finally {
+        await writer.query('rollback');
+        writer.release();
+      }
+    };
+    const worker = createChannelWorker(config, {
+      embeddingProvider: createDeterministicEmbeddingProvider(),
+      semanticModel: createDeterministicSemanticModel() as never,
+      commercialModel: createDeterministicCommercialModel() as never,
+    }, {
+      tenantId: TENANT_ALPHA, accountId: testAccountId, conversationId,
+      apiKey: 'synthetic', apiBaseUrl: 'https://synthetic.invalid',
+      fetchImpl: async () => {
+        for (const sql of mutations) calls.push(await probe(sql, TENANT_ALPHA));
+        calls.push(await probe(mutations[1]!, TENANT_BETA));
+        calls.push(await probe('select id from app.assistants where tenant_id=$1 for share', TENANT_ALPHA));
+        return new Response(null, {status:200});
+      },
+    });
+    const prepare = async () => {
+      const raw = webhookPayload({ eventId: randomUUID(), messageId: randomUUID(),
+        text: 'Hola', conversationId, accountId: testAccountId });
+      expect((await postWebhook(raw)).status).toBe(200);
+      const result = await worker.runNext();
+      if (!result || typeof result !== 'object' || result.kind !== 'response_ready') {
+        throw new Error('missing_gate_response');
+      }
+      return result.messageId;
+    };
+    try {
+      await adminPool.query('update app.assistants set enabled=true where tenant_id=$1', [TENANT_ALPHA]);
+      const expectCancelled = async (messageId: string) => {
+        expect(await worker.runNext()).toBe('cancelled');
+        const state = await adminPool.query(
+          'select delivery_status,send_attempts from app.messages where tenant_id=$1 and id=$2',
+          [TENANT_ALPHA, messageId],
+        );
+        expect(state.rows[0]).toMatchObject({delivery_status:'cancelled',send_attempts:0});
+        expect(calls).toHaveLength(0);
+      };
+      const disconnected = await prepare();
+      try {
+        await adminPool.query("update app.channel_connections set status='disabled' where tenant_id=$1", [TENANT_ALPHA]);
+        await expectCancelled(disconnected);
+      } finally {
+        await adminPool.query("update app.channel_connections set status='active' where tenant_id=$1",
+          [TENANT_ALPHA]);
+      }
+
+      // Change only a synthetic row and restore its value, without leaving a
+      // different catalog, connection or document for subsequent suites.
+      for (const table of ['catalog_items', 'catalog_variants', 'knowledge_documents']) {
+        const messageId = await prepare();
+        const changed = await adminPool.query(
+          `update app.${table} set active=false
+            where tenant_id=$1 and id=(select id from app.${table}
+              where tenant_id=$1 and active order by id limit 1) returning id`, [TENANT_ALPHA]);
+        expect(changed.rowCount).toBe(1);
+        try {
+          await expectCancelled(messageId);
+        } finally {
+          await adminPool.query(`update app.${table} set active=true where tenant_id=$1 and id=$2`,
+            [TENANT_ALPHA, changed.rows[0].id]);
+        }
+      }
+      // now() in the source transaction predates the claim. The value ends
+      // unchanged, yet a source mutation committed after generation.
+      const writer = await adminPool.connect();
+      try {
+        await writer.query('begin');
+        await writer.query('select now()');
+        const late = await prepare();
+        await writer.query(mutations[2]!, [TENANT_ALPHA]);
+        await writer.query(mutations[2]!, [TENANT_ALPHA]);
+        await writer.query('commit');
+        await expectCancelled(late);
+      } finally {
+        writer.release(true);
+      }
+
+      const legacy = await prepare();
+      await adminPool.query(
+        `update app.turns set expected_dispatch_revision=null where tenant_id=$1
+           and id=(select source_turn_id from app.messages where tenant_id=$1 and id=$2)`,
+        [TENANT_ALPHA, legacy],
+      );
+      await expectCancelled(legacy);
+
+      const delayed = await prepare();
+      const claim = await db.withTenant(TENANT_ALPHA, client => claimChannelJob(
+        client, TENANT_ALPHA, 'gate-expiry', memoryClaim(createConversationMemory(db.pool)), conversationId,
+      ));
+      if (claim?.kind !== 'send_message' || claim.messageId !== delayed) throw new Error('missing_dispatch');
+      const blocker = await adminPool.connect();
+      const target = {
+        tenantId: TENANT_ALPHA, accountId: testAccountId, conversationId,
+        apiKey: 'synthetic', apiBaseUrl: 'https://synthetic.invalid',
+        fetchImpl: async () => { calls.push('unexpected'); return new Response(); },
+      };
+      let dispatch: ReturnType<typeof dispatchMessage> | undefined;
+      try {
+        await blocker.query('begin');
+        await blocker.query('select id from app.assistants where tenant_id=$1 for update', [TENANT_ALPHA]);
+        await adminPool.query(
+          "update app.jobs set lease_until=clock_timestamp()+interval '800 milliseconds' where id=$1", [claim.id]);
+        dispatch = dispatchMessage(db, claim, target);
+        await blocker.query('select pg_sleep(1)');
+        const waiting = await blocker.query(
+          'select 1 from pg_stat_activity where pg_backend_pid()=any(pg_blocking_pids(pid))');
+        expect(waiting.rowCount).toBeGreaterThan(0);
+      } finally {
+        await blocker.query('rollback');
+        blocker.release();
+        if (dispatch) expect(await dispatch).toBe('stale');
+      }
+      expect(await worker.runNext()).toBe('uncertain');
+      expect(calls).toHaveLength(0);
+      await worker.reconcile(delayed, 'failed');
+      await prepare();
+      expect(await worker.runNext()).toBe('accepted');
+      expect(calls).toEqual([...mutations.map(() => '55P03'), 'unblocked', 'unblocked']);
+    } finally {
+      await Promise.all([worker.close(), db.close()]);
+      await adminPool.query('update app.assistants set enabled=$2 where tenant_id=$1',
+        [TENANT_ALPHA, original.rows[0].enabled]);
+    }
+  }, 60000);
+
   it('procesa dos entradas en orden, recupera leases y concilia sin repetir envíos', async () => {
     const conversationId = 'worker-' + randomUUID();
     conversationKeys.push(conversationId);
@@ -207,6 +393,10 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
       const stale = await old.withTenant(TENANT_ALPHA, c => claimChannelJob(c, TENANT_ALPHA, 'old', protect, conversationId));
       if (stale?.kind !== 'process_turn') throw new Error('claim_missing');
       expect(stale.context.inboundSeq).toBe('1');
+      // Recovery must capture the new source revision before regenerating.
+      await adminPool.query(
+        'update app.channel_connections set status=status where tenant_id=$1', [TENANT_ALPHA],
+      );
       expect(await second.runNext()).toBeNull();
       await adminPool.query("update app.jobs set lease_until=now()-interval '1 second' where id=$1", [stale.id]);
       await adminPool.query("update app.conversations set processing_lease_until=now()-interval '1 second' where id=$1",

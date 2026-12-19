@@ -80,11 +80,13 @@ export async function claimChannelJob(
   return { ...claim, kind: 'process_turn', context };
 }
 
-export async function ownsJob(client: pg.PoolClient, job: Claim): Promise<boolean> {
+export async function ownsJob(client: pg.PoolClient, job: ChannelJob): Promise<boolean> {
   const result = await client.query(
     `select 1 from app.jobs where tenant_id=$1 and id=$2 and status='running'
-       and fence=$3 and claimed_by=$4 and lease_until>clock_timestamp() for update`,
-    [job.tenantId, job.id, job.fence, job.worker],
+       and fence=$3 and claimed_by=$4 and lease_until>clock_timestamp()
+       and conversation_id=$5 and kind=$6 and coalesce(message_id,turn_id)=$7 for update`,
+    [job.tenantId, job.id, job.fence, job.worker, job.conversationId, job.kind,
+      job.kind === 'send_message' ? job.messageId : job.context.turnId],
   );
   return result.rowCount === 1;
 }

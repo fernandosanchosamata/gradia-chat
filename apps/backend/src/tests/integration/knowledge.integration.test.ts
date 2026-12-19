@@ -298,7 +298,13 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
       (await service.searchKnowledge(TENANT_ALPHA, { query: `${token} servicio inicia` })).status,
     ).toBe('found');
 
+    const revision = async (tenantId: string) => Number((await adminPool.query(
+      'select dispatch_revision from app.assistants where tenant_id=$1', [tenantId],
+    )).rows[0].dispatch_revision);
+    const alpha = await revision(TENANT_ALPHA);
+    const beta = await revision(TENANT_BETA);
     const deactivated = await service.setDocumentActive(TENANT_ALPHA, document.id, false);
+    expect(await revision(TENANT_ALPHA)).toBe(alpha + 1);
     expect(deactivated.active).toBe(false);
     expect(deactivated.indexStatus).toBe('inactive');
     expect(deactivated.indexedRevision).toBeNull();
@@ -318,6 +324,7 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
     expect(reactivated.active).toBe(true);
     expect(reactivated.indexStatus).toBe('pending');
     expect(reactivated.contentRevision).toBe('3');
+    expect(await revision(TENANT_ALPHA)).toBe(alpha + 2);
     expect(
       await service.searchKnowledge(TENANT_ALPHA, { query: `${token} servicio inicia` }),
     ).toEqual({ status: 'not_found' });
@@ -331,6 +338,8 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
           outcome.revision === '3',
       ),
     ).toBe(true);
+    expect(await revision(TENANT_ALPHA)).toBeGreaterThan(alpha + 2);
+    expect(await revision(TENANT_BETA)).toBe(beta);
     expect(
       (await service.searchKnowledge(TENANT_ALPHA, { query: `${token} servicio inicia` })).status,
     ).toBe('found');
