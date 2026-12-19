@@ -1,15 +1,19 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-19
-- **Agente / sesión:** Codex — BL-A08, publicación por propósito y propuesta D-03 (VAL-07).
-- **Etapa / BL actual:** BL-A08 `En curso`. Ejecutor y despacho probados en local. Staging conserva la recepción de la primera fase.
-- **Rama y último commit relevante:** integración en `main` desde `spike/a08-rls-native` sobre `ba52243`. Exploración `9acd3aa`, aislamiento PgVector `ba1587c`, fencing nativo `5b5dfff` y Send Gate con migración 09 `55c3279`.
-- **Estado del working tree:** código y pruebas versionados. El responsable autorizó commit y push por propósito y análisis D-03. Sin autorización de despliegue ni infraestructura.
-- **Estado del trabajo:** BL-A01 `Aceptado`; D-01 aprobada como M2 e implementada/corregida en A05 (`readOnly:true`); BL-A02/A03/A04 `Pendiente de validación`; BL-A05/BL-A06 `Pendiente de validación` (staging `v9`; faltan revisión, LLM real y Evals); BL-A07 `Pendiente de validación` (backend `v9` y frontend Pages A07 desplegados; falta E2E navegador); BL-A08 `En curso` (recepción durable Zernio en staging `v9`, ejecutor y Send Gate locales, pendientes aislamiento y validación remota); BL-A09 no iniciado
+- **Agente / sesión:** Codex — BL-A08, integración real de D-03 en staging (VAL-07).
+- **Etapa / BL actual:** BL-A08 `En curso`. Tasks y Scheduler activos en staging con entrada sintética y salida simulada.
+- **Rama y último commit relevante:** `main`, D-03 en `42b6772` (ejecución), `35eec01` (Google/OIDC) y `7513cba` (integración de staging).
+- **Estado del working tree:** desarrollo D-03 versionado por propósito. El responsable autorizó publicación, prueba de recuperación y concurrencia acotada, revisión de A08 e inicio de A09.
+- **Estado del trabajo:** BL-A01 `Aceptado`; D-01 aprobada como M2 e implementada/corregida en A05 (`readOnly:true`); BL-A02/A03/A04 `Pendiente de validación`; BL-A05/BL-A06 `Pendiente de validación` (staging `v10`; faltan revisión, LLM real y Evals); BL-A07 `Pendiente de validación` (backend `v10` y frontend Pages A07 desplegados; falta E2E navegador); BL-A08 `En curso` (recepción durable Zernio en staging `v10`, ejecutor, Send Gate y recuperación con Google verificados en staging, pendientes carga, aislamiento y E2E real); BL-A09 no iniciado
 
-## Propuesta D-03 (2026-12-19)
+## D-03 desplegada en staging (2026-12-19)
 
-[Análisis, tarifas, recursos, límites y pruebas](../decisions/D-03-ejecucion-durable.md). Se recomienda PostgreSQL con Cloud Tasks y un barrido por minuto de Cloud Scheduler. Aún sin aprobar ni implementar. No se crearon recursos ni se modificó staging. Antes de publicar el código se repitieron `npm test` (62/62) y `npm run test:integration` (78/78) en local con datos sintéticos. El circuito real de Google no se ha probado.
+El responsable autorizó la integración de infraestructura real de A08. [Inventario, evidencia y reversión](../operations/STAGING_A08.md). Migración 09 aplicada, nueve versiones en staging. Revisión `gradia-chat-backend-00013-gij` al 100 %. Cloud Tasks y Scheduler activos en us-east4 con OIDC y cuentas separadas. Dos entradas de prueba, cuatro trabajos completados una vez, incluida recuperación automática tras fallo de publicación inducido. El historial devolvió 200 a Alfa y 404 a Beta. Cuenta y asistente sintéticos restituidos a desactivados. Modelos deterministas y salida simulada. No hubo mensajes reales ni Evals pagadas. Las tareas programadas siguen activas y pueden generar cargos. Pasaron 64 pruebas unitarias/contrato, 79 de integración/seguridad, typecheck, build y regresión API. La infraestructura se desplegó con la autorización posterior a la fase local.
+
+## D-03 aprobada e implementada en local (2026-12-19)
+
+El responsable aprobó [Cloud Tasks y Cloud Scheduler](../decisions/D-03-ejecucion-durable.md) y autorizó iniciar solo la fase local. Quedaron conectados webhook, ejecutor compartido y recuperación por destino bajo RLS. [Evidencia y límites](../validation/BL-A08_LOCAL.md). El transporte y la autenticación de Google están simulados por inyección en pruebas. El servidor normal mantiene deshabilitadas las rutas internas. Pasaron `npm run test:d03`, 62/62 pruebas unitarias y de contrato, 79/79 de integración y seguridad, typecheck y build. Sin cambios de esquema ni staging.
 
 ## Migración 09 del Send Gate (2026-12-19)
 
@@ -72,9 +76,9 @@ No se ejecutaron mensajes reales Zernio, LLM reales, Evals pagadas ni datos real
 
 ## Pendiente / bloqueos / riesgos
 
-- **BL-A08 continúa En curso.** Falta validar y aprobar la equivalencia definitiva para Mastra/PgVector, repetir la validación de fencing en staging y medir la contención por negocio bajo escrituras masivas. Faltan ejecución remota y E2E real aplazado. Staging sigue sin respuesta automática.
-- **Secretos Zernio vinculados (2026-12-19):** gcloud secrets list y run services describe confirmaron ambas referencias en Cloud Run, última revisión lista gradia-chat-backend-00012-pzf. No se leyeron valores ni se probó firma o envío. Para CLI local/staging van en `.env.local`/`.env.staging.local`. La conexión de cada tenant en `app.channel_connections` necesita `external_account_id` de Zernio y `status='active'`. El webhook de Zernio debe usar `https://gradia-chat-backend-893518776041.us-east5.run.app/webhooks/zernio`, evento `message.received` y el mismo secreto.
-- **Ejecución durable (VAL-07/D-03):** no se creó Cloud Tasks/Scheduler ni worker persistente; decisión y costo pendientes de autorización.
+- **BL-A08 continúa En curso.** Falta validar y aprobar la equivalencia definitiva para Mastra/PgVector, repetir la validación de fencing en staging y medir la contención por negocio bajo escrituras masivas. Queda aplazado el E2E real. Staging no envía WhatsApp.
+- **Secretos Zernio vinculados (2026-12-19):** gcloud secrets list y run services describe confirmaron ambas referencias en Cloud Run, ya presentes en la revisión anterior gradia-chat-backend-00012-pzf. En v10 se verificó firma sintética sin envío al proveedor. Para CLI local/staging van en `.env.local`/`.env.staging.local`. La conexión de cada tenant en `app.channel_connections` necesita `external_account_id` de Zernio y `status='active'`. El webhook de Zernio debe usar `https://gradia-chat-backend-893518776041.us-east5.run.app/webhooks/zernio`, evento `message.received` y el mismo secreto.
+- **Ejecución durable (VAL-07/D-03):** circuito local y recuperación por Scheduler comprobados. Faltan reinicio real, contención y medición de costos.
 - **BL-A07:** falta E2E con navegador real de la bandeja.
 - **Aceptación/LLM/Evals:** BL-A05/A06/A07/A08 pendientes de revisión; LLM real/Evals y D-05 real de embeddings siguen pendientes antes de A09/piloto.
 - **Otros:** VAL-01–VAL-11 siguen `Pendiente`; no se ejecutaron carga, backup/restore ni producción.
@@ -94,7 +98,7 @@ Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabas
 
 ## Siguiente acción concreta
 
-Siguiente paso de VAL-07/08. Obtener decisión sobre D-03 para probar localmente publicación, recuperación y contención por negocio con transporte simulado. Aplicar 09 antes de desplegar el nuevo backend cuando se autorice staging. Mantener abiertas VAL-02/07/08 y D-03. No cambiar esquema, roles, infraestructura ni staging sin autorización. A09 espera indicación explícita del responsable. El E2E remoto aplazado impide aceptar A08 y cerrar la puerta A aunque se puedan preparar las pruebas de A09 cuando se autoricen.
+Siguiente paso de VAL-07/08. Versionar los cambios de v10 cuando se autorice. Planificar prueba de reinicio y carga acotada con seguimiento de conexiones y costos. Mantener abiertas VAL-02/07/08. No cambiar esquema, roles, infraestructura ni staging sin autorización. A09 espera indicación explícita del responsable. El E2E remoto aplazado impide aceptar A08 y cerrar la puerta A aunque se puedan preparar las pruebas de A09 cuando se autoricen.
 
 ## Referencias y autorizaciones
 

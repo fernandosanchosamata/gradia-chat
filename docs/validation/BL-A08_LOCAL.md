@@ -57,8 +57,26 @@ Usar los datos sintéticos Alfa y Beta del entorno local ya provisionado con nue
 
 - **Resultados finales de 09.** `npm test` 62/62, `npm run test:integration` 78/78, `npm run typecheck` y `npm run build` correctos. La primera corrida completa tuvo una coincidencia con otros documentos sintéticos al consultar un código aleatorio tras editar contenido. Se fijó el token en la prueba de cambio de revisión de conocimiento y se mantuvieron las aserciones de ausencia de la versión antigua.
 
+## D-03 · Publicación, ejecución y barrido locales
+
+**19 de diciembre de 2026 · BL-A08, VAL-07 · base 1635f02.** [Decisión y presupuesto](../decisions/D-03-ejecucion-durable.md). Repetir con `npm run test:d03` desde la raíz sobre el mismo stack local con migración 09 y fixtures Alfa/Beta. Ejecutar en serie con otras suites que usen la misma cuenta. El caso de `zernio-webhook.integration.test.ts` está incluido en `npm run test:integration`.
+
+**Resultados locales.** `npm test` 62/62, `npm run test:integration` 79/79, `npm run typecheck` y `npm run build` correctos. `npm run test:d03` aprobó el caso focalizado incluido en las 79 pruebas. El auxiliar de HTTP de la prueba admite tokens malformados para ensayar el rechazo de credenciales inválidas.
+
+### Alcance comprobado
+
+- Dos runtimes Hono en proceso, PostgreSQL, RLS y Mastra locales. En cada runtime se crea un ejecutor con pools separados de dominio, Memory y PgVector reutilizados entre destinos. El transporte, las credenciales por operación, los modelos, los embeddings y el HTTP de salida son sintéticos. El test controla el orden de entrega y llama al barrido explícitamente.
+- `POST /webhooks/zernio` confirma la transacción antes de publicar. La tarea lleva solo dos UUID, destino opaco y trabajo. La publicación espera hasta 500 ms. Un error conserva el 200 y el trabajo durable. El barrido recupera la omisión y responde con error si no logra publicar, para admitir reintento. Se simuló también pérdida del acuse tras encolar y timeout al publicar el despacho.
+- `POST /internal/channel/execute` y `POST /internal/channel/sweep` solo se registran con la inyección local explícita. El runtime normal devuelve 404. El adaptador rechaza producción, bases no locales y destinos repetidos. Se verificaron credenciales inválidas y cruzadas, cuerpo con tenant añadido, destino desconocido y trabajo de un destino solicitado desde otro contacto o tenant. Una referencia válida sin trabajo elegible responde 204 sin ejecutar otra tarea.
+- El barrido alterna el inicio por minuto y examina una cabeza por cada uno de hasta 20 destinos permitidos. Comparte filtros con la reclamación, que usa bloqueo y exige el ID solicitado. La continuación respeta `available_at`. La señal inicial, la continuación y el rescate por minuto llevan nombres distintos para recuperar una notificación consumida prematuramente.
+- Se entregó primero la segunda entrada y después se entregó la primera simultáneamente en dos instancias. Se verificaron cuatro trabajos completados con un intento cada uno y dos envíos simulados, incluidas entregas repetidas. Para un tercer turno se indujo el vencimiento del presupuesto de 40 s de generación mediante una señal abortada. La entrega anticipada y el barrido respetaron el retraso persistido. Luego se adelantó el plazo en PostgreSQL y se reprodujeron por SQL un checkpoint perdido tras guardar la respuesta y una reserva de envío interrumpida. El turno se cerró sin regenerar, el envío pasó a conciliación y el número de POST se mantuvo en dos.
+
+### Límites
+
+El presupuesto se propaga a las dos llamadas de Mastra y se verifica al volver. No fuerza el fin de SQL o herramientas que ignoren cancelación. Las pruebas de caída recrean los estados persistidos y no matan un proceso de Cloud Run. Faltan el publicador de Google, verificación OIDC real, cola y cron, integración desplegada, reinicios reales y mediciones de contención, coste y latencia. No se habilitó un consumidor continuo en el servidor ni se instaló un SDK. Se usaron exclusivamente datos sintéticos, sin mensajes externos ni Evals pagadas.
+
 ## Condiciones de cierre pendientes
 
 - VAL-02. En PostgreSQL local, consultar `pg_class.relrowsecurity` y `has_table_privilege` para `app_mastra.mastra_threads` y `app_vectors.knowledge_chunks` mostró RLS desactivada y permisos SELECT/UPDATE para `gradia_runtime`. El rol `authenticated` carece de SELECT. Es evidencia de permisos, no una prueba de filtración por la API. Antes de cambiar políticas o roles, validar cómo propagar el contexto por cada conexión nativa y aprobar el mecanismo. Probar lectura y escritura cruzadas con dos tenants sintéticos y reutilización de pools.
-- VAL-07 y D-03. El módulo queda invocable por el proceso que se autorice. El servidor HTTP no lo despierta. Comparar transporte con recuperación de trabajos persistidos frente a un consumidor persistente, con presupuesto y pruebas de reinicio antes de desplegar.
+- VAL-07 y D-03. El servidor normal mantiene inactivas las rutas de ejecución. El transporte elegido es Cloud Tasks con recuperación mediante Scheduler. El adaptador local es de prueba. La recuperación se comprobó después en [staging](../operations/STAGING_A08.md). Queda pendiente medir carga y presupuesto.
 - VAL-08. Quedan pendientes la validación real del contrato Zernio y el recorrido remoto en bandeja. No se realizaron despliegues, cambios de esquema, pruebas pagadas, cargas de Senses ni A09. El cierre de la puerta A sigue condicionado a las pruebas y revisión correspondientes.

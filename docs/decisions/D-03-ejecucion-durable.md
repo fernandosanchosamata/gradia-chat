@@ -1,8 +1,8 @@
 # D-03 · Ejecución durable de turnos y envíos
 
-**Propuesta para BL-A08 · 19 de diciembre de 2026 · pendiente de aprobación y de VAL-07.** Análisis documental y de código. No se habilitaron APIs, crearon recursos ni probaron entregas de Google. Referencias de producto [T04 y D-03](../validation/TECHNICAL_REVIEW.md), [V-04](../design/ARCHITECTURE.md), [plan](../design/IMPLEMENTATION_PLAN.md) y [entorno de staging](../operations/STAGING_A01.md).
+**Decisión aprobada para BL-A08 · 19 de diciembre de 2026 · VAL-07 con evidencia remota parcial.** El responsable aprobó Cloud Tasks y Cloud Scheduler y autorizó la implementación local. [Evidencia de la simulación](../validation/BL-A08_LOCAL.md). Posteriormente autorizó integrar infraestructura real. [Prueba de Cloud Tasks, Scheduler y OIDC en staging](../operations/STAGING_A08.md). Referencias de producto [T04 y D-03](../validation/TECHNICAL_REVIEW.md), [V-04](../design/ARCHITECTURE.md), [plan](../design/IMPLEMENTATION_PLAN.md) y [entorno de staging](../operations/STAGING_A01.md).
 
-## Decisión recomendada
+## Decisión
 
 Usar **una cola de Cloud Tasks** para despertar al ejecutor inmediatamente después de confirmar trabajo en PostgreSQL y **un trabajo de Cloud Scheduler cada minuto** para recuperar pendientes. Mantener el servicio Cloud Run existente y su escalado a cero. PostgreSQL decide si el trabajo se puede ejecutar. Una tarea duplicada, adelantada o perdida no debe cambiar el orden ni producir un segundo envío.
 
@@ -14,7 +14,7 @@ Usar **una cola de Cloud Tasks** para despertar al ejecutor inmediatamente despu
 
 Con [facturación por petición](https://cloud.google.com/run/docs/configuring/billing-settings), Cloud Run puede dejar de asignar CPU al terminar la petición. Un temporizador o una promesa tras el 200 no asegura progreso. Esperar al LLM dentro del webhook acoplaría la confirmación al proveedor y a sus reintentos.
 
-## Implementación propuesta en el mismo backend
+## Diseño de implementación en el mismo backend
 
 1. **Recepción.** [El servicio de webhook](../../apps/backend/src/modules/channels/zernio-webhook-service.ts) ya persiste evento, mensaje, turno y trabajo en una transacción. Hacer que devuelva internamente la referencia del trabajo creado. Tras el commit intentar publicar con un presupuesto inicial de 500 ms, sin mantener la conexión PostgreSQL. Esperar ese intento antes del 200. Si la publicación falla o es ambigua, conservar el 200 por la recepción durable, emitir una métrica y dejar que el barrido recupere. Si falla el commit, devolver error reintentable. Mantener la deduplicación del evento.
 2. **Identidad.** En A08 usar una lista cerrada de destinos sintéticos configurada en servidor. La tarea lleva solo una clave opaca de esa lista y el UUID del trabajo, sin texto, teléfono, identificador externo ni secretos. Resolver el tenant desde la configuración, abrir `withTenant` y volver a cruzar trabajo, conversación, conexión, cuenta y contacto. Rechazar destinos ausentes. El barrido recorre solo esa lista bajo RLS. Antes de abrir a todos los negocios diseñar el descubrimiento mínimo autorizado de trabajo pendiente. Evitar grants globales, credenciales de migración o un bypass de RLS.
@@ -53,4 +53,4 @@ Para reproducir con N turnos, S = 8 640 + 10,1 × N, R = 43 200 + 3 × N. Precio
 
 1. **Local primero.** Con transporte simulado y PostgreSQL/Mastra reales, interrumpir tras commit antes de publicar, tras publicación sin acuse, tras efecto interno antes del checkpoint y tras reserva HTTP. Inyectar duplicados, orden inverso, dos ejecutores, lease vencido y barridos repetidos. Verificar una sola respuesta persistida, recuperación de cada pendiente elegible y cero reenvíos ambiguos. Probar tokens inválidos, identidad cruzada, destino ajeno y aislamiento Alfa/Beta. Incluir trabajos antiguos y backlog antes de habilitar consumo.
 2. **Staging bajo autorización independiente.** Aplicar 09 antes del backend. Habilitar una cola, un trabajo programado y sus identidades con límites acotados. Validar OIDC, desconexiones y reinicios, métricas de coste y conexiones con destinos sintéticos y salida simulada. Dejar apagado el envío real. El E2E real y A09 siguen aplazados por el responsable.
-3. **Criterio de decisión.** Aprobar primero el diseño y la prueba local. Mantener D-03 propuesta y VAL-07 abierta hasta evidenciar recuperación en el entorno objetivo y revisar presupuesto con medidas reales. No se autoriza gasto mediante este documento.
+3. **Criterio de decisión.** D-03 aprobada e integrada en staging. Mantener VAL-07 abierta hasta probar reinicio efectivo, carga y presupuesto con medidas reales. No se autoriza gasto mediante este documento.

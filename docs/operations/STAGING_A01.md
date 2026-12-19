@@ -1,5 +1,7 @@
 # Staging sintético de BL-A01 — operación y evidencia
 
+> La [operación A08](STAGING_A08.md) actualiza el inventario histórico de este documento con la revisión v10, la migración 09 y la ejecución durable en staging.
+
 - **Fecha:** 2026-12-17
 - **Alcance:** validar el resultado de BL-A01 fuera del entorno local: aplicación desplegada, persistencia externa, autenticación y aislamiento multitenant con datos exclusivamente sintéticos.
 - **Autorización:** el responsable autorizó desplegar en infraestructura externa y usar el certificado público de Supabase. No se reutilizaron recursos, datos ni credenciales del smoke; se crearon recursos propios de staging.
