@@ -1,3 +1,4 @@
+import { conversationMemoryScope } from './memory-scope.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type {
@@ -228,8 +229,7 @@ export async function getOrCreateConversationRepository(
   if (existing.rows[0]) return mapRow(existing.rows[0]);
 
   const conversationId = randomUUID();
-  const threadId = `tenant:${tenantId}:conversation:${conversationId}`;
-  const resourceId = `tenant:${tenantId}:contact:${contactId}`;
+  const { threadId, resourceId } = conversationMemoryScope(tenantId, conversationId, contactId);
   const inserted = await client.query<{
     id: string;
     tenant_id: string;
@@ -382,6 +382,10 @@ export async function validateAuthorizedTurnRepository(
   turn: AuthorizedTurnContext,
   assistantConfigRevision: string,
 ): Promise<string | null> {
+  const scope = conversationMemoryScope(turn.tenantId, turn.conversationId, turn.contactId);
+  if (scope.threadId !== turn.threadId || scope.resourceId !== turn.resourceId) {
+    return 'turn_scope_invalid';
+  }
   const result = await client.query<{
     turn_status: string;
     turn_fence: string;
@@ -416,8 +420,11 @@ export async function validateAuthorizedTurnRepository(
         and a.id = c.assistant_id
       where c.tenant_id = $1::uuid
         and c.id = $2::uuid
+        and c.contact_id = $4 and c.mastra_thread_id = $5 and c.mastra_resource_id = $6
+        and c.assistant_id = $7 and c.connection_id = $8 and t.inbound_message_id = $9
       for update of c`,
-    [turn.tenantId, turn.conversationId, turn.turnId],
+    [turn.tenantId, turn.conversationId, turn.turnId, turn.contactId, scope.threadId,
+      scope.resourceId, turn.assistantId, turn.connectionId, turn.inboundMessageId],
   );
   const row = result.rows[0];
   if (!row) return 'turn_not_authorized';
@@ -450,6 +457,7 @@ export async function claimPendingTurnRepository(
   client: pg.PoolClient,
   tenantId: string,
   turnId: string,
+  protectMemory: (turn: AuthorizedTurnContext) => Promise<void>,
 ): Promise<TurnContextRow | null> {
   // Serialize ownership changes with memory writes and completion.
   const lock = await client.query(
@@ -539,7 +547,7 @@ export async function claimPendingTurnRepository(
     [tenantId, turnId, row.fence, row.conversation_id],
   );
 
-  return {
+  const turnContext: TurnContextRow = {
     turnId: row.turn_id,
     tenantId: row.tenant_id,
     processingFence: String(row.fence),
@@ -563,6 +571,8 @@ export async function claimPendingTurnRepository(
     assistantActivationEpoch: String(row.assistant_activation_epoch),
     connectionRevision: String(row.connection_revision),
   };
+  await protectMemory(turnContext);
+  return turnContext;
 }
 
 export async function finishTurnRepository(

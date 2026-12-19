@@ -4,7 +4,7 @@ import { PostgresDatabase } from '../infrastructure/postgres/database.js';
 import { createCatalogService } from '../modules/catalog/catalog-service.js';
 import { createCommercialControlService } from '../modules/commercial-control/commercial-service.js';
 import { createConversationEngine, type ConversationEngineDependencies } from '../modules/conversation-engine/engine.js';
-import { createConversationMemory } from '../modules/conversation-engine/native-memory.js';
+import { createConversationMemory, memoryClaim } from '../modules/conversation-engine/native-memory.js';
 import { projectAcceptedOffers } from '../modules/conversation-engine/accepted-offers.js';
 import { createKnowledgeService } from '../modules/knowledge/knowledge-service.js';
 import { createPgVectorKnowledgeStore } from '../modules/knowledge/knowledge-vector-store.js';
@@ -36,7 +36,7 @@ export function createChannelWorker(config: AppConfig, models: Models, connectio
   });
   return {
     async runNext() {
-      const job = await db.withTenant(tenantId, client => claimChannelJob(client, tenantId, worker, target.conversationId));
+      const job = await db.withTenant(tenantId, client => claimChannelJob(client, tenantId, worker, memoryClaim(memory), target.conversationId));
       if (!job) return null;
       if (job.kind === 'process_turn') {
         const result = await engine.processClaimedTurn(job.context);

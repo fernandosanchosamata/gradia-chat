@@ -1,7 +1,7 @@
 import { projectAcceptedOffers } from '../../modules/conversation-engine/accepted-offers.js';
 import { randomUUID } from 'node:crypto';
 import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AppConfig } from '../../config/config.js';
 import { PostgresDatabase } from '../../infrastructure/postgres/database.js';
 import { createCatalogService } from '../../modules/catalog/catalog-service.js';
@@ -23,7 +23,7 @@ import {
   extractTurnContextFromPrompt,
   type CommercialModelContext,
 } from '../../modules/conversation-engine/agent-context.js';
-import { createConversationMemory } from '../../modules/conversation-engine/native-memory.js';
+import { createConversationMemory, memoryClaim } from '../../modules/conversation-engine/native-memory.js';
 import { createConversationEngine } from '../../modules/conversation-engine/engine.js';
 import type { ConversationEngine } from '../../modules/conversation-engine/engine.js';
 import {
@@ -195,7 +195,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     });
     trackConversation(tenantId, ingested);
     const turn = await runtime.db.withTenant(tenantId, (client) =>
-      claimPendingTurnRepository(client, tenantId, ingested.turnId),
+      claimPendingTurnRepository(client, tenantId, ingested.turnId, memoryClaim(runtime.memory)),
     );
     if (!turn) throw new Error('No se pudo reclamar el turno de prueba');
     const assistant = await runtime.db.withTenant(tenantId, (client) =>
@@ -640,6 +640,98 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     expect(await references()).toEqual(current);
   });
 
+  it('A08 rechaza claves de memoria ajenas antes de acceder al hilo o generar una respuesta', async () => {
+    const contact = 'a08-scope-' + randomUUID();
+    const alpha = await claimManualTurn(TENANT_ALPHA, 'Hola Alfa', contact);
+    const beta = await claimManualTurn(TENANT_BETA, 'Hola Beta', contact);
+    const a = alpha.authorization.turn;
+    const b = beta.authorization.turn;
+    for (const forged of [
+      { ...a, threadId: b.threadId },
+      { ...a, resourceId: b.resourceId },
+      { ...a, contactId: b.contactId, resourceId: `tenant:${TENANT_ALPHA}:contact:${b.contactId}` },
+      { ...a, conversationId: b.conversationId, threadId: `tenant:${TENANT_ALPHA}:conversation:${b.conversationId}` },
+    ]) {
+      expect(await runtime.engine.processClaimedTurn(forged)).toMatchObject({kind:'skipped'});
+    }
+    expect(await runtime.memory.getThreadById({threadId:b.threadId})).toBeNull();
+    expect(await runtime.memory.getThreadById({threadId:a.threadId})).toBeNull();
+    expect(await outboundCount(a.conversationId)).toBe(0);
+    expect(await outboundCount(b.conversationId)).toBe(0);
+    expect(await runtime.engine.processClaimedTurn(a)).toMatchObject({kind:'response_ready'});
+  });
+
+  it('A08 descarta una escritura pausada al perder la conexión de dominio y reclamar el turno', async () => {
+    const old = createTestRuntime(config);
+    const turn = await old.conversations.ingestInbound(TENANT_ALPHA, {
+      externalContactKey: 'a08-disconnect-' + randomUUID(), text: 'Necesito una mochila resistente.',
+    });
+    trackConversation(TENANT_ALPHA, turn);
+    const transaction = old.db.transaction.bind(old.db);
+    let disconnect: (() => Promise<void>) | undefined;
+    old.db.transaction = work => transaction(async client => {
+      // Close only this test's checked-out domain connection, never another backend.
+      disconnect = () => (client as unknown as {end(): Promise<void>}).end();
+      return work(client);
+    });
+    let pause!: () => void;
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { pause = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    const store = await old.memory.storage.getStore('memory');
+    if (!store) throw new Error('missing_native_store');
+    const original = store.updateThreadMetadata.bind(store);
+    const spy = vi.spyOn(store, 'updateThreadMetadata').mockImplementationOnce(async input => {
+      pause();
+      await resume;
+      return original(input);
+    });
+    const pending = old.engine.processTurn(TENANT_ALPHA, turn.turnId);
+    try {
+      await Promise.race([paused, pending.then(() => { throw new Error('write_not_reached'); })]);
+      await disconnect!();
+      await adminPool.query(
+        "update app.conversations set processing_lease_until=now()-interval '1 minute' where id=$1",
+        [turn.conversationId]);
+      const next = await runtime.db.withTenant(TENANT_ALPHA, client =>
+        claimPendingTurnRepository(client, TENANT_ALPHA, turn.turnId, memoryClaim(runtime.memory)));
+      if (!next) throw new Error('missing_replacement');
+      release();
+      expect(await pending).toEqual({kind:'skipped', reasonCode:'turn_fence_stale'});
+      const raw = await runtime.memory.getWorkingMemory({threadId:next.threadId, resourceId:next.resourceId});
+      expect(parseWorkingMemory(raw).needSummary).toBeNull();
+      expect(await outboundCount(turn.conversationId)).toBe(0);
+      expect(await runtime.engine.processClaimedTurn(next)).toMatchObject({kind:'response_ready'});
+      expect(await outboundCount(turn.conversationId)).toBe(1);
+      const saved = await runtime.memory.getWorkingMemory({threadId:next.threadId, resourceId:next.resourceId});
+      expect(parseWorkingMemory(saved).needSummary).toBe('una mochila resistente');
+      const obsolete = spy.mock.calls[0]![0];
+      expect(obsolete.fence?.generation).toBeLessThan(Number(next.processingFence));
+      await expect(original({...obsolete, update: () => ({workingMemory:'obsolete'})})).rejects.toThrow();
+      expect(await runtime.memory.getWorkingMemory({threadId:next.threadId, resourceId:next.resourceId})).toBe(saved);
+    } finally {
+      release();
+      await pending.catch(() => undefined);
+      spy.mockRestore();
+      await old.vectorStore.disconnect();
+      await old.db.close();
+    }
+  }, 30000);
+
+  it('A08 permite reintentar si se aborta la transacción tras elevar el fence nativo', async () => {
+    const turn = await runtime.conversations.ingestInbound(TENANT_ALPHA, {
+      externalContactKey: 'a08-abort-' + randomUUID(), text: 'Necesito información.',
+    });
+    trackConversation(TENANT_ALPHA, turn);
+    await expect(runtime.db.withTenant(TENANT_ALPHA, client =>
+      claimPendingTurnRepository(client, TENANT_ALPHA, turn.turnId, async context => {
+        await memoryClaim(runtime.memory)(context);
+        throw new Error('simulated_claim_rollback');
+      }))).rejects.toThrow('simulated_claim_rollback');
+    expect(await runtime.engine.processTurn(TENANT_ALPHA, turn.turnId)).toMatchObject({kind:'response_ready'});
+    expect(await outboundCount(turn.conversationId)).toBe(1);
+  });
+
   it('un ejecutor sustituido no sobrescribe memoria ni crea otra respuesta', async () => {
     const other = createTestRuntime(config);
     try {
@@ -648,13 +740,13 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       });
       trackConversation(TENANT_ALPHA, turn);
       const old = await runtime.db.withTenant(TENANT_ALPHA, client =>
-        claimPendingTurnRepository(client, TENANT_ALPHA, turn.turnId));
+        claimPendingTurnRepository(client, TENANT_ALPHA, turn.turnId, memoryClaim(runtime.memory)));
       if (!old) throw new Error('turn_missing');
       await adminPool.query(
         "update app.conversations set processing_lease_until=now()-interval '1 minute' where id=$1",
         [turn.conversationId]);
       const replacement = await other.db.withTenant(TENANT_ALPHA, client =>
-        claimPendingTurnRepository(client, TENANT_ALPHA, turn.turnId));
+        claimPendingTurnRepository(client, TENANT_ALPHA, turn.turnId, memoryClaim(other.memory)));
       if (!replacement) throw new Error('reclaim_missing');
       expect(BigInt(replacement.processingFence)).toBeGreaterThan(BigInt(old.processingFence));
       expect(await runtime.engine.processClaimedTurn(old)).toMatchObject({

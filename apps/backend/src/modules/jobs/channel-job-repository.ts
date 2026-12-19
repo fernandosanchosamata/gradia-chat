@@ -19,7 +19,8 @@ export type ChannelJob = Claim & (
 // Only the head of each conversation is eligible, even during a retry delay.
 // A pending dispatch precedes the next inbound regardless of outbound sequence.
 export async function claimChannelJob(
-  client: pg.PoolClient, tenantId: string, worker: string, externalConversation?: string,
+  client: pg.PoolClient, tenantId: string, worker: string,
+  protectMemory: (turn: AuthorizedTurnContext) => Promise<void>, externalConversation?: string,
 ): Promise<ChannelJob | null> {
   const candidate = await client.query(
     `select j.id, j.conversation_id, j.kind, j.message_id, j.turn_id, t.status as turn_status
@@ -69,7 +70,7 @@ export async function claimChannelJob(
     await checkpoint(client, claim, row.turn_status === 'failed' ? 'failed' : 'done', null);
     return null;
   }
-  const context = await claimPendingTurnRepository(client, tenantId, row.turn_id);
+  const context = await claimPendingTurnRepository(client, tenantId, row.turn_id, protectMemory);
   if (!context) throw new Error('turn_claim_failed');
   if (claim.attempts > 3) {
     await finishTurnRepository(client, tenantId, context, 'failed', 'attempts_exhausted');

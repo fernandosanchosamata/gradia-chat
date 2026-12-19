@@ -1,3 +1,4 @@
+import { createConversationMemory, memoryClaim } from '../../modules/conversation-engine/native-memory.js';
 import { createChannelWorker } from '../../application/channel-worker.js';
 import { createDeterministicSemanticModel, createDeterministicCommercialModel } from '../../modules/conversation-engine/deterministic-models.js';
 import { createDeterministicEmbeddingProvider } from '../../modules/knowledge/knowledge-embeddings.js';
@@ -188,6 +189,7 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
     const first = createWorker();
     const second = createWorker();
     const old = new PostgresDatabase(config.database);
+    const protect = memoryClaim(createConversationMemory(old.pool));
     const original = await adminPool.query('select enabled from app.assistants where tenant_id=$1', [TENANT_ALPHA]);
     const enable = (value: boolean) => adminPool.query(
       'update app.assistants set enabled=$2 where tenant_id=$1', [TENANT_ALPHA, value],
@@ -202,7 +204,7 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
       await enable(true);
       await receive();
       await receive();
-      const stale = await old.withTenant(TENANT_ALPHA, c => claimChannelJob(c, TENANT_ALPHA, 'old', conversationId));
+      const stale = await old.withTenant(TENANT_ALPHA, c => claimChannelJob(c, TENANT_ALPHA, 'old', protect, conversationId));
       if (stale?.kind !== 'process_turn') throw new Error('claim_missing');
       expect(stale.context.inboundSeq).toBe('1');
       expect(await second.runNext()).toBeNull();
@@ -248,7 +250,7 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
       expect(race.filter(Boolean)).toHaveLength(1);
       expect(race.find(Boolean)).toMatchObject({kind:'response_ready'});
       const interrupted = await old.withTenant(TENANT_ALPHA, c =>
-        claimChannelJob(c, TENANT_ALPHA, 'crashed', conversationId));
+        claimChannelJob(c, TENANT_ALPHA, 'crashed', protect, conversationId));
       if (interrupted?.kind !== 'send_message') throw new Error('missing_dispatch');
       await adminPool.query("update app.messages set delivery_status='sending' where id=$1", [interrupted.messageId]);
       await adminPool.query("update app.jobs set lease_until=now()-interval '1 second' where id=$1", [interrupted.id]);
@@ -270,7 +272,7 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
       await receive();
       for (let attempt = 1; attempt <= 3; attempt++) {
         const job = await old.withTenant(TENANT_ALPHA, client =>
-          claimChannelJob(client, TENANT_ALPHA, 'retry', conversationId));
+          claimChannelJob(client, TENANT_ALPHA, 'retry', protect, conversationId));
         if (job?.kind !== 'process_turn') throw new Error('retry_claim_missing');
         expect(job.attempts).toBe(attempt);
         await old.withTenant(TENANT_ALPHA, async client => {

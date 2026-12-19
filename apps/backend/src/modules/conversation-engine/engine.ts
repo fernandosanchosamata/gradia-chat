@@ -1,3 +1,4 @@
+import { isRunFenceConflictError } from '@mastra/core/storage';
 import { enqueueSendMessageJobRepository } from '../jobs/job-repository.js';
 import { stageOfferRefs, projectAcceptedOffers } from './accepted-offers.js';
 import { Agent } from '@mastra/core/agent';
@@ -40,7 +41,7 @@ import {
   type CommercialModelContext,
   type SemanticModelContext,
 } from './agent-context.js';
-import { CONVERSATION_MEMORY_OPTIONS } from './native-memory.js';
+import { CONVERSATION_MEMORY_OPTIONS, ensureFencedThread, memoryClaim, updateFencedThread } from './native-memory.js';
 import { createCommercialControlTools } from './commercial-tools.js';
 import { guardCandidateResponse, type OutputGuardContext } from './output-guard.js';
 import {
@@ -150,25 +151,9 @@ export function createConversationEngine(
     return { kind: 'skipped', reasonCode };
   }
 
-  async function ensureThread(
-    threadId: string,
-    resourceId: string,
-  ): Promise<void> {
-    const existing = await memory.getThreadById({ threadId });
-    if (!existing) {
-      await memory.createThread({
-        threadId,
-        resourceId,
-        title: 'Conversación',
-      });
-    }
-  }
-
-  async function loadWorkingMemory(
-    threadId: string,
-    resourceId: string,
-  ): Promise<WorkingMemory> {
-    await ensureThread(threadId, resourceId);
+  async function loadWorkingMemory(turn: AuthorizedTurnContext): Promise<WorkingMemory> {
+    await ensureFencedThread(memory, turn);
+    const {threadId, resourceId} = turn;
     const raw = await memory.getWorkingMemory({ threadId, resourceId });
     return parseWorkingMemory(raw);
   }
@@ -177,25 +162,19 @@ export function createConversationEngine(
     tenantId: string,
     authorization: CommercialActionAuthorization,
     mutate: (current: WorkingMemory) => WorkingMemory,
-  ): Promise<{ ok: true; memory: WorkingMemory } | { ok: false; reasonCode: string }> {
-    const { threadId, resourceId } = authorization.turn;
+  ): Promise<{ ok: true } | { ok: false; reasonCode: string }> {
     return db.withTenant(tenantId, async client => {
-      // Claim/recovery and projection take the same conversation row lock.
-      // Hold it across the native call. Recheck time after reading native WM.
-      const check = () => validateAuthorizedTurnRepository(
+      const invalid = await validateAuthorizedTurnRepository(
         client, authorization.turn, authorization.assistantConfigRevision,
       );
-      const invalid = await check();
       if (invalid) return { ok: false, reasonCode: invalid };
-      await ensureThread(threadId, resourceId);
-      const current = parseWorkingMemory(await memory.getWorkingMemory({ threadId, resourceId }));
-      const next = workingMemorySchema.parse(mutate(current));
-      const expired = await check();
-      if (expired) return { ok: false, reasonCode: expired };
-      await memory.updateWorkingMemory({
-        threadId, resourceId, workingMemory: JSON.stringify(next),
+      await updateFencedThread(memory, authorization.turn, metadata => {
+        const raw = metadata.workingMemory;
+        if (raw != null && typeof raw !== 'string') throw new Error('working_memory_invalid');
+        const next = workingMemorySchema.parse(mutate(parseWorkingMemory(raw)));
+        return { workingMemory: JSON.stringify(next) };
       });
-      return { ok: true, memory: next };
+      return { ok: true };
     });
   }
 
@@ -232,7 +211,8 @@ export function createConversationEngine(
         return id;
       });
       return { kind: 'response_ready', messageId };
-    } catch {
+    } catch (error) {
+      if (isRunFenceConflictError(error)) return { kind: 'skipped', reasonCode: 'turn_fence_stale' };
       return failTurn(tenantId, context, 'response_persistence_failed', true);
     }
   }
@@ -244,7 +224,7 @@ export function createConversationEngine(
       }
 
       const context = await db.withTenant(tenantId, (client) =>
-        claimPendingTurnRepository(client, tenantId, turnId),
+        claimPendingTurnRepository(client, tenantId, turnId, memoryClaim(memory)),
       );
       if (!context) {
         return { kind: 'skipped', reasonCode: 'turn_not_pending' };
@@ -308,13 +288,10 @@ export function createConversationEngine(
 
       let workingMemory: WorkingMemory;
       try {
-        if (context.threadId !== `tenant:${tenantId}:conversation:${context.conversationId}` ||
-            context.resourceId !== `tenant:${tenantId}:contact:${context.contactId}`) {
-          return failTurn(tenantId, context, 'memory_scope_invalid', false);
-        }
-        await projectAcceptedOffers(db, memory, tenantId, context.conversationId);
-        workingMemory = await loadWorkingMemory(context.threadId, context.resourceId);
-      } catch {
+        await projectAcceptedOffers(db, memory, tenantId, context.conversationId, context.processingFence);
+        workingMemory = await loadWorkingMemory(context);
+      } catch (error) {
+        if (isRunFenceConflictError(error)) return { kind: 'skipped', reasonCode: 'turn_fence_stale' };
         return failTurn(tenantId, context, 'working_memory_invalid', false);
       }
 
@@ -663,7 +640,7 @@ export function createConversationEngine(
       const recentOfferRefs = deriveCommunicatedOfferRefs(candidateText, offers, 5);
 
       let workingMemoryResult:
-        | { ok: true; memory: WorkingMemory }
+        | { ok: true }
         | { ok: false; reasonCode: string };
       try {
         workingMemoryResult = await updateWorkingMemoryLocked(
@@ -675,7 +652,8 @@ export function createConversationEngine(
             return next;
           },
         );
-      } catch {
+      } catch (error) {
+        if (isRunFenceConflictError(error)) return { kind: 'skipped', reasonCode: 'turn_fence_stale' };
         return failTurn(tenantId, context, 'working_memory_failed', true);
       }
       if (!workingMemoryResult.ok) {
