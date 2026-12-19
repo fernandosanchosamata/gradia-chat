@@ -1,11 +1,31 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-19
-- **Agente / sesión:** Codex — ejecución local de BL-A08 y verificación de acceso A07
+- **Agente / sesión:** Codex — BL-A08, migración 09 del Send Gate (VAL-07/08).
 - **Etapa / BL actual:** BL-A08 `En curso`. Ejecutor y despacho probados en local. Staging conserva la recepción de la primera fase.
-- **Rama y último commit relevante:** `main` · publicados en `origin/main`: `e3435f9` (`feat(a08): inicia recepción durable de webhook Zernio`) y `dfc5456` (documentación)
-- **Estado del working tree:** HANDOFF y MVP_BACKLOG con cambios previos conservados. Backend, pruebas y documentación local sin commit ni push.
+- **Rama y último commit relevante:** integración en `main` desde `spike/a08-rls-native` sobre `ba52243`. Exploración `9acd3aa`, aislamiento PgVector `ba1587c`, fencing nativo `5b5dfff` y Send Gate con migración 09 `55c3279`.
+- **Estado del working tree:** código y pruebas versionados. El responsable autorizó commit y push por propósito y análisis D-03. Sin autorización de despliegue ni infraestructura.
 - **Estado del trabajo:** BL-A01 `Aceptado`; D-01 aprobada como M2 e implementada/corregida en A05 (`readOnly:true`); BL-A02/A03/A04 `Pendiente de validación`; BL-A05/BL-A06 `Pendiente de validación` (staging `v9`; faltan revisión, LLM real y Evals); BL-A07 `Pendiente de validación` (backend `v9` y frontend Pages A07 desplegados; falta E2E navegador); BL-A08 `En curso` (recepción durable Zernio en staging `v9`, ejecutor y Send Gate locales, pendientes aislamiento y validación remota); BL-A09 no iniciado
+
+## Migración 09 del Send Gate (2026-12-19)
+
+El responsable autorizó migración y pruebas solo en local. Se aplicó `20261219000001_m05_dispatch_revision.sql` y se verificó el ledger con nueve versiones. La revisión de fuentes se captura al reclamar o recuperar un turno. Reemplaza los filtros por fecha y la coordinación provisional de conocimiento. Se comprobó el bloqueo de SQL directo durante HTTP simulado y el rechazo de candidatos sin revisión. [Evidencia y límites](../validation/BL-A08_LOCAL.md). Pasaron 62/62 pruebas unitarias y de contrato, 78/78 de integración y seguridad, typecheck y build. Staging conserva las ocho migraciones anteriores, sin cambios en esta sesión.
+
+## Send Gate antes de la migración 09 (2026-12-19)
+
+Se reforzaron la propiedad del trabajo y las comprobaciones tras esperas. Las escrituras del servicio de conocimiento se coordinan por negocio con el envío. La publicación o retirada de una revisión lista invalida respuestas pendientes mediante la revisión del asistente. La prueba local confirmó cancelaciones sin HTTP, expiración del lease en espera, conciliación sin reenvío y acceso independiente de Beta. Pasaron 62/62 pruebas unitarias y de contrato, 77/77 de integración y seguridad, typecheck y build. [Evidencia, ajuste de la prueba de búsqueda y límites](../validation/BL-A08_LOCAL.md). Se reprodujo que SQL administrativo sin coordinación puede modificar fuentes durante el envío. No se cambió el esquema ni se ejecutó HTTP externo.
+
+## Fencing nativo de Working Memory (2026-12-19)
+
+Se reprodujo la escritura de un ejecutor sustituido tras perder la conexión que bloqueaba la conversación. Se corrigió con RunFence nativo por hilo al reclamar el turno y comprobación atómica en la creación y modificación de metadatos de Mastra. [Prueba, límites y reproducción](../validation/BL-A08_LOCAL.md). Pruebas focalizadas 2/2, unitarias y contrato 62/62, integración y seguridad 76/76, typecheck y build correctos. En una corrida intermedia falló una aserción de búsqueda con token aleatorio que recuperó una FAQ ajena al caso. Se fijó el token de prueba y se agregó una verificación directa de ausencia de vectores del documento fallido. Sin cambios en esquema, roles ni staging.
+
+## Aislamiento provisional (2026-12-19)
+
+El responsable aprobó conservar RLS en tablas propias y aplazar su adopción en Mastra/PgVector. Se reforzaron la propiedad del hilo y el recurso, la validación de turno y la comprobación del texto recuperado contra el documento bajo RLS. [Decisión, límites y evidencia](../decisions/BL-A08-aislamiento-nativo.md). Pasaron 62 pruebas unitarias y de contrato, 74 de integración y seguridad y la compilación. No se modificaron permisos, esquemas ni staging. Queda pendiente demostrar la equivalencia ante acceso directo, medir carga y revisar antes de datos reales.
+
+## Prueba de RLS en conexiones nativas (2026-12-19)
+
+El responsable autorizó publicar los cambios existentes y explorar localmente la compatibilidad, sin adoptar RLS todavía. [Evidencia y comandos](../validation/BL-A08_RLS_SPIKE.md). Contexto fijo por pool verificado con los dos adaptadores. La transacción de dominio no transmite su tenant a otros pools. Se retiró el esquema de prueba y no se cambió el producto. Se conserva la prueba para comparar costos y compatibilidad con el pooler en la revisión definitiva. Continúan pendientes VAL-02 y el resto de condiciones de A08.
 
 ## Ejecución local A08 (2026-12-19)
 
@@ -48,7 +68,7 @@ No se ejecutaron mensajes reales Zernio, LLM reales, Evals pagadas ni datos real
 
 ## Pendiente / bloqueos / riesgos
 
-- **BL-A08 continúa En curso.** Falta aprobar y validar aislamiento nativo de Mastra/PgVector, probar la pérdida de la conexión que protege una escritura nativa en vuelo y validar la coordinación con cambios de conexión y fuentes. Faltan ejecución remota y E2E real aplazado. Staging sigue sin respuesta automática.
+- **BL-A08 continúa En curso.** Falta validar y aprobar la equivalencia definitiva para Mastra/PgVector, repetir la validación de fencing en staging y medir la contención por negocio bajo escrituras masivas. Faltan ejecución remota y E2E real aplazado. Staging sigue sin respuesta automática.
 - **Secretos Zernio vinculados (2026-12-19):** gcloud secrets list y run services describe confirmaron ambas referencias en Cloud Run, última revisión lista gradia-chat-backend-00012-pzf. No se leyeron valores ni se probó firma o envío. Para CLI local/staging van en `.env.local`/`.env.staging.local`. La conexión de cada tenant en `app.channel_connections` necesita `external_account_id` de Zernio y `status='active'`. El webhook de Zernio debe usar `https://gradia-chat-backend-893518776041.us-east5.run.app/webhooks/zernio`, evento `message.received` y el mismo secreto.
 - **Ejecución durable (VAL-07/D-03):** no se creó Cloud Tasks/Scheduler ni worker persistente; decisión y costo pendientes de autorización.
 - **BL-A07:** falta E2E con navegador real de la bandeja.
@@ -70,7 +90,7 @@ Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabas
 
 ## Siguiente acción concreta
 
-Revisar VAL-02/04/07/08 y D-03 con la evidencia de BL-A08 local. No cambiar esquema, roles, infraestructura ni staging sin autorización. A09 espera indicación explícita del responsable. El E2E remoto aplazado impide aceptar A08 y cerrar la puerta A aunque se puedan preparar las pruebas de A09 cuando se autoricen.
+Siguiente paso de VAL-07/08. Evaluar contención por negocio y la ejecución durable de trabajos (D-03). Aplicar 09 antes de desplegar el nuevo backend cuando se autorice staging. Mantener abiertas VAL-02/07/08 y D-03. No cambiar esquema, roles, infraestructura ni staging sin autorización. A09 espera indicación explícita del responsable. El E2E remoto aplazado impide aceptar A08 y cerrar la puerta A aunque se puedan preparar las pruebas de A09 cuando se autoricen.
 
 ## Referencias y autorizaciones
 
