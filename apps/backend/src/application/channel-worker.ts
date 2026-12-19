@@ -8,19 +8,17 @@ import { createConversationMemory, memoryClaim } from '../modules/conversation-e
 import { projectAcceptedOffers } from '../modules/conversation-engine/accepted-offers.js';
 import { createKnowledgeService } from '../modules/knowledge/knowledge-service.js';
 import { createPgVectorKnowledgeStore } from '../modules/knowledge/knowledge-vector-store.js';
-import { claimChannelJob, checkpointTurn } from '../modules/jobs/channel-job-repository.js';
+import { claimChannelStep, checkpointTurn, findChannelHead, type ChannelTarget } from '../modules/jobs/channel-job-repository.js';
 import { dispatchMessage, reconcileDispatch, type TestConnection } from '../modules/channels/send-gate.js';
 
-type Models = Pick<ConversationEngineDependencies, 'semanticModel' | 'commercialModel'> & {
+export type ChannelModels = Pick<ConversationEngineDependencies, 'semanticModel' | 'commercialModel'> & {
   embeddingProvider: Parameters<typeof createKnowledgeService>[0]['embeddingProvider'];
 };
 
 // One durable step per invocation. The transport that wakes this worker is
 // independent of the webhook. No implicit polling or provider credentials.
-export function createChannelWorker(config: AppConfig, models: Models, connection: TestConnection) {
+export function createChannelExecutor(config: AppConfig, models: ChannelModels) {
   const worker = randomUUID();
-  const target = Object.freeze({ ...connection });
-  const { tenantId } = target;
   const db = new PostgresDatabase(config.database);
   // Native storage must not compete for the last connection held by a WM guard.
   const native = new PostgresDatabase(config.database);
@@ -35,11 +33,19 @@ export function createChannelWorker(config: AppConfig, models: Models, connectio
     knowledgeService: createKnowledgeService({ db, vectorStore, embeddingProvider: models.embeddingProvider }),
   });
   return {
-    async runNext() {
-      const job = await db.withTenant(tenantId, client => claimChannelJob(client, tenantId, worker, memoryClaim(memory), target.conversationId));
-      if (!job) return null;
+    head(target: ChannelTarget, includeFuture: boolean) {
+      return db.withTenant(target.tenantId, client => findChannelHead(client, target, includeFuture));
+    },
+    async run(target: TestConnection, jobId?: string) {
+      const budget = AbortSignal.timeout(40_000);
+      const { tenantId } = target;
+      const job = await db.withTenant(tenantId, client => claimChannelStep(
+        client, tenantId, worker, memoryClaim(memory), target.conversationId,
+        jobId === undefined ? undefined : { accountId: target.accountId, jobId },
+      ));
+      if (!job || job === 'checkpointed') return job;
       if (job.kind === 'process_turn') {
-        const result = await engine.processClaimedTurn(job.context);
+        const result = await engine.processClaimedTurn(job.context, budget);
         await db.withTenant(tenantId, client => checkpointTurn(client, job, result));
         return result;
       }
@@ -49,7 +55,7 @@ export function createChannelWorker(config: AppConfig, models: Models, connectio
       }
       return outcome;
     },
-    async reconcile(messageId: string, outcome: 'accepted' | 'failed') {
+    async reconcile(tenantId: string, messageId: string, outcome: 'accepted' | 'failed') {
       const conversation = await reconcileDispatch(db, tenantId, messageId, outcome);
       if (conversation) await projectAcceptedOffers(db, memory, tenantId, conversation);
       return conversation !== null;
@@ -57,5 +63,19 @@ export function createChannelWorker(config: AppConfig, models: Models, connectio
     async close() {
       await Promise.all([vectorStore.disconnect(), native.close(), db.close()]);
     },
+  };
+}
+
+export function createChannelWorker(config: AppConfig, models: ChannelModels, connection: TestConnection) {
+  const executor = createChannelExecutor(config, models);
+  const target = Object.freeze({ ...connection });
+  return {
+    async runNext() {
+      const result = await executor.run(target);
+      return result === 'checkpointed' ? null : result;
+    },
+    reconcile: (messageId: string, outcome: 'accepted' | 'failed') =>
+      executor.reconcile(target.tenantId, messageId, outcome),
+    close: executor.close,
   };
 }

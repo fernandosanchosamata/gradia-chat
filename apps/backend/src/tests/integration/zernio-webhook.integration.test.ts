@@ -1,3 +1,4 @@
+import { createLocalChannelTasks, type ChannelTask, type LocalChannelTasks } from '../../application/channel-tasks.js';
 import { dispatchMessage } from '../../modules/channels/send-gate.js';
 import { createConversationMemory, memoryClaim } from '../../modules/conversation-engine/native-memory.js';
 import { createChannelWorker } from '../../application/channel-worker.js';
@@ -7,7 +8,7 @@ import { PostgresDatabase } from '../../infrastructure/postgres/database.js';
 import { checkpointTurn, claimChannelJob } from '../../modules/jobs/channel-job-repository.js';
 import { finishTurnRepository } from '../../modules/conversations/conversation-repository.js';
 import { createHmac, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createRuntime } from '../../bootstrap.js';
 import type { Runtime } from '../../bootstrap.js';
 import type { AppConfig } from '../../config/config.js';
@@ -158,6 +159,187 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
     );
     await adminPool?.end();
   });
+
+  it('D-03 recupera publicaciones perdidas y ordena señales duplicadas entre dos instancias', async () => {
+    const conversationId = 'tasks-' + randomUUID();
+    conversationKeys.push(conversationId);
+    const destination = randomUUID();
+    const other = randomUUID();
+    const wrongContact = randomUUID();
+    const credentials = { execute: randomUUID(), sweep: randomUUID() };
+    const queue: ChannelTask[] = [];
+    const names = new Set<string>();
+    const receipts: string[] = [];
+    let mode: 'drop' | 'timeout' | 'ok' | 'ambiguous' = 'drop';
+    const options: LocalChannelTasks = {
+      targets: [
+        { key: destination, tenantId: TENANT_ALPHA, accountId: testAccountId, conversationId },
+        { key: other, tenantId: TENANT_BETA, accountId: testAccountId, conversationId },
+        { key: wrongContact, tenantId: TENANT_ALPHA, accountId: testAccountId, conversationId: randomUUID() },
+      ],
+      models: {
+        embeddingProvider: createDeterministicEmbeddingProvider(),
+        semanticModel: createDeterministicSemanticModel() as never,
+        commercialModel: createDeterministicCommercialModel() as never,
+      },
+      authorize: async (token, operation) => credentials[operation] === token,
+      async publish(task, signal) {
+        if (mode === 'drop') throw new Error('simulated_publication_failure');
+        if (mode === 'timeout') return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('simulated_timeout')), { once: true });
+        });
+        if (names.has(task.name)) return 'already_exists';
+        names.add(task.name);
+        queue.push(task);
+        if (mode === 'ambiguous') throw new Error('lost_ack');
+        return 'created';
+      },
+      fetchImpl: async url => {
+        receipts.push(String(url));
+        return new Response(null, { status: 200 });
+      },
+    };
+    const start = () => createRuntime(config, {
+      logger: createSilentLogger(), zernioWebhookSecret: WEBHOOK_SECRET,
+      localChannelTasks: (cfg, logger) => createLocalChannelTasks(cfg, options, logger),
+    });
+    expect(() => createLocalChannelTasks({ ...config, nodeEnv: 'production' }, options, createSilentLogger()))
+      .toThrow('local_transport_only');
+    expect(() => createLocalChannelTasks(config, { ...options, targets: [...options.targets, options.targets[0]!] },
+      createSilentLogger())).toThrow('invalid_channel_targets');
+    const original = await adminPool.query('select enabled from app.assistants where tenant_id=$1', [TENANT_ALPHA]);
+    const first = start();
+    const second = start();
+    const post = (instance: Runtime, path: 'execute' | 'sweep', body: unknown, token: string = credentials[path]) =>
+      instance.app.request('/internal/channel/' + path, {
+        method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const deliver = (task: ChannelTask, instance = second) => post(instance, 'execute', task.body);
+    const inbound = () => webhookPayload({ eventId: randomUUID(), messageId: randomUUID(),
+      text: 'Hola', conversationId, accountId: testAccountId });
+    const shift = () => {
+      const task = queue.shift();
+      if (!task) throw new Error('missing_wakeup');
+      return task;
+    };
+    try {
+      await adminPool.query('update app.assistants set enabled=true where tenant_id=$1', [TENANT_ALPHA]);
+      expect((await post(runtime, 'sweep', {})).status).toBe(404);
+      expect((await post(first, 'sweep', {}, credentials.execute)).status).toBe(403);
+      expect((await post(first, 'execute', {}, credentials.sweep)).status).toBe(403);
+      expect((await post(first, 'execute', {}, 'invalid')).status).toBe(403);
+      expect((await post(first, 'execute', { destination, jobId: randomUUID(), tenantId: TENANT_ALPHA })).status).toBe(400);
+      expect((await post(first, 'execute', { destination: randomUUID(), jobId: randomUUID() })).status).toBe(403);
+
+      const raw = inbound();
+      expect((await postWebhook(raw, sign(raw), first.app)).status).toBe(200);
+      expect(queue).toHaveLength(0);
+      expect((await post(second, 'sweep', {})).status).toBe(500);
+      mode = 'ok';
+      expect(await (await postWebhook(raw, sign(raw), second.app)).json()).toEqual({ ok: true, duplicate: true });
+      expect(queue).toHaveLength(0);
+      expect((await post(second, 'sweep', {})).status).toBe(204);
+      const firstTurn = shift();
+      expect(firstTurn.body).toEqual({ destination, jobId: expect.any(String) });
+      for (const key of [other, wrongContact]) {
+        expect((await post(first, 'execute', { ...firstTurn.body, destination: key })).status).toBe(204);
+      }
+      expect(queue).toHaveLength(0);
+
+      mode = 'ambiguous';
+      const nextRaw = inbound();
+      expect((await postWebhook(nextRaw, sign(nextRaw), first.app)).status).toBe(200);
+      const premature = shift();
+      mode = 'ok';
+      expect((await deliver(premature)).status).toBe(204);
+      expect(queue).toHaveLength(0);
+      const concurrent = await Promise.all([deliver(firstTurn), deliver(firstTurn, first)]);
+      expect(concurrent.map(r => r.status)).toEqual([204, 204]);
+      const send = shift();
+      expect(queue).toHaveLength(0);
+      expect(receipts).toHaveLength(0);
+      expect((await deliver(send)).status).toBe(204);
+      expect((await deliver(send, first)).status).toBe(204);
+      expect(receipts).toHaveLength(1);
+      const secondTurn = shift();
+      expect(secondTurn.body).toEqual(premature.body);
+      expect(secondTurn.name).not.toEqual(premature.name);
+
+      mode = 'timeout';
+      expect((await deliver(secondTurn)).status).toBe(204);
+      expect(queue).toHaveLength(0);
+      mode = 'ok';
+      expect((await post(first, 'sweep', {})).status).toBe(204);
+      const recoveredSend = shift();
+      expect((await deliver(recoveredSend)).status).toBe(204);
+      expect((await deliver(recoveredSend)).status).toBe(204);
+      expect(receipts).toHaveLength(2);
+      expect((await post(second, 'sweep', {})).status).toBe(204);
+      expect(queue).toHaveLength(0);
+      const jobs = await adminPool.query(
+        `select status,attempt_count from app.jobs where tenant_id=$1 and conversation_id=(
+           select conversation_id from app.jobs where id=$2)`, [TENANT_ALPHA, firstTurn.body.jobId]);
+      expect(jobs.rows).toEqual(Array(4).fill({status:'done', attempt_count:1}));
+
+      // Simulate an expired model budget, without waiting 40 real seconds.
+      const third = inbound();
+      expect((await postWebhook(third, sign(third), first.app)).status).toBe(200);
+      const retryable = shift();
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      const timer = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
+        ms === 40_000 ? AbortSignal.abort() : timeout(ms));
+      try {
+        expect((await deliver(retryable)).status).toBe(204);
+      } finally {
+        timer.mockRestore();
+      }
+      const retry = shift();
+      expect(retry.body).toEqual(retryable.body);
+      expect(retry.name).not.toBe(retryable.name);
+      const pending = await adminPool.query(
+        'select available_at, last_error_code from app.jobs where id=$1', [retry.body.jobId]);
+      expect(pending.rows[0]).toMatchObject({available_at: retry.scheduleTime, last_error_code: 'turn_timeout'});
+      expect((await deliver(retry)).status).toBe(204);
+      expect((await post(first, 'sweep', {})).status).toBe(204);
+      expect(queue).toHaveLength(0);
+      await adminPool.query('update app.jobs set available_at=now() where id=$1', [retry.body.jobId]);
+      expect((await deliver(retry)).status).toBe(204);
+      const interrupted = shift();
+
+      // Restore the pre-checkpoint job state while preserving the response
+      // already committed by the engine. Recovery must not regenerate it.
+      await adminPool.query(
+        `update app.jobs set status='running', claimed_by='lost', lease_until=now()-interval '1 second'
+          where id=$1`, [retry.body.jobId]);
+
+      // Recreate the durable state left by loss of the worker after reserving
+      // the outbound message. No POST may be repeated during recovery.
+      const lost = await adminPool.query(
+        `update app.jobs set status='running', claimed_by='lost', lease_until=now()-interval '1 second'
+         where id=$1 returning message_id`, [interrupted.body.jobId]);
+      await adminPool.query("update app.messages set delivery_status='sending' where id=$1",
+        [lost.rows[0].message_id]);
+      expect((await post(first, 'sweep', {})).status).toBe(204);
+      expect((await deliver(shift())).status).toBe(204);
+      expect((await deliver(interrupted)).status).toBe(204);
+      expect(receipts).toHaveLength(2);
+      expect((await adminPool.query('select status from app.jobs where id=$1', [interrupted.body.jobId]))
+        .rows[0].status).toBe('needs_reconciliation');
+      const checkpoint = shift();
+      expect(checkpoint.body.jobId).toBe(retry.body.jobId);
+      expect((await deliver(checkpoint)).status).toBe(204);
+      expect((await adminPool.query('select status from app.jobs where id=$1', [retry.body.jobId]))
+        .rows[0].status).toBe('done');
+      expect((await post(first, 'sweep', {})).status).toBe(204);
+      expect(queue).toHaveLength(0);
+      expect(receipts).toHaveLength(2);
+    } finally {
+      await Promise.all([first.close(), second.close()]);
+      await adminPool.query('update app.assistants set enabled=$2 where tenant_id=$1',
+        [TENANT_ALPHA, original.rows[0].enabled]);
+    }
+  }, 60000);
 
   it('revierte la revisión con la transacción y protege ambos contadores', async () => {
     const client = await adminPool.connect();

@@ -69,7 +69,7 @@ export interface ConversationEngineDependencies {
 }
 
 export interface ConversationEngine {
-  processClaimedTurn(context: AuthorizedTurnContext): Promise<TurnResult>;
+  processClaimedTurn(context: AuthorizedTurnContext, abortSignal?: AbortSignal): Promise<TurnResult>;
   processTurn(tenantId: string, turnId: string): Promise<TurnResult>;
 }
 
@@ -233,7 +233,7 @@ export function createConversationEngine(
       return engine.processClaimedTurn(context);
     },
 
-    async processClaimedTurn(context): Promise<TurnResult> {
+    async processClaimedTurn(context, abortSignal): Promise<TurnResult> {
       const { tenantId } = context;
       if (context.configRevision !== context.assistantConfigRevision) {
         return skipTurn(tenantId, context, 'assistant_config_changed');
@@ -317,7 +317,9 @@ export function createConversationEngine(
 
       let rawSemantic: RawSemanticTurn;
       try {
+        abortSignal?.throwIfAborted();
         const semanticResult = await semanticAgent.generate(context.inboundText, {
+          ...(abortSignal && { abortSignal }),
           structuredOutput: {
             schema: semanticTurnSchema,
             errorStrategy: 'strict',
@@ -325,12 +327,14 @@ export function createConversationEngine(
           },
           maxSteps: 1,
         });
+        abortSignal?.throwIfAborted();
         const parsed = semanticTurnSchema.safeParse(semanticResult.object);
         if (!parsed.success) {
           return failTurn(tenantId, context, 'semantic_invalid', false);
         }
         rawSemantic = parsed.data;
       } catch (error) {
+        if (abortSignal?.aborted) return failTurn(tenantId, context, 'turn_timeout', true);
         return failTurn(
           tenantId,
           context,
@@ -569,9 +573,11 @@ export function createConversationEngine(
             ? { role: 'user', content: message.content }
             : { role: 'assistant', content: message.content },
         );
+        abortSignal?.throwIfAborted();
         const commercialResult = await commercialAgent.generate(
           [...historyMessages, { role: 'user' as const, content: context.inboundText }],
           {
+            ...(abortSignal && { abortSignal }),
             memory: {
               thread: context.threadId,
               resource: context.resourceId,
@@ -580,8 +586,10 @@ export function createConversationEngine(
             maxSteps: 2,
           },
         );
+        abortSignal?.throwIfAborted();
         candidateText = typeof commercialResult.text === 'string' ? commercialResult.text.trim() : '';
       } catch (error) {
+        if (abortSignal?.aborted) return failTurn(tenantId, context, 'turn_timeout', true);
         return failTurn(
           tenantId,
           context,

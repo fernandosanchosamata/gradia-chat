@@ -47,6 +47,7 @@ export function createZernioWebhookService(deps: {
   db: PostgresDatabase;
   webhookSecret: string | null;
   logger?: Logger;
+  afterCommit?: (tenantId: string, accountId: string, contact: string, jobId: string) => Promise<void>;
 }): ZernioWebhookService {
   const { db, webhookSecret, logger } = deps;
 
@@ -66,7 +67,8 @@ export function createZernioWebhookService(deps: {
       const event = parsed.event;
 
       try {
-        return await db.transaction(async (client) => {
+        let notify: (() => Promise<void>) | undefined;
+        const outcome = await db.transaction<ZernioWebhookOutcome>(async (client) => {
           const resolved = await client.query<ResolvedConnectionRow>(
             `select tenant_id, connection_id, assistant_id, external_connection_key,
                     status, config_revision::text as config_revision
@@ -135,7 +137,7 @@ export function createZernioWebhookService(deps: {
             attentionEpoch: conversation.attentionEpoch,
             activationEpoch: assistant.activationEpoch,
           });
-          await enqueueProcessTurnJobRepository(client, tenantId, conversation.id, turnId);
+          const jobId = await enqueueProcessTurnJobRepository(client, tenantId, conversation.id, turnId);
 
           const eventInsert = await client.query<{ id: string }>(
             `insert into app.channel_events (
@@ -157,6 +159,8 @@ export function createZernioWebhookService(deps: {
           );
           if (!eventInsert.rows[0]) throw new DuplicateChannelEventError();
 
+          const publish = deps.afterCommit;
+          if (publish) notify = () => publish(tenantId, event.accountId, event.conversationId, jobId);
           logger?.info('zernio.webhook_received', {
             tenantId,
             conversationId: conversation.id,
@@ -170,6 +174,12 @@ export function createZernioWebhookService(deps: {
             turnId,
           };
         });
+        // No transaction or pooled client is held across publication.
+        if (notify) {
+          try { await notify(); }
+          catch { logger?.warn('zernio.wakeup_pending'); }
+        }
+        return outcome;
       } catch (error) {
         if (error instanceof DuplicateChannelEventError) {
           return { status: 'duplicate', eventKey: event.eventKey };

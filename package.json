@@ -15,6 +15,7 @@
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test:unit -w @gradia/backend",
     "test:integration": "npm run test:integration -w @gradia/backend",
+    "test:d03": "npm exec -w @gradia/backend -- vitest run src/tests/integration/zernio-webhook.integration.test.ts -t D-03",
     "test:val04": "npm run test:val04 -w @gradia/backend",
     "dev:backend": "npm run dev -w @gradia/backend",
     "dev:frontend": "npm run dev -w @gradia/frontend",

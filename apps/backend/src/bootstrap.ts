@@ -1,3 +1,4 @@
+import type { ChannelTasks } from './application/channel-tasks.js';
 import { Hono } from 'hono';
 import { createCrmService } from './application/crm-service.js';
 import type { AppConfig } from './config/config.js';
@@ -13,6 +14,7 @@ import { createZernioWebhookService } from './modules/channels/zernio-webhook-se
 import type { ZernioWebhookService } from './modules/channels/zernio-webhook-service.js';
 
 export interface RuntimeOverrides {
+  localChannelTasks?: (config: AppConfig, logger: Logger) => ChannelTasks;
   logger?: Logger;
   authVerifier?: AuthVerifier;
   zernioWebhookSecret?: string | null;
@@ -26,8 +28,11 @@ export interface Runtime {
   close(): Promise<void>;
 }
 
-export function createRuntime(config: AppConfig, overrides?: RuntimeOverrides): Runtime {
+export function createRuntime(config: AppConfig, overrides?: RuntimeOverrides,
+  channelFactory?: (config: AppConfig, logger: Logger) => ChannelTasks): Runtime {
   const logger = overrides?.logger ?? createLogger(config.logLevel);
+  if (overrides?.localChannelTasks && config.nodeEnv === 'production') throw new Error('local_transport_only');
+  const tasks = (channelFactory ?? overrides?.localChannelTasks)?.(config, logger);
   const db = new PostgresDatabase(config.database);
   const authVerifier = overrides?.authVerifier ?? createSupabaseAuthVerifier(config.supabase);
   const identity = createIdentityService(db);
@@ -36,6 +41,7 @@ export function createRuntime(config: AppConfig, overrides?: RuntimeOverrides): 
     overrides?.zernioWebhooks ??
     createZernioWebhookService({
       db,
+      ...(tasks && { afterCommit: tasks.afterCommit }),
       webhookSecret:
         overrides?.zernioWebhookSecret !== undefined
           ? overrides.zernioWebhookSecret
@@ -49,6 +55,7 @@ export function createRuntime(config: AppConfig, overrides?: RuntimeOverrides): 
     identity,
     crm,
     zernioWebhooks,
+    ...(tasks && { tasks }),
     healthCheck: () => db.ping(),
   });
 
@@ -56,6 +63,6 @@ export function createRuntime(config: AppConfig, overrides?: RuntimeOverrides): 
     app,
     config,
     logger,
-    close: () => db.close(),
+    async close() { await Promise.all([db.close(), tasks?.close()]); },
   };
 }

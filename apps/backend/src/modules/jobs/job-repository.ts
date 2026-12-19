@@ -66,14 +66,17 @@ export async function enqueueProcessTurnJobRepository(
   tenantId: string,
   conversationId: string,
   turnId: string,
-): Promise<void> {
-  await client.query(
+): Promise<string> {
+  const result = await client.query<{id: string}>(
     `insert into app.jobs (
        tenant_id, kind, dedupe_key, conversation_id, turn_id, status
      ) values ($1::uuid, 'process_turn', $2, $3::uuid, $4::uuid, 'pending')
-     on conflict (tenant_id, dedupe_key) do nothing`,
+     on conflict (tenant_id, dedupe_key) do nothing returning id`,
     [tenantId, `process_turn:${turnId}`, conversationId, turnId],
   );
+  const id = result.rows[0]?.id;
+  if (!id) throw new Error('missing_process_turn_job');
+  return id;
 }
 
 export async function enqueueSendMessageJobRepository(

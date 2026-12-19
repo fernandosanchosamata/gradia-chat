@@ -1,3 +1,5 @@
+import type { ChannelTasks } from '../application/channel-tasks.js';
+import { channelTaskRoutes } from './channel-task-routes.js';
 import { Hono } from 'hono';
 import type { AppConfig } from '../config/config.js';
 import type { CrmService } from '../application/crm-service.js';
@@ -23,6 +25,7 @@ export interface AppDependencies {
   identity: IdentityService;
   crm: CrmService;
   zernioWebhooks?: ZernioWebhookService | null;
+  tasks?: ChannelTasks;
   healthCheck: () => Promise<void>;
 }
 
@@ -47,6 +50,7 @@ export function createApp(deps: AppDependencies): Hono<AppEnv> {
     authVerifier: deps.authVerifier,
     identity: deps.identity,
   }));
+  if (deps.tasks) app.route('/internal/channel', channelTaskRoutes(deps.tasks));
   app.route('/webhooks', createZernioWebhookRoutes(deps.zernioWebhooks ?? null));
   app.route('/api', createCrmRoutes(deps.crm));
 

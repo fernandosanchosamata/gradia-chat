@@ -18,23 +18,23 @@ export type ChannelJob = Claim & (
 
 // Only the head of each conversation is eligible, even during a retry delay.
 // A pending dispatch precedes the next inbound regardless of outbound sequence.
-export async function claimChannelJob(
-  client: pg.PoolClient, tenantId: string, worker: string,
-  protectMemory: (turn: AuthorizedTurnContext) => Promise<void>, externalConversation?: string,
-): Promise<ChannelJob | null> {
-  const candidate = await client.query(
-    `select j.id, j.conversation_id, j.kind, j.message_id, j.turn_id, t.status as turn_status
+const CHANNEL_HEAD = `
        from app.jobs j
        join app.conversations c on c.tenant_id=j.tenant_id and c.id=j.conversation_id
-       left join app.turns t on t.tenant_id=j.tenant_id and t.id=j.turn_id
+       left join app.turns t on t.tenant_id=j.tenant_id and t.id=j.turn_id and t.conversation_id=c.id
        join app.messages m on m.tenant_id=j.tenant_id and m.conversation_id=c.id
-         and m.id=coalesce(j.message_id,t.inbound_message_id)
+         and m.connection_id=c.connection_id and m.id=coalesce(j.message_id,t.inbound_message_id)
       where j.tenant_id=$1
         and ($2::text is null or exists (
           select 1 from app.contacts ct where ct.tenant_id=c.tenant_id
-           and ct.id=c.contact_id and ct.external_contact_key=$2))
+           and ct.id=c.contact_id and ct.connection_id=c.connection_id and ct.external_contact_key=$2))
+        and ($3::text is null or exists (
+          select 1 from app.channel_connections ch where ch.tenant_id=c.tenant_id
+           and ch.id=c.connection_id and ch.assistant_id=c.assistant_id
+           and ch.provider='zernio' and ch.channel='whatsapp' and ch.external_account_id=$3))
+        and ($4::uuid is null or j.id=$4)
         and j.kind in ('process_turn','send_message')
-        and ((j.status='pending' and j.available_at<=clock_timestamp())
+        and ((j.status='pending' and ($5::boolean or j.available_at<=clock_timestamp()))
           or (j.status='running' and j.lease_until<=clock_timestamp()))
         and (c.active_turn_id is null or
           (c.active_turn_id=j.turn_id and c.processing_lease_until<=clock_timestamp()))
@@ -46,9 +46,41 @@ export async function claimChannelJob(
           where prior.tenant_id=j.tenant_id and prior.conversation_id=c.id
             and prior.status in ('pending','running')
             and ((prior.kind='send_message' and j.kind='process_turn')
-              or (prior.kind=j.kind and pm.seq<m.seq)))
+              or (prior.kind=j.kind and pm.seq<m.seq)))`;
+
+export interface ChannelTarget {
+  tenantId: string;
+  conversationId: string; // External conversation key, resolved from server configuration.
+  accountId: string;
+}
+
+export async function findChannelHead(client: pg.PoolClient, target: ChannelTarget, includeFuture: boolean) {
+  const result = await client.query<{id: string; fence: string; available_at: Date}>(
+    `select j.id, j.fence::text, j.available_at ${CHANNEL_HEAD}
+      order by j.available_at,j.id limit 1`,
+    [target.tenantId, target.conversationId, target.accountId, null, includeFuture],
+  );
+  return result.rows[0];
+}
+
+export async function claimChannelJob(
+  client: pg.PoolClient, tenantId: string, worker: string,
+  protectMemory: (turn: AuthorizedTurnContext) => Promise<void>, externalConversation?: string,
+): Promise<ChannelJob | null> {
+  const step = await claimChannelStep(client, tenantId, worker, protectMemory, externalConversation);
+  return step === 'checkpointed' ? null : step;
+}
+
+export async function claimChannelStep(
+  client: pg.PoolClient, tenantId: string, worker: string,
+  protectMemory: (turn: AuthorizedTurnContext) => Promise<void>, externalConversation?: string,
+  requested?: { accountId: string; jobId: string },
+): Promise<ChannelJob | 'checkpointed' | null> {
+  const candidate = await client.query(
+    `select j.id, j.conversation_id, j.kind, j.message_id, j.turn_id, t.status as turn_status
+       ${CHANNEL_HEAD}
       order by j.available_at,j.id limit 1 for update of c,j skip locked`,
-    [tenantId, externalConversation ?? null],
+    [tenantId, externalConversation ?? null, requested?.accountId ?? null, requested?.jobId ?? null, false],
   );
   const row = candidate.rows[0];
   if (!row) return null;
@@ -68,14 +100,14 @@ export async function claimChannelJob(
   // Crash after turn completion but before the job checkpoint.
   if (!['pending','running'].includes(row.turn_status)) {
     await checkpoint(client, claim, row.turn_status === 'failed' ? 'failed' : 'done', null);
-    return null;
+    return 'checkpointed';
   }
   const context = await claimPendingTurnRepository(client, tenantId, row.turn_id, protectMemory);
   if (!context) throw new Error('turn_claim_failed');
   if (claim.attempts > 3) {
     await finishTurnRepository(client, tenantId, context, 'failed', 'attempts_exhausted');
     await checkpoint(client, claim, 'failed', 'attempts_exhausted');
-    return null;
+    return 'checkpointed';
   }
   return { ...claim, kind: 'process_turn', context };
 }
