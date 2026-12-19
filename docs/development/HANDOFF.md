@@ -1,11 +1,15 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-19
-- **Agente / sesión:** Codex — BL-A08, migración 09 del Send Gate (VAL-07/08).
+- **Agente / sesión:** Codex — BL-A08, publicación por propósito y propuesta D-03 (VAL-07).
 - **Etapa / BL actual:** BL-A08 `En curso`. Ejecutor y despacho probados en local. Staging conserva la recepción de la primera fase.
 - **Rama y último commit relevante:** integración en `main` desde `spike/a08-rls-native` sobre `ba52243`. Exploración `9acd3aa`, aislamiento PgVector `ba1587c`, fencing nativo `5b5dfff` y Send Gate con migración 09 `55c3279`.
 - **Estado del working tree:** código y pruebas versionados. El responsable autorizó commit y push por propósito y análisis D-03. Sin autorización de despliegue ni infraestructura.
 - **Estado del trabajo:** BL-A01 `Aceptado`; D-01 aprobada como M2 e implementada/corregida en A05 (`readOnly:true`); BL-A02/A03/A04 `Pendiente de validación`; BL-A05/BL-A06 `Pendiente de validación` (staging `v9`; faltan revisión, LLM real y Evals); BL-A07 `Pendiente de validación` (backend `v9` y frontend Pages A07 desplegados; falta E2E navegador); BL-A08 `En curso` (recepción durable Zernio en staging `v9`, ejecutor y Send Gate locales, pendientes aislamiento y validación remota); BL-A09 no iniciado
+
+## Propuesta D-03 (2026-12-19)
+
+[Análisis, tarifas, recursos, límites y pruebas](../decisions/D-03-ejecucion-durable.md). Se recomienda PostgreSQL con Cloud Tasks y un barrido por minuto de Cloud Scheduler. Aún sin aprobar ni implementar. No se crearon recursos ni se modificó staging. Antes de publicar el código se repitieron `npm test` (62/62) y `npm run test:integration` (78/78) en local con datos sintéticos. El circuito real de Google no se ha probado.
 
 ## Migración 09 del Send Gate (2026-12-19)
 
@@ -90,7 +94,7 @@ Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabas
 
 ## Siguiente acción concreta
 
-Siguiente paso de VAL-07/08. Evaluar contención por negocio y la ejecución durable de trabajos (D-03). Aplicar 09 antes de desplegar el nuevo backend cuando se autorice staging. Mantener abiertas VAL-02/07/08 y D-03. No cambiar esquema, roles, infraestructura ni staging sin autorización. A09 espera indicación explícita del responsable. El E2E remoto aplazado impide aceptar A08 y cerrar la puerta A aunque se puedan preparar las pruebas de A09 cuando se autoricen.
+Siguiente paso de VAL-07/08. Obtener decisión sobre D-03 para probar localmente publicación, recuperación y contención por negocio con transporte simulado. Aplicar 09 antes de desplegar el nuevo backend cuando se autorice staging. Mantener abiertas VAL-02/07/08 y D-03. No cambiar esquema, roles, infraestructura ni staging sin autorización. A09 espera indicación explícita del responsable. El E2E remoto aplazado impide aceptar A08 y cerrar la puerta A aunque se puedan preparar las pruebas de A09 cuando se autoricen.
 
 ## Referencias y autorizaciones
 
