@@ -12,8 +12,8 @@
 | Supabase proyecto | `gradia-chat-staging` · ref `eqjnmaaeraudnkxfcqoi` · región `us-east-2` | Organización `Gradia labs` (plan Free). URL pública: `https://eqjnmaaeraudnkxfcqoi.supabase.co`. Proyecto separado de `senses-smoke`. |
 | PostgreSQL remoto | Session Pooler `aws-1-us-east-2.pooler.supabase.com:5432` | TLS `verify-full`; CA pública en `apps/backend/certs/prod-ca-2021.crt` (SHA-256 `700723581420DD1AC98FD7E9AC529F0EF210EADCAF87FC868A3AD7D114C2F3B7`). Usuarios de pooler: `postgres.<ref>` para migración/seed y `gradia_runtime.<ref>` para runtime. |
 | GCP proyecto | `gradia-chat-staging` | Cuenta de facturación existente del responsable vinculada; APIs de Cloud Run, Artifact Registry y Secret Manager habilitadas. |
-| Artifact Registry | `us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v8` | Imagen actual del backend (A05 corregido + A06 + corrección de precios + API A07); `v1`–`v7` corresponden a entregas previas. Construida con `apps/backend/Dockerfile`. |
-| Cloud Run | `gradia-chat-backend` · revisión actual `gradia-chat-backend-00010-95m` · `https://gradia-chat-backend-893518776041.us-east5.run.app` (URL legacy: `https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app`) | Región `us-east5`; 1 vCPU, 512 MiB, min 0, max 2, concurrencia 5, timeout 120 s, `--allow-unauthenticated` (la API exige JWT en rutas privadas). |
+| Artifact Registry | `us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v9` | Imagen actual del backend (A05 corregido + A06 + precios + A07 + primera fase A08 webhook Zernio); `v1`–`v8` corresponden a entregas previas. Construida con `apps/backend/Dockerfile`. |
+| Cloud Run | `gradia-chat-backend` · revisión actual `gradia-chat-backend-00011-pgw` · `https://gradia-chat-backend-893518776041.us-east5.run.app` (URL legacy: `https://gradia-chat-backend-o2mmjv2tta-ul.a.run.app`) | Región `us-east5`; 1 vCPU, 512 MiB, min 0, max 2, concurrencia 5, timeout 120 s, `--allow-unauthenticated` (la API exige JWT en rutas privadas). |
 | Service Account | `gradia-chat-run@gradia-chat-staging.iam.gserviceaccount.com` | Usada por Cloud Run; permisos `artifactregistry.reader` y `secretmanager.secretAccessor` sobre `database-url`. |
 | Secret Manager | `database-url` (versión activa `latest`) | Contiene `DATABASE_URL` del rol `gradia_runtime`; no se documenta su valor. |
 | Cloudflare Pages | `gradia-chat-web` · `https://gradia-chat-web.pages.dev` · último deployment A07 `https://d516c8eb.gradia-chat-web.pages.dev` | Rama de producción `main`; build Vite con variables públicas de staging. Proyecto propio, distinto de `gradia-smoke-web`. |
@@ -40,14 +40,14 @@ El backend usa en Cloud Run las variables públicas `NODE_ENV=production`, `HOST
    `migrate:local` aplica M01 con checksum/ledger y Advisory Lock; `seed:local` es idempotente y crea los cinco usuarios sintéticos de Auth y los dos negocios sintéticos.
 2. **Imagen del backend:**
    ```powershell
-   docker build -f apps/backend/Dockerfile -t us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v8 .
-   docker push us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v8
+   docker build -f apps/backend/Dockerfile -t us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v9 .
+   docker push us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v9
    ```
    El Dockerfile usa Node 24, build multi-stage, usuario `node`, `npm ci` con lockfile del workspace y hornea el certificado público de CA. `.env*` está excluido del contexto por `.dockerignore`.
 3. **Cloud Run:**
    ```powershell
    gcloud run deploy gradia-chat-backend `
-     --image us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v8 `
+     --image us-east5-docker.pkg.dev/gradia-chat-staging/gradia-chat/backend:v9 `
      --region us-east5 --platform managed --allow-unauthenticated `
      --service-account gradia-chat-run@gradia-chat-staging.iam.gserviceaccount.com `
      --cpu 1 --memory 512Mi --min-instances 0 --max-instances 2 `
@@ -148,6 +148,16 @@ Se publicó el backend de la bandeja mínima de BL-A07, sin migración ni recurs
 - El frontend de BL-A07 está en el repositorio y compila. Fue republicado en Cloudflare Pages el 2026-12-18 con deployment `https://d516c8eb.gradia-chat-web.pages.dev`; el alias `https://gradia-chat-web.pages.dev` sirve el bundle nuevo `assets/index-D-v2lw7T.js`. El build usó `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` de staging y `VITE_API_BASE_URL=https://gradia-chat-backend-893518776041.us-east5.run.app` (valores no documentados). No se publicó todavía código de BL-A08.
 - No se ejecutó E2E con navegador real de la bandeja ni un turno conversacional real contra staging.
 
+## Actualización M05 e imagen v9 — primera fase BL-A08 (2026-12-18)
+
+Se desplegó la primera fase de recepción durable Zernio, sin crear recursos nuevos:
+
+- Migración `20261218000001_m05_channel_events_jobs.sql` aplicada en Supabase staging con `$env:GRADIA_ENV_FILE = '.env.staging.local'; npm run migrate:local` (`Migraciones aplicadas: 1`). Ledger remoto con **8 versiones**; verificados `app.channel_events`, columnas `conversation_id`/`turn_id`/`message_id` en `app.jobs` y función `app.resolve_zernio_connection(text)`. Roles Data API sin privilegios; `gradia_runtime` con permisos acotados y ejecución de la función de resolución.
+- `backend:v9` publicada (digest `sha256:60446621293d174b36102d1bec93364b1e86ddb11978d77ff45217bd0d91a21f`) y desplegada como revisión `gradia-chat-backend-00011-pgw` con 100 % del tráfico, misma configuración y secreto `database-url`.
+- Health: primera petición a la URL nueva `503`; reintentos posteriores `200 {"status":"ok"}`; URL legacy `200`. `GET /webhooks/zernio` respondió `200 ok`; `POST /webhooks/zernio` sin secreto configurado respondió `503 webhook_not_configured` (fail-closed esperado). Regresión API de `verify-staging.mjs` equivalente a versiones previas.
+- **Configuración Zernio pendiente:** no se cargaron `ZERNIO_API_KEY` ni `ZERNIO_WEBHOOK_SECRET` en staging. Cuando se autorice la prueba real, los valores se cargan en Secret Manager/Cloud Run (no en `.tmp/cloudrun-env.yaml` ni en Git), y la conexión del tenant en `app.channel_connections` debe tener `external_account_id` de Zernio y `status='active'`. El webhook de Zernio debe apuntar a `https://gradia-chat-backend-893518776041.us-east5.run.app/webhooks/zernio` con evento `message.received` y el mismo secreto.
+- **Límite de la fase:** el webhook persiste evento/contacto/conversación/mensaje/turno/job durable; todavía no existe ejecutor de `process_turn`, Send Gate ni envío de respuestas, por lo que configurar Zernio ahora solo dejaría mensajes entrantes en la bandeja, sin respuesta automática.
+
 ## Verificación ejecutada
 
 - `GET /health` del backend: `200 {"status":"ok"}`.
@@ -168,5 +178,5 @@ Se publicó el backend de la bandeja mínima de BL-A07, sin migración ni recurs
 
 - Datos y cuentas exclusivamente sintéticos; no hay tráfico real ni Zernio/WhatsApp conectado.
 - No se ejecutó E2E con navegador real (solo verificación HTTP/API y build del frontend); no se probó carga, caos ni concurrencia distribuida.
-- Supabase: plan Free del proyecto staging. GCP: cuenta de facturación del responsable vinculada al proyecto `gradia-chat-staging`; Cloud Run escala a cero con máximo 2 instancias y Artifact Registry conserva las imágenes `v1` (A01), `v2` (A02), `v3` (A03), `v4` (A04), `v5` (A05 previo), `v6` (A05 corregido + A06), `v7` (A05/A06 + corrección de precios) y `v8` (backend BL-A07). **No se configuraron alertas de presupuesto en esta sesión**; revisar consumo en la consola antes de agregar más servicios.
+- Supabase: plan Free del proyecto staging. GCP: cuenta de facturación del responsable vinculada al proyecto `gradia-chat-staging`; Cloud Run escala a cero con máximo 2 instancias y Artifact Registry conserva las imágenes `v1` (A01), `v2` (A02), `v3` (A03), `v4` (A04), `v5` (A05 previo), `v6` (A05 corregido + A06), `v7` (A05/A06 + corrección de precios), `v8` (backend BL-A07) y `v9` (primera fase BL-A08). **No se configuraron alertas de presupuesto en esta sesión**; revisar consumo en la consola antes de agregar más servicios.
 - No borrar ni modificar los recursos remotos sin autorización del responsable. `mastra-whatsapp-poc` y sus recursos no se modificaron.
