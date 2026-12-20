@@ -4,6 +4,7 @@ import { AppError } from '../../infrastructure/errors.js';
 export const KNOWLEDGE_EMBEDDING_MODEL = 'deterministic-local-v1';
 export const KNOWLEDGE_EMBEDDING_DIMENSIONS = 1536;
 export const KNOWLEDGE_VECTOR_SCHEMA = 'app_vectors';
+export const D05_VECTOR_INDEX = 'knowledge_te3small_v1';
 export const KNOWLEDGE_VECTOR_INDEX = 'knowledge_chunks';
 export const KNOWLEDGE_VECTOR_NAMESPACE = 'knowledge';
 export const KNOWLEDGE_VECTOR_METRIC = 'cosine';
@@ -91,7 +92,7 @@ export function parseKnowledgeDocumentInput(input: unknown): KnowledgeDocumentIn
   return parsed.data;
 }
 
-export function parseKnowledgeSearchQuery(input: unknown): KnowledgeSearchQuery {
+export function parseKnowledgeSearchQuery(input: unknown, defaultMinScore = KNOWLEDGE_DEFAULT_MIN_SCORE): KnowledgeSearchQuery {
   const parsed = knowledgeSearchQuerySchema.safeParse(input);
   if (!parsed.success) {
     throw new AppError('invalid_request', 400, 'Consulta de conocimiento inválida');
@@ -99,6 +100,6 @@ export function parseKnowledgeSearchQuery(input: unknown): KnowledgeSearchQuery 
   return {
     query: parsed.data.query,
     topK: parsed.data.topK ?? KNOWLEDGE_DEFAULT_TOP_K,
-    minScore: parsed.data.minScore ?? KNOWLEDGE_DEFAULT_MIN_SCORE,
+    minScore: parsed.data.minScore ?? defaultMinScore,
   };
 }

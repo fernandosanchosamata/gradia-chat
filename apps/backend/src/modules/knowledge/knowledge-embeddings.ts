@@ -5,6 +5,7 @@ import {
 
 export interface EmbeddingProvider {
   readonly id: string;
+  readonly defaultMinScore?: number;
   readonly dimensions: number;
   embed(text: string): Promise<number[]>;
   embedBatch(texts: readonly string[]): Promise<number[][]>;

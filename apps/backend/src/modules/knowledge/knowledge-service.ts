@@ -451,7 +451,7 @@ export function createKnowledgeService(deps: KnowledgeServiceDependencies): Know
     },
 
     async searchKnowledge(tenantId, input): Promise<KnowledgeSearchResult> {
-      const query = parseKnowledgeSearchQuery(input);
+      const query = parseKnowledgeSearchQuery(input, embeddingProvider.defaultMinScore);
       if (!isUuid(tenantId)) throw new Error('tenant_id inválido');
 
       let queryVector: number[];

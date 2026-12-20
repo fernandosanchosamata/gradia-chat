@@ -4,6 +4,7 @@ import type { AppConfig } from '../../config/config.js';
 import {
   KNOWLEDGE_EMBEDDING_DIMENSIONS,
   KNOWLEDGE_VECTOR_INDEX,
+  D05_VECTOR_INDEX,
   KNOWLEDGE_VECTOR_METRIC,
   KNOWLEDGE_VECTOR_NAMESPACE,
   KNOWLEDGE_VECTOR_SCHEMA,
@@ -61,7 +62,10 @@ export interface KnowledgeVectorStore {
   disconnect(): Promise<void>;
 }
 
-export function createPgVectorKnowledgeStore(database: AppConfig['database']): KnowledgeVectorStore {
+export function createPgVectorKnowledgeStore(
+  database: AppConfig['database'],
+  indexName: typeof KNOWLEDGE_VECTOR_INDEX | typeof D05_VECTOR_INDEX = KNOWLEDGE_VECTOR_INDEX,
+): KnowledgeVectorStore {
   const vector = new PgVector({
     id: 'gradia-knowledge-vectors',
     connectionString: database.connectionString,
@@ -94,7 +98,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
         dimensions: KNOWLEDGE_EMBEDDING_DIMENSIONS,
       }));
       await vector.upsert({
-        indexName: KNOWLEDGE_VECTOR_INDEX,
+        indexName,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
         ids,
         vectors: input.chunks.map((chunk) => chunk.embedding),
@@ -105,7 +109,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
     async query(input): Promise<KnowledgeVectorHit[]> {
       if (!isUuid(input.tenantId)) throw new Error('vector_scope_invalid');
       const results = await vector.query({
-        indexName: KNOWLEDGE_VECTOR_INDEX,
+        indexName,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
         queryVector: [...input.queryVector],
         topK: input.topK,
@@ -126,7 +130,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
     async deleteDocument(input): Promise<void> {
       if (!isUuid(input.tenantId) || !isUuid(input.documentId)) throw new Error('vector_scope_invalid');
       await vector.deleteVectors({
-        indexName: KNOWLEDGE_VECTOR_INDEX,
+        indexName,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
         filter: { tenantId: input.tenantId, documentId: input.documentId },
       });
@@ -135,7 +139,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
     async deleteRevision(input): Promise<void> {
       checkScope(input.tenantId, input.documentId, input.revision);
       await vector.deleteVectors({
-        indexName: KNOWLEDGE_VECTOR_INDEX,
+        indexName,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
         filter: {
           tenantId: input.tenantId,
@@ -148,7 +152,7 @@ export function createPgVectorKnowledgeStore(database: AppConfig['database']): K
     async deleteOtherRevisions(input): Promise<void> {
       checkScope(input.tenantId, input.documentId, input.revision);
       await vector.deleteVectors({
-        indexName: KNOWLEDGE_VECTOR_INDEX,
+        indexName,
         namespace: KNOWLEDGE_VECTOR_NAMESPACE,
         filter: {
           tenantId: input.tenantId,
