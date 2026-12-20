@@ -35,3 +35,11 @@ La primera ejecución usó 0,36. La segunda usó 0,45. El tercer turno repite la
 - Turno 1 · La consulta regular dura 50 minutos. Hay dos modalidades: presencial en el centro o virtual por videollamada. Para conectarte desde casa necesitas internet estable, cámara y un espacio privado.
 - Turno 2 · No tengo información suficiente para responder eso.
 - Turno 3 · No tengo información suficiente para responder eso.
+
+## Ampliación Horizonte 13 · 2026-12-20
+
+Se ejecutó un lote D-05 nuevo y separado, `HORIZONTE-13` (registro temporal `gradia-d05-horizonte-13.jsonl`, bloqueo `.lock`), sin reutilizar `LOCAL-TE3S-010` ni sus bloqueos. Indexó 13 documentos sintéticos (132 fragmentos) y consultó 31 casos de calibración y validación más aislamiento y desactivación: 46 llamadas, 18 912 tokens, USD 0,000378240. El acumulado de embeddings quedó en USD 0,000432500 del tope D-05 de USD 0,10; el acumulado A09 quedó en USD 0,146168035 de USD 2. Se limpiaron los vectores y tenants sintéticos (0 vectores en el índice real; 8 semilla en `knowledge_chunks`). La recuperación cruda obtuvo Top-1 24/26 en positivas y 3/5 falsos positivos negativos a 0,45; dos fallos Top-1 y el detalle están en [BL-A09 Horizonte 13](./BL-A09_HORIZONTE_13.md). No se ejecutó Golden 06 ni juicio de calidad. El corte 0,45 sigue provisional y requiere validación independiente.
+
+## Lotes NATURALIDAD-01/02 · 2026-12-20
+
+Los lotes de naturalidad y estilo usaron el índice separado `app_vectors.knowledge_te3small_v1` con embeddings D-05 (`openai/text-embedding-3-small`), cuatro documentos por pasada y limpieza al finalizar. `NATURALIDAD-01` (abortado) consumió USD 0,000003820 en embeddings y USD 0,000568920 en total; `NATURALIDAD-02` consumió USD 0,000006140 en embeddings y USD 0,024477605 en total (18 llamadas de embedding). El acumulado de embeddings quedó en **USD 0,000442460** del tope D-05 de USD 0,10 (saldo USD 0,099557540). Tras las pruebas, el índice real quedó con 0 vectores y sin privilegios de API. Evidencia completa en [BL-A09 Naturalidad](./BL-A09_NATURALIDAD.md).
