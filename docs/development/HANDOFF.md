@@ -1,10 +1,16 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-20
-- **Agente / sesión:** Codex, revisión local de BL-A09 tras el relevo de OpenCode.
+- **Agente / sesión:** Codex, A09 memoria, tono v7 y prueba real D-05.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit relevante:** `main` y `origin/main` en `4c465c1`. Publicados D-03 por propósito (`42b6772`, `35eec01`, `7513cba`, `9adc558`), correcciones de historial (`403f9b4`) y deduplicación (`f6aa2e8`) y evidencia (`4c465c1`).
-- **Estado del working tree:** cambios de A09 locales sin commit: motor, instrucciones, pruebas, datasets, runner, configuración de scripts e informes de validación. Sin cambios en staging ni despliegue. El responsable indicó continuar los seis puntos de la revisión dentro del tope acumulado de USD 2. Prueba manual real aplazada.
+- **Rama y último commit relevante:** `main`. Base A09 publicada en cinco commits de propósito hasta `776d373`. Memoria `edb9acb`, tono `962bc19`, adaptador `3991d42` y prueba local D-05 `711829f`. Base remota anterior A08 `4c465c1`.
+- **Estado del working tree:** código, pruebas y evidencia versionados por propósito. Publicación autorizada. Sin despliegue, cambios en staging ni WhatsApp real.
+
+## Memoria, instrucciones y embeddings reales (2026-12-20)
+
+- Se filtra evidencia antes de escribir Working Memory y estado comercial. La regresión GC12/GC27 conserva una restricción de domingo por la mañana tras recrear servicios y evita que una comparación la sobrescriba. La resolución de día se limita al mensaje de usuario previo con un día único. El prompt `a09.v7` distingue explorar y elegir, evita reiteraciones y orienta la respuesta ante datos ausentes. No se volvió a puntuar con juez.
+- [D-05 local](../decisions/D-05-embeddings-openrouter-a09.md) aprobada expresamente para `openai/text-embedding-3-small` y USD 0,10 dentro de los USD 2. [Prueba y costos](../validation/D-05_LOCAL.md). Corpus sintético basado en conceptos de tres documentos de Senses, índice separado de 1536 dimensiones, corte provisional 0,45. La prueba con 0,36 produjo una respuesta irrelevante tras desactivación. Con 0,45 pasaron los tres turnos. Se excluyó una consulta válida en el análisis de 18 consultas. El generador fue determinista. Sin cambio de entorno predeterminado. USD 0,00001530 adicionales, total USD 0,08230688. Lote concluido.
+- `npm test` 73/73, `npm run test:integration` 86 aprobadas con una prueba de pago omitida por diseño, `npm run typecheck` y `npm run build` correctos. Las pruebas facturables se ejecutaron por separado. Detalles en [A09 local](../validation/BL-A09_LOCAL.md).
 
 ## Revisión A09 (2026-12-20)
 
@@ -115,7 +121,7 @@ Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabas
 
 ## Siguiente acción concreta
 
-Priorizar GC27-3 (comparación sin mutación) y GC12-3 (preferencia explícita con día resuelto). Revisar con el responsable la naturalidad y continuidad de Golden 03 y extra. No repetir automáticamente los lotes Golden 01, 02, extra ni 03 consumidos. A09 no cierra puerta A; mantener abiertas VAL-02/07/08 y pendientes de A08 (carga, aislamiento, E2E remoto). Cualquier commit, despliegue, nueva prueba pagada o cambio de alcance requiere autorización específica.
+Proponer Golden 04 con generación real y RAG real juntos, mismos nueve escenarios, preguntas inéditas de recuperación, correcciones y revisión humana. Confirmar su lote y presupuesto antes de llamadas nuevas. Mantener abiertas AI-01–06 y las verificaciones de A08. Para staging hacen falta un plan de reindexación y reversión y autorización del despliegue. Para datos reales falta revisar privacidad y condiciones del proveedor.
 
 ## Referencias y autorizaciones
 
