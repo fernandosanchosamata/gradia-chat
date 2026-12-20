@@ -38,6 +38,14 @@ export interface Horizonte13Fixture {
   };
 }
 
+// L01 asks what happens during the first consultation. Accept the original cues
+// or a description of both the conversation and its purpose.
+export function describesFirstConsultation(answer: string): boolean {
+  return /\b(?:entrevista|objetivos?|motivo)\b/i.test(answer) ||
+    (/\b(?:conversar|hablar|explorar|conocer|entender)\b/i.test(answer) &&
+     /\b(?:preocupaciones|necesidades|orientación inicial|lo que te preocupa)\b/i.test(answer));
+}
+
 export function loadHorizonte13Fixture(): Horizonte13Fixture {
   return JSON.parse(
     readFileSync(

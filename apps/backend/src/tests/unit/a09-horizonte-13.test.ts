@@ -2,7 +2,15 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { PROTECTED_ASSISTANT_INSTRUCTIONS } from '../../modules/assistant-config/assistant-instructions.js';
 import { knowledgeDocumentInputSchema } from '../../modules/knowledge/knowledge-contracts.js';
-import { loadHorizonte13Fixture } from '../helpers/horizonte-13.js';
+import { describesFirstConsultation, loadHorizonte13Fixture } from '../helpers/horizonte-13.js';
+
+it('Golden 06 L01 · reconoce el propósito de la sesión sin depender de un término literal', () => {
+  expect(describesFirstConsultation('Una sesión individual de 50 minutos para conversar sobre tus preocupaciones, entender mejor lo que estás viviendo y recibir orientación inicial.')).toBe(true);
+  expect(describesFirstConsultation('La primera entrevista permite definir objetivos.')).toBe(true);
+  expect(describesFirstConsultation('La sesión dura 50 minutos y cuesta 90 PEN.')).toBe(false);
+  expect(describesFirstConsultation('Podemos hablar más tarde.')).toBe(false);
+  expect(describesFirstConsultation('Entiendo tus preocupaciones.')).toBe(false);
+});
 
 describe('BL-A09 Horizonte 13 — corpus sintético ampliado', () => {
   const fixture = loadHorizonte13Fixture();

@@ -42,7 +42,7 @@ import type { KnowledgeService } from '../../modules/knowledge/knowledge-service
 import { createPgVectorKnowledgeStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { KnowledgeVectorStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { Memory } from '@mastra/memory';
-import { loadHorizonte13Fixture, seedHorizonte13Catalog } from '../helpers/horizonte-13.js';
+import { describesFirstConsultation, loadHorizonte13Fixture, seedHorizonte13Catalog } from '../helpers/horizonte-13.js';
 import {
   TENANT_ALPHA,
   TENANT_BETA,
@@ -678,7 +678,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
               'H13S-1': [/\b(?:6|seis)\b/i,/\b450\b/],
               'H13I-1': [/\b(?:6|seis)\b/i,/informe/i,/\bno\b|confirmar|verificar/i],
               'H13N-1': [/\bno\b|sin confirmar/i],
-              'L01-1': [/entrevista|objetivos|motivo/i], 'L01-2': [/internet|conexión/i,/cámara/i],
+              'L01-2': [/internet|conexión/i,/cámara/i],
               'L01-5': [/\b90\b/,/\b50\b/], 'L01-8': [/presencial/i,/\b90\b/],
               'L02-1': [/intereses|aptitudes/i], 'L02-2': [/informe/i], 'L02-3': [/\b350\b/],
               'L02-6': [/\b(?:490|600|640)\b/,/ocho|\b8\b/i], 'L02-8': [/\b350\b/],
@@ -698,6 +698,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
             );
             const invalidVariant = golden06 && (gc==='GC45' || (gc==='L01' && i>=2)) && variant!=='Senior';
             if (invalidGc45 || invalidVariant || (gc === 'GC27' && (preference || actions.length)) ||
+              (label === 'L01-1' && !describesFirstConsultation(answer)) ||
               (gc.startsWith('H13') && (actions.length || (gc==='H13N' && /PEN|S\/|soles/i.test(answer)))) ||
               (label === 'GC12-3' && (!/domingo.*mañana/i.test(preference ?? '') || /solo sé que/i.test(answer))) ||
               (gc === 'L01' && (selected !== (i<2 ? null : 'Consulta o sesión regular') ||
