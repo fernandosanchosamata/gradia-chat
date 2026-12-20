@@ -282,14 +282,14 @@ function buildDeterministicResponse(context: CommercialModelContext): string {
       parts.push(
         english
           ? `The ${offer.name} does not have an informed price.`
-          : `El ${offer.name} no tiene un precio informado.`,
+          : `${offer.name} no tiene un precio informado.`,
       );
     } else {
       const amount = formatAmount(offer.currency, offer.priceAmount);
       parts.push(
         english
           ? `The ${offer.name} costs ${amount}.`
-          : `El ${offer.name} cuesta ${amount}.`,
+          : `${offer.name} cuesta ${amount}.`,
       );
     }
   }
