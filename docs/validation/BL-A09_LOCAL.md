@@ -180,3 +180,7 @@ Se reprodujeron la aclaración de GC22-1 y el rechazo de precio en la prueba de 
 Validación final en `apps/backend` con Windows, Node 24.22.1, npm 11.19.1 y Vitest 5.1.2. `npm.cmd test` pasó 81/81 pruebas unitarias y de contrato. `npm.cmd run test:integration` pasó 96 de integración y seguridad con una omitida (D05-paid). `npm.cmd run typecheck` y `npm.cmd run build` finalizaron correctamente.
 
 No se repitió NATURALIDAD ni se validó generación real con H13. El lote conversacional nuevo requiere autorización específica.
+
+## Golden 06 · 2026-12-20
+
+En la sesión posterior autorizada se ejecutó [Golden 06 con Horizonte 13](BL-A09_GOLDEN_06.md). Se registraron 41 respuestas, 2 bloqueos y 4 omisiones. La aserción global falló con ocho alertas. [Conversaciones completas](BL-A09_GOLDEN_06_CONVERSACIONES.md).

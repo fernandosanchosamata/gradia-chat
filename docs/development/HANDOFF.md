@@ -1,10 +1,16 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-20
-- **Agente / sesión:** Codex, BL-A09, correcciones deterministas de GC22 y L02.
+- **Agente / sesión:** Codex, BL-A09, versionado local y Golden 06.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit relevante:** `main` en `b902a22`, último commit técnico `8e126ce`. Base A09 publicada en cinco commits de propósito hasta `776d373`. Memoria `edb9acb`, tono `962bc19`, adaptador `3991d42` y prueba local D-05 `711829f`. Base remota anterior A08 `4c465c1`.
-- **Estado del working tree:** cambios locales sin commit en `apps/backend` (instrucciones `a09.v11`, seguimiento de crisis, pruebas deterministas, runas/helpers H13 y lotes D-05/naturalidad), `evaluations/datasets/a09-horizonte-13.json`, `docs/validation` y `docs/product/MVP_BACKLOG.md`. Sin despliegue ni WhatsApp real.
+- **Rama y último commit relevante:** `main`, último técnico `c569106`. Base anterior `b902a22`. Horizonte 13 `0a03407`, instrucciones y escenarios `67ddc64`, motor y regresiones `fd95b29`, evidencia previa `6c146ee`.
+- **Estado del working tree:** trabajo y evidencia versionados localmente. Sin cambios pendientes previstos, push, despliegue ni WhatsApp real.
+
+## Golden 06 · Codex · 2026-12-20
+
+El responsable autorizó versionar y ejecutar Golden 06 con el tope propuesto de USD 0,10. [Informe y consumo](../validation/BL-A09_GOLDEN_06.md) y [transcripciones](../validation/BL-A09_GOLDEN_06_CONVERSACIONES.md). Pasaron 81 pruebas unitarias y de contrato, 96 de integración y seguridad y typecheck. Se omitió D05-paid. Golden 06 terminó con 8 alertas en 5 de 15 diálogos y falló la aserción global. Se conciliaron 118 llamadas, USD 0,029363420. Acumulado A09 USD 0,200577980 y embeddings USD 0,000814580. Lote cerrado, sin reutilización.
+
+Siguiente acción propuesta para A09: reproducir en local GC06 (catálogo parcial) y GC45 (puntuación en selección), después precios abreviados, referencias de L02 y posible falso positivo de L01. Sin autorización para más lotes. El estado de esta sección sustituye los pendientes históricos de versionado y Golden 06.
 
 ## Correcciones de control · Codex · 2026-12-20
 
