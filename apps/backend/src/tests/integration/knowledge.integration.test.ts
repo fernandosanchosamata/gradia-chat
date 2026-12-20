@@ -176,7 +176,7 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
     }
   });
 
-  it('un cambio de contenido invalida la revisión anterior y publica la nueva tras indexarla', async () => {
+  it('AI-06 invalida la revisión anterior, publica la nueva y la excluye al desactivar', async () => {
     // Keep the local embedding coordinates stable across runs.
     const token = 'revisionmostrador';
     const oldCode = `antiguo${token}`;
@@ -244,6 +244,10 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
         [TENANT_ALPHA, document.id],
       ),
     ).toMatchObject({ rows: [{ count: '0' }] });
+    await service.setDocumentActive(TENANT_ALPHA, document.id, false);
+    for (const query of [oldCode+' mostrador', newCode+' ventanilla']) {
+      expect(await service.searchKnowledge(TENANT_ALPHA, {query})).toEqual({status:'not_found'});
+    }
   });
 
   it('cancela un trabajo obsoleto si el documento cambia antes de procesar la revisión', async () => {

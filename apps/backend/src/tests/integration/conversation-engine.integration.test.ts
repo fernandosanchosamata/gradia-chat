@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { projectAcceptedOffers } from '../../modules/conversation-engine/accepted-offers.js';
 import { randomUUID } from 'node:crypto';
@@ -1455,6 +1457,18 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       [TENANT_ALPHA, listing.conversationId],
     );
     expect(ledger.rows[0]?.count).toBe('2');
+    await markAccepted(replacement.result.messageId);
+
+    // AI-02: verify the replacement and corrected preference from an isolated process.
+    for (const text of ['Prefiero entrega en domicilio.', 'Corrijo, prefiero entrega en tienda.']) {
+      const turn = await ingestAndProcess(runtime,TENANT_ALPHA,text,contact);
+      if (turn.result.kind !== 'response_ready') throw Error('missing_preference_turn');
+      await markAccepted(turn.result.messageId);
+    }
+    execFileSync(process.execPath, [
+      '--import','tsx',fileURLToPath(new URL('../helpers/a09-restart.ts',import.meta.url)),
+      listing.conversationId,thread.mastra_thread_id,thread.mastra_resource_id,decodedItem.id,
+    ], {timeout:20_000,windowsHide:true});
   });
 
   it('BL-A06 aplica, corrige y limpia preferencia y bloquea por capacidad sin mutar el estado', async () => {
