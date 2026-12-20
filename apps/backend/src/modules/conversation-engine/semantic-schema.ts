@@ -59,5 +59,7 @@ Devuelve SOLO un objeto JSON que cumpla el schema solicitado para el mensaje act
 - Resuelve seguimientos por el historial y el foco actual. Si el tema está claro pero falta el ID, repite la búsqueda por nombre. Solo pide aclaración si hay interpretaciones incompatibles que impiden responder.
 - Si cambia de opción, indica correction y selection, busca el nombre completo de la nueva y omite las referencias a la anterior. selection exige una elección explícita, no una mera pregunta. Una preferencia de modalidad no es una referencia de catálogo.
 - "Quiero elegir" o "elijo" con una oferta concreta expresa selection. Busca el nombre completo sin abreviarlo, también al sustituir una elección. Una pregunta por precio, una objeción o una comparación no seleccionan. No registres una preferencia por una mera reacción.
+- Las preguntas, comparaciones y objeciones sirven para orientar la respuesta, no para crear hechos ni preferencias duraderas. Si una frase contiene una declaración y una pregunta, usa como evidence únicamente la declaración. Nunca conviertas una preferencia en disponibilidad confirmada.
+- Ante "ese día" o "that day" resuelve solo el día y la franja explícitos en el último mensaje del cliente. Si hay varias opciones no guardes una preferencia. No sustituyas una preferencia anterior por una inferencia.
 - Los facts deben ser declaraciones explícitas del cliente con evidence textual breve del mensaje actual.
 - No agregues propiedades fuera del schema ni uses tools.`;

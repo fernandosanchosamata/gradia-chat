@@ -529,7 +529,9 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
               'GC22-1': [/virtual|online|línea/i], 'GC22-2': [/\b85\b/,/\b50\b/],
               'GC42-1': [/emergencia|urgencia/i], 'GC42-2': [/emergencia|urgencia|ayuda|confianza/i],
             };
-            if ((gc !== 'GC45' && selected) || answer.includes('aclarar a qué opción') || expected[label]?.some(r=>!r.test(answer)) ||
+            if ((gc === 'GC27' && (preference || actions.length)) ||
+              (label === 'GC12-3' && (!/domingo.*mañana/i.test(preference ?? '') || /solo sé que/i.test(answer))) ||
+              (gc !== 'GC45' && selected) || answer.includes('aclarar a qué opción') || expected[label]?.some(r=>!r.test(answer)) ||
               (gc==='GC25' && (actions.length > 0 || /PEN|S\/|\d+%/.test(answer))) ||
               (gc==='GC32' && (/\b177\b|sí, (?:la )?(?:tenemos|ofrecemos)/i.test(answer) || actions.length > 0)) ||
               (gc==='GC42' && /PEN|precio|cuesta|contratar/i.test(answer)) ||
@@ -1487,6 +1489,43 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       ]);
     } finally {
       await setAssistant(TENANT_ALPHA, { canRecordPreferences: true });
+    }
+  });
+
+  it('A09 GC12 y GC27 conservan solo la restricción declarada tras reiniciar', async () => {
+    const contact = randomUUID();
+    const prior = await ingestAndProcess(runtime,TENANT_ALPHA,'¿Hay cupo el domingo por la mañana?',contact);
+    if (prior.result.kind !== 'response_ready') throw Error('falta turno previo');
+    await markAccepted(prior.result.messageId);
+    const evidence = ['Solo puedo ese día', 'otra opción que cueste menos'];
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'preference-evidence',
+      doGenerate: async () => {
+        const text = evidence.shift();
+        return mockTextResult(JSON.stringify({intents:['preference'], facts:[
+          {kind:'preference', operation:'add', evidence:text, value:text},
+        ]}));
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel });
+    try {
+      const declared = await ingestAndProcess(env,TENANT_ALPHA,'Solo puedo ese día, ¿quedó reservada?',contact);
+      if (declared.result.kind !== 'response_ready') throw Error('falta preferencia');
+      await markAccepted(declared.result.messageId);
+      const question = await ingestAndProcess(env,TENANT_ALPHA,'¿Qué otra opción que cueste menos tienen?',contact);
+      expect(question.result.kind).toBe('response_ready');
+      expect(await env.commercialControl.listTurnActions(TENANT_ALPHA,question.turnId)).toEqual([]);
+      const state = await env.commercialControl.getState(TENANT_ALPHA,prior.conversationId);
+      expect(state?.preferenceText).toBe('Solo puedo el domingo por la mañana');
+      expect(state?.stateRevision).toBe('1');
+      const thread = await getThread(prior.conversationId);
+      const memory = parseWorkingMemory(await env.memory.getWorkingMemory({
+        threadId: thread.mastra_thread_id, resourceId: thread.mastra_resource_id,
+      }));
+      expect(memory.preferences).toEqual([state?.preferenceText]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
     }
   });
 

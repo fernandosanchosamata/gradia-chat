@@ -1,3 +1,4 @@
+import { acceptTurnFacts, normalizeForMatch } from './fact-validation.js';
 import { isRunFenceConflictError } from '@mastra/core/storage';
 import { enqueueSendMessageJobRepository } from '../jobs/job-repository.js';
 import { stageOfferRefs, projectAcceptedOffers } from './accepted-offers.js';
@@ -54,7 +55,6 @@ import {
   deriveCommunicatedOfferRefs,
   parseWorkingMemory,
   workingMemorySchema,
-  type AcceptedFact,
   type WorkingMemory,
 } from './working-memory.js';
 
@@ -71,15 +71,6 @@ export interface ConversationEngineDependencies {
 export interface ConversationEngine {
   processClaimedTurn(context: AuthorizedTurnContext, abortSignal?: AbortSignal): Promise<TurnResult>;
   processTurn(tenantId: string, turnId: string): Promise<TurnResult>;
-}
-
-function normalizeForMatch(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function deriveAcceptedSelectionOfferRef(
@@ -355,14 +346,8 @@ export function createConversationEngine(
       }
 
       const normalizedMessage = normalizeForMatch(context.inboundText);
-      const acceptedFacts: AcceptedFact[] = rawSemantic.facts
-        .filter((fact) => normalizedMessage.includes(normalizeForMatch(fact.evidence)))
-        .map((fact) => ({
-          kind: fact.kind,
-          value: fact.value,
-          operation: fact.operation,
-          previousValue: fact.previousValue,
-        }));
+      const acceptedFacts = acceptTurnFacts(rawSemantic, context.inboundText,
+        effectiveHistory.findLast(message => message.role === 'user')?.content ?? '');
 
       const acceptedReferences: AcceptedReference[] = [];
       const resolvedOffers = new Map<string, CatalogOffer>();
