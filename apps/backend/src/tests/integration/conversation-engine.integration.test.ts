@@ -436,7 +436,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     await adminPool?.end();
   });
 
-  async function setupHorizonte() {
+  async function setupHorizonte(skipDocuments = false) {
     const fixture = JSON.parse(readFileSync(
       new URL('../../../../../evaluations/datasets/a09-horizonte.json', import.meta.url), 'utf8',
     ));
@@ -463,6 +463,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         [tenant, name, price],
       );
     }
+    if (skipDocuments) return { fixture, tenant };
     for (const doc of fixture.documents) {
       const created = await runtime.knowledge.createDocument(tenant, { ...doc, active: true });
       syntheticDocs.push(created.id);
@@ -471,6 +472,44 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     expect(jobs.map(job => job.status)).toEqual(['indexed', 'indexed']);
 
     return { fixture, tenant };
+  }
+
+  if (process.env.D05_PAID === 'LOCAL-TE3S-010' && process.env.npm_command === 'exec') {
+    it('D05-engine · consulta PgVector real desde el agente y evita inventar datos', async () => {
+      const {openD05Batch} = await import('../helpers/d05-provider.js');
+      const {D05_VECTOR_INDEX} = await import('../../modules/knowledge/knowledge-contracts.js');
+      const {provider,log,count} = openD05Batch('engine');
+      const {tenant} = await setupHorizonte(true);
+      const docs = JSON.parse(readFileSync(new URL('../../../../../evaluations/datasets/d05-horizonte.json',import.meta.url),'utf8')).documents;
+      const vectors = createPgVectorKnowledgeStore(config.database,D05_VECTOR_INDEX);
+      const knowledge = createKnowledgeService({db:runtime.db,vectorStore:vectors,embeddingProvider:provider});
+      const env = createTestRuntime(config,{knowledge});
+      const ids: string[] = [];
+      try {
+        for (const doc of docs) ids.push((await knowledge.createDocument(tenant,{...doc,active:true})).id);
+        const jobs = await knowledge.processPendingIndexJobs(tenant,'d05-engine',ids.length);
+        expect(jobs.every(job=>job.status==='indexed')).toBe(true);
+        const contact = randomUUID();
+        const turns = [
+          ['¿Cuánto dura la consulta regular?', /50 minutos/],
+          ['¿Dónde queda la oficina?', /No tengo información suficiente/],
+          ['¿Cuánto dura la consulta regular?', /No tengo información suficiente/],
+        ] as const;
+        for (const [i,[text,pattern]] of turns.entries()) {
+          if (i===2) await knowledge.setDocumentActive(tenant,ids[0]!,false);
+          const turn = await ingestAndProcess(env,tenant,text,contact);
+          if (turn.result.kind!=='response_ready') throw Error('turn_failed');
+          const answer = await getMessageBody(turn.result.messageId);
+          log({turn:i+1,answer});
+          expect(answer).toMatch(pattern);
+          await markAccepted(turn.result.messageId);
+        }
+        log({engineComplete:true,calls:count()});
+      } finally {
+        for (const documentId of ids) await vectors.deleteDocument({tenantId:tenant,documentId});
+        await Promise.all([vectors.disconnect(),env.vectorStore.disconnect(),env.db.close()]);
+      }
+    },120_000);
   }
 
   if (process.env.A09_PAID === 'GOLDEN-02-USD2' && process.env.npm_command === 'exec') {

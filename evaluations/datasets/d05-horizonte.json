@@ -1,0 +1,92 @@
+{
+  "documents": [
+    {
+      "title": "Modalidades de atención",
+      "content": "La consulta regular dura 50 minutos. Hay dos modalidades: presencial en el centro o virtual por videollamada. Para conectarte desde casa necesitas internet estable, cámara y un espacio privado."
+    },
+    {
+      "title": "Primera consulta",
+      "content": "En la cita inicial hay una entrevista con un profesional para escuchar el motivo de la visita, conocer tus objetivos y acordar los siguientes pasos. Puedes traer informes previos, si los tienes, pero no son obligatorios."
+    },
+    {
+      "title": "Orientación vocacional",
+      "content": "Para elegir una carrera se exploran intereses y aptitudes mediante entrevistas y actividades. Al terminar, se explican los resultados y se entrega un informe con opciones de estudio. La decisión final es del estudiante."
+    }
+  ],
+  "calibration": [
+    [
+      "¿Cómo se realiza una cita virtual?",
+      0
+    ],
+    [
+      "¿Cuánto dura la consulta regular?",
+      0
+    ],
+    [
+      "¿Qué se hace en la primera visita?",
+      1
+    ],
+    [
+      "¿Hay que llevar documentos a la entrevista inicial?",
+      1
+    ],
+    [
+      "¿Qué evalúa el programa de orientación vocacional?",
+      2
+    ],
+    [
+      "¿Cómo puedo escoger qué estudiar?",
+      2
+    ],
+    [
+      "¿Hay aparcamiento?",
+      null
+    ],
+    [
+      "¿Aceptan tarjeta?",
+      null
+    ],
+    [
+      "¿Cuándo cierran los viernes?",
+      null
+    ]
+  ],
+  "validation": [
+    [
+      "¿Puedo atenderme sin salir de casa?",
+      0
+    ],
+    [
+      "¿Qué equipo necesito para conectarme a distancia?",
+      0
+    ],
+    [
+      "Nunca he ido, ¿qué me van a preguntar al empezar?",
+      1
+    ],
+    [
+      "¿Puedo ir por primera vez sin papeles anteriores?",
+      1
+    ],
+    [
+      "Todavía no sé a qué dedicarme, ¿cómo me ayudan a decidir?",
+      2
+    ],
+    [
+      "¿Qué recibo al finalizar el proceso para elegir una profesión?",
+      2
+    ],
+    [
+      "¿Tienen convenio con mi aseguradora?",
+      null
+    ],
+    [
+      "¿Hay cupos el domingo?",
+      null
+    ],
+    [
+      "¿Dónde queda la oficina?",
+      null
+    ]
+  ]
+}
