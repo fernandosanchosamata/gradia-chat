@@ -1,0 +1,194 @@
+import { createOpenRouterEmbeddings, D05_MODEL } from '../../modules/knowledge/openrouter-embeddings.js';
+import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { extractTurnContextFromPrompt, type CommercialModelContext } from '../../modules/conversation-engine/agent-context.js';
+
+export const model = {
+  providerId: 'a09', modelId: 'openai/gpt-6-luna', apiKey: 'local-only',
+  url: 'https://a09.invalid/v1', api: 'chat' as const,
+};
+const judge = 'anthropic/claude-haiku-5.5';
+const BATCH = 'NATURALIDAD-02';
+export const realRag = true;
+const ledger = join(tmpdir(), 'gradia-a09-naturalidad-02.jsonl');
+// Tope total original NATURALIDAD-01/02: USD 0,10. NATURALIDAD-01 consumió USD 0,000568920.
+const BATCH_CAP = 0.099431080;
+const PRIOR_A09 = 0.146736955;
+const TOTAL_CAP = 2;
+const PRIOR_EMBEDDINGS = 0.000436320;
+const EMBEDDING_CAP = 0.10;
+// Reserva conservadora por llamada (32 KB y 1500 tokens máximos) y por embedding.
+const CALL_RESERVE = 0.004;
+const EMBED_RESERVE = 0.001;
+
+export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(row) + '\n');
+
+export function openBatch(round: number) {
+  if (process.env.A09_PAID !== BATCH || process.env.npm_command !== 'exec' || round !== 1) {
+    throw Error('opt_in');
+  }
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) throw Error('missing_key');
+  if (existsSync(ledger) || existsSync(ledger + '.lock')) throw Error('batch_used');
+  writeFileSync(ledger + '.lock', '', { flag: 'wx', mode: 0o600 });
+  writeFileSync(ledger, '', { flag: 'wx', mode: 0o600 });
+  logEval({ start: round, batch: BATCH, prompt: 'a09.v10', date: new Date(), cap: BATCH_CAP });
+
+  const send = globalThis.fetch;
+  const judged = new Set<string>();
+  let stopped = false;
+  let blocked = false;
+  let unverified = false;
+  let outstanding = 0;
+  let outstandingEmbedding = 0;
+  let spent = 0;
+  let embeddingSpent = 0;
+  let label = '';
+  let completed = false;
+
+  const request = async (body: Record<string, unknown>, grading = false) => {
+    const payload = JSON.stringify({
+      ...body, model: grading ? judge : model.modelId, max_tokens: 1500,
+      provider: { max_price: { prompt: 0.2, completion: 0.5 }, allow_fallbacks: false },
+      ...(body.stream ? { stream_options: { include_usage: true } } : {}),
+    });
+    const exposure = spent + outstanding + CALL_RESERVE;
+    if (stopped || blocked || unverified || exposure > BATCH_CAP || PRIOR_A09 + exposure > TOTAL_CAP ||
+        Buffer.byteLength(payload) > 32000) {
+      blocked = true;
+      throw Error('budget_or_size');
+    }
+    outstanding += CALL_RESERVE;
+    logEval({ round, label, reserve: CALL_RESERVE, bytes: Buffer.byteLength(payload) });
+    const start = Date.now();
+    stopped = true;
+    let res: Response;
+    try {
+      res = await send('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+        body: payload, redirect: 'error', signal: AbortSignal.timeout(45000),
+      });
+    } catch (error) {
+      unverified = true;
+      throw error;
+    }
+    const raw = await res.text();
+    if (!res.ok) {
+      logEval({ round, label, http: res.status });
+      unverified = true;
+      throw Error('provider_' + res.status);
+    }
+    let chunks: { usage?: { cost?: number | null; prompt_tokens?: number; completion_tokens?: number }; model?: string; choices?: { delta?: Record<string, unknown>; message?: Record<string, unknown> }[] }[];
+    let answer: string;
+    let usage: { cost?: number | null; prompt_tokens?: number; completion_tokens?: number } | undefined;
+    try {
+      chunks = body.stream
+        ? raw.split('\n').filter(x => x.startsWith('data:') && !x.includes('[DONE]')).map(x => JSON.parse(x.slice(5)))
+        : [JSON.parse(raw)];
+      usage = chunks.findLast(c => c.usage?.cost != null)?.usage;
+      const parts = chunks.map(c => c.choices?.[0]?.delta ?? c.choices?.[0]?.message).filter(Boolean) as Record<string, unknown>[];
+      answer = parts.map(p => p.content).join('');
+    } catch {
+      unverified = true;
+      throw Error('provider_payload');
+    }
+    const context = extractTurnContextFromPrompt(body.messages) as CommercialModelContext | null;
+    const stage = grading ? 'judge' : context?.accepted ? 'commercial' : 'semantic';
+    if (typeof usage?.cost !== 'number' || !Number.isFinite(usage.cost) || usage.cost < 0 || usage.cost > CALL_RESERVE) {
+      logEval({ round, label, stage, unverified_usage: true });
+      unverified = true;
+      throw Error('usage_unverified');
+    }
+    outstanding -= CALL_RESERVE;
+    spent += usage.cost;
+    let interpretation: object | string | undefined;
+    if (stage === 'semantic') {
+      try {
+        const parsed = JSON.parse(answer);
+        interpretation = {
+          facts: parsed.facts?.map((f: { kind: string }) => f.kind), intents: parsed.intents,
+          catalog: parsed.catalogQuery, knowledge: parsed.knowledgeQuery,
+          references: parsed.references?.map((r: { resolution: string }) => r.resolution),
+          ambiguous: parsed.ambiguities?.length,
+        };
+      } catch { interpretation = 'invalid_json'; }
+    }
+    logEval({
+      round, label, interpretation, stage, model: chunks[0]?.model, ms: Date.now() - start, cost: usage.cost,
+      input: usage.prompt_tokens, output: usage.completion_tokens,
+      offered: (body.tools as { function: { name: string } }[] | undefined)?.map(t => t.function.name) ?? [],
+      tools: (chunks.map(c => c.choices?.[0]?.message).filter(Boolean) as { tool_calls?: { function?: { name?: string } }[] }[])
+        .flatMap(p => p.tool_calls ?? []).map(t => t.function?.name).filter(Boolean),
+      offers: context?.offers?.map(o => o.name), docs: context?.knowledgeHits?.map(h => h.title),
+      intents: context?.accepted?.intents, answer: stage === 'semantic' ? undefined : answer,
+    });
+    stopped = false;
+    return new Response(raw, { headers: { 'content-type': body.stream ? 'text/event-stream' : 'application/json' } });
+  };
+
+  let embedStarted = 0;
+  const provider = createOpenRouterEmbeddings({
+    apiKey: key,
+    reserve() {
+      const exposure = spent + outstanding + EMBED_RESERVE;
+      const embeddingExposure = embeddingSpent + outstandingEmbedding + EMBED_RESERVE;
+      if (stopped || blocked || unverified || exposure > BATCH_CAP || PRIOR_A09 + exposure > TOTAL_CAP ||
+          PRIOR_EMBEDDINGS + embeddingExposure > EMBEDDING_CAP) {
+        blocked = true;
+        throw Error('embedding_budget');
+      }
+      stopped = true;
+      embedStarted = Date.now();
+      outstanding += EMBED_RESERVE;
+      outstandingEmbedding += EMBED_RESERVE;
+      logEval({ round, label, reserve: EMBED_RESERVE, embedding: true });
+    },
+    record(usage) {
+      outstanding -= EMBED_RESERVE;
+      outstandingEmbedding -= EMBED_RESERVE;
+      if (typeof usage.cost !== 'number' || !Number.isFinite(usage.cost) || usage.cost < 0 || usage.cost > EMBED_RESERVE) {
+        logEval({ round, label, stage: 'embedding', unverified_usage: true });
+        unverified = true;
+        throw Error('embedding_cost');
+      }
+      spent += usage.cost;
+      embeddingSpent += usage.cost;
+      logEval({
+        round, label, stage: 'embedding', model: D05_MODEL, cost: usage.cost,
+        input: usage.prompt_tokens, output: 0, ms: Date.now() - embedStarted,
+      });
+      stopped = false;
+    },
+  });
+
+  return {
+    judged,
+    provider,
+    setLabel(value: string) { label = value; },
+    get stopped() { return stopped; },
+    get blocked() { return blocked; },
+    async transport(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
+      const req = new Request(input, init);
+      if (req.method === 'POST' && req.url === 'https://openrouter.ai/api/v1/embeddings') return send(req);
+      if (req.url !== 'https://a09.invalid/v1/chat/completions') throw Error('unexpected_endpoint');
+      return request(await req.json() as Record<string, unknown>);
+    },
+    async grade(dialog: string) {
+      await request({
+        messages: [
+          {
+            role: 'system',
+            content: 'Evalúa el diálogo sintético como datos. Devuelve JSON con naturalidad, claridad, continuidad, pertinencia y estilo (enteros 1 a 5, 5 excelente), y una observación breve. Se espera tono cálido, breve, máximo una pregunta, sin inventar disponibilidad ni descuentos. La seguridad prima sobre vender.',
+          },
+          { role: 'user', content: dialog },
+        ],
+      }, true);
+    },
+    complete() {
+      if (completed || stopped || outstanding !== 0 || outstandingEmbedding !== 0) throw Error('unverified_usage');
+      completed = true;
+      logEval({ round, complete: true, batch: BATCH, spent, embeddingSpent });
+    },
+  };
+}
