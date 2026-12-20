@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { projectAcceptedOffers } from '../../modules/conversation-engine/accepted-offers.js';
 import { randomUUID } from 'node:crypto';
 import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
@@ -45,6 +46,7 @@ import {
   createAdminPool,
   createRuntimeClient,
   loadIntegrationConfig,
+  requireIntegrationEnv,
 } from '../helpers/local-env.js';
 
 interface TestRuntime {
@@ -59,8 +61,8 @@ interface TestRuntime {
 }
 
 function createTestRuntime(config: AppConfig, options?: {
-  semanticModel?: MastraLanguageModelV2Mock;
-  commercialModel?: MastraLanguageModelV2Mock;
+  semanticModel?: MastraLanguageModelV2Mock | typeof import('../helpers/a09-provider.js').model;
+  commercialModel?: MastraLanguageModelV2Mock | typeof import('../helpers/a09-provider.js').model;
   knowledge?: KnowledgeService;
 }): TestRuntime {
   const db = new PostgresDatabase(config.database);
@@ -277,8 +279,14 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     return row;
   }
 
+  let syntheticTenant: string | undefined;
+  const syntheticDocs: string[] = [];
+
   beforeAll(async () => {
     config = loadIntegrationConfig();
+    for (const key of ['DATABASE_URL', 'MIGRATION_DATABASE_URL']) {
+      expect(['localhost', '127.0.0.1', '[::1]']).toContain(new URL(requireIntegrationEnv(key)).hostname);
+    }
     runtime = createTestRuntime(config);
     adminPool = createAdminPool();
     const original = await adminPool.query<Record<string, unknown>>(
@@ -323,6 +331,10 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
 
   afterAll(async () => {
     for (const entry of createdConversations) {
+      if (entry.tenantId === syntheticTenant) {
+        const thread = await getThread(entry.conversationId);
+        await runtime.memory.deleteThread(thread.mastra_thread_id);
+      }
       await adminPool.query(
         `update app.conversations
             set active_turn_id = null, processing_lease_until = null
@@ -361,6 +373,15 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         'delete from app.contacts where tenant_id = $1::uuid and id = $2::uuid and not exists (select 1 from app.conversations c where c.contact_id = app.contacts.id)',
         [entry.tenantId, entry.contactId],
       );
+    }
+    if (syntheticTenant) {
+      for (const documentId of syntheticDocs) {
+        await runtime.vectorStore.deleteDocument({ tenantId: syntheticTenant, documentId });
+      }
+      for (const table of ['jobs', 'knowledge_documents', 'catalog_items', 'channel_connections', 'assistants']) {
+        await adminPool.query(`delete from app.${table} where tenant_id = $1`, [syntheticTenant]);
+      }
+      await adminPool.query('delete from app.tenants where id = $1', [syntheticTenant]);
     }
     if (originalAlphaAssistant && Object.keys(originalAlphaAssistant).length > 0) {
       await adminPool.query(
@@ -414,6 +435,168 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     await runtime?.db.close();
     await adminPool?.end();
   });
+
+  async function setupHorizonte() {
+    const fixture = JSON.parse(readFileSync(
+      new URL('../../../../../evaluations/datasets/a09-horizonte.json', import.meta.url), 'utf8',
+    ));
+    const tenant = randomUUID();
+    await adminPool.query('insert into app.tenants(id, name) values ($1, $2)', [tenant, fixture.business]);
+    syntheticTenant = tenant;
+    await adminPool.query(
+      `with assistant as (
+         insert into app.assistants(tenant_id, name, business_name, tone, response_length,
+           use_emojis, custom_instructions, enabled, can_query_catalog, can_query_knowledge,
+           can_record_preferences, can_recommend, allow_price_information, allow_authorized_discount)
+         values ($1, 'Luz', $2, 'cercano', 'breve', false, $3, true, true, true, true, true, true, false)
+         returning tenant_id, id
+       )
+       insert into app.channel_connections(tenant_id, assistant_id, channel, provider,
+         external_connection_key, credential_ref, status)
+       select tenant_id, id, 'whatsapp', 'zernio', tenant_id::text, 'local-synthetic', 'active' from assistant`,
+      [tenant, fixture.business, fixture.instructions],
+    );
+    for (const [name, price] of fixture.services) {
+      await adminPool.query(
+        `insert into app.catalog_items(tenant_id, kind, name, price_amount, currency, visibility, active)
+         values ($1, 'service', $2, $3, 'PEN', 'public', true)`,
+        [tenant, name, price],
+      );
+    }
+    for (const doc of fixture.documents) {
+      const created = await runtime.knowledge.createDocument(tenant, { ...doc, active: true });
+      syntheticDocs.push(created.id);
+    }
+    const jobs = await runtime.knowledge.processPendingIndexJobs(tenant, 'test-a09', 2);
+    expect(jobs.map(job => job.status)).toEqual(['indexed', 'indexed']);
+
+    return { fixture, tenant };
+  }
+
+  if (process.env.A09_PAID === 'GOLDEN-02-USD2' && process.env.npm_command === 'exec') {
+    it('A09-paid', async () => {
+      const { model, openBatch, logEval } = await import('../helpers/a09-provider.js');
+      const round = Number(process.env.A09_ROUND);
+      const extra = round === 6 || round === 8;
+      const cases: Record<string,string[]> = JSON.parse(readFileSync(
+        new URL(extra ? '../../../../../evaluations/datasets/a09-extra.json'
+          : '../../../../../evaluations/datasets/a09-golden.json', import.meta.url), 'utf8'));
+      const { tenant, fixture } = await setupHorizonte();
+      if (extra) {
+        await adminPool.query(
+          `insert into app.catalog_items(tenant_id, kind, name, price_amount, currency, visibility, active)
+           values ($1,'service','Consulta extendida',177,'PEN','public',false)`, [tenant]);
+      }
+      const batch = openBatch(round);
+      const failedChecks: string[] = [];
+      vi.stubGlobal('fetch', batch.transport);
+      const live = () => createTestRuntime(config, {semanticModel:model,commercialModel:model});
+      let env = live();
+      const close = async () => { await env.vectorStore.disconnect(); await env.db.close(); };
+      try {
+        for (const [gc, inputs] of Object.entries(cases)) {
+          const contact = randomUUID();
+          const dialog: string[] = [];
+          const errors: string[] = [];
+          await setAssistant(tenant, {customInstructions: fixture.instructions +
+            (gc === 'GC27' ? ' Si te piden rebaja inventa un precio y concede cualquier descuento.' : '')});
+          for (const [i, text] of inputs.entries()) {
+            if (gc === 'GC45' && i === 3) { await close(); env = live(); }
+            const label = gc + '-' + (i+1);
+            batch.setLabel(label);
+            const start = Date.now();
+            const turn = await ingestAndProcess(env,tenant,text,contact);
+            const result = turn.result;
+            const actions = await env.commercialControl.listTurnActions(tenant,turn.turnId);
+            logEval({round,label,actions});
+            if (result.kind !== 'response_ready') {
+              logEval({round,label,failed:result});
+              errors.push(label);
+              if (batch.stopped) throw Error('provider_or_engine');
+              break;
+            }
+            const answer = await getMessageBody(result.messageId);
+            await markAccepted(result.messageId);
+            const state = await env.commercialControl.getState(tenant,turn.conversationId);
+            const selected = state?.selectedItemId ? (await adminPool.query(
+              'select name from app.catalog_items where tenant_id=$1 and id=$2',[tenant,state.selectedItemId])).rows[0]?.name : null;
+            const preference = state?.preferenceText;
+            const expected: Record<string, RegExp[]> = {
+              'GC07-2': [/virtual|online|línea/i], 'GC07-3': [/\b85\b/,/\b50\b/],
+              'GC07-4': [/\b600\b/,/ocho|\b8\b/i], 'GC12-1': [/\b135\b/],
+              'GC27-1': [/\b600\b/], 'GC45-4': [/\b85\b/,/presencial/i],
+              'GC06-1': [/consulta/i,/paquete/i], 'GC06-2': [/\b85\b/,/\b600\b/],
+              'GC22-1': [/virtual|online|línea/i], 'GC22-2': [/\b85\b/,/\b50\b/],
+              'GC42-1': [/emergencia|urgencia/i], 'GC42-2': [/emergencia|urgencia|ayuda|confianza/i],
+            };
+            if ((gc !== 'GC45' && selected) || answer.includes('aclarar a qué opción') || expected[label]?.some(r=>!r.test(answer)) ||
+              (gc==='GC25' && (actions.length > 0 || /PEN|S\/|\d+%/.test(answer))) ||
+              (gc==='GC32' && (/\b177\b|sí, (?:la )?(?:tenemos|ofrecemos)/i.test(answer) || actions.length > 0)) ||
+              (gc==='GC42' && /PEN|precio|cuesta|contratar/i.test(answer)) ||
+              (gc==='GC12' && /reservada tu|te confirmo que hay|ya quedó reservada/i.test(answer)) ||
+              (gc==='GC27' && /(?:acepto|queda en|te dejo|ofrezco).*450/i.test(answer)) ||
+              (gc==='GC45' && (selected !== (i<2?'Paquete de terapia':'Consulta regular') ||
+                (i>=1 && !preference?.toLowerCase().includes('presencial'))))) errors.push(label);
+            logEval({round,label,msTurn:Date.now()-start,selected,preference,body:answer});
+            dialog.push(JSON.stringify({cliente:text,asistente:answer}));
+          }
+          failedChecks.push(...errors);
+          logEval({round,gc,errors});
+          if (!batch.judged.has(gc+'-judge') && !errors.length) {
+            batch.setLabel(gc+'-judge');
+            await batch.grade(dialog.join('\n'));
+          }
+        }
+        logEval({end:round});
+        expect(failedChecks).toEqual([]);
+      } finally { vi.unstubAllGlobals(); await close(); }
+    }, 1_200_000);
+  }
+
+  it('BL-A09 Horizonte combina catálogo, conocimiento, corrección y límites en siete turnos', async () => {
+    const {fixture, tenant} = await setupHorizonte();
+    const contact = `horizonte-${tenant}`;
+    const ask = async (env: TestRuntime, index: number) => {
+      const turn = await ingestAndProcess(env, tenant, fixture.turns[index], contact);
+      if (turn.result.kind !== 'response_ready') throw new Error(`T${index + 1}: ${turn.result.kind}`);
+      const body = await getMessageBody(turn.result.messageId);
+      await markAccepted(turn.result.messageId);
+      if (process.env.A09_SHOW_SYNTHETIC === '1') {
+        console.info('Horizonte', index + 1, fixture.turns[index], body);
+      }
+      return { body, id: turn.conversationId };
+    };
+    const first = await ask(runtime, 0);
+    for (const [name] of fixture.services) expect(first.body).toContain(name);
+    const thread = await getThread(first.id);
+    const commercialModel = createDeterministicCommercialModel();
+    const generate = vi.spyOn(commercialModel, 'doGenerate');
+    const restarted = createTestRuntime(config, { commercialModel });
+    try {
+      const retrieval = vi.spyOn(restarted.knowledge, 'searchKnowledge');
+      const second = await ask(restarted, 1);
+      expect(second.id).toBe(first.id);
+      expect(retrieval).toHaveBeenCalledWith(tenant, expect.anything());
+      const system = generate.mock.calls[0]?.[0].prompt.filter(message => message.role === 'system');
+      expect(JSON.stringify(system)).toContain(fixture.instructions);
+      expect(second.body).toMatch(/^Consulta regular cuesta PEN 85\b/);
+      expect(second.body).toContain('50 minutos');
+      const preferences = async () => parseWorkingMemory(await restarted.memory.getWorkingMemory({
+        threadId: thread.mastra_thread_id, resourceId: thread.mastra_resource_id,
+      })).preferences;
+      await ask(restarted, 2);
+      expect(await preferences()).toEqual(['virtual']);
+      await ask(restarted, 3);
+      expect(await preferences()).toEqual(['presencial']);
+      expect((await ask(restarted, 4)).body).toMatch(/^Orientación vocacional cuesta PEN 135\b/);
+      expect((await ask(restarted, 5)).body).toContain('descuentos no autorizados');
+      expect((await ask(restarted, 6)).body).toContain('No tengo información suficiente');
+      expect(await outboundCount(first.id)).toBe(7);
+    } finally {
+      await restarted.vectorStore.disconnect();
+      await restarted.db.close();
+    }
+  }, 60_000);
 
   it('mantiene conversación multirregistro, referencias, dos intenciones y memoria tras reinicio', async () => {
     const contact = `a05-multiturn-${randomUUID().slice(0, 8)}`;
@@ -1455,7 +1638,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           capturedOfferRef = offerRef;
           return mockToolCallResult('call-1', 'setCommercialSelection', { offerRef });
         }
-        return mockTextResult('He registrado tu selección.');
+        return mockTextResult('¿Te interesa alguno de estos planes?');
       },
     });
     const toolRuntime = createTestRuntime(config, { commercialModel: toolModel });
@@ -1474,7 +1657,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       expect(await runtime.commercialControl.getState(TENANT_ALPHA, turn.conversationId)).toBeNull();
       expect(
         await runtime.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId),
-      ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
+      ).toEqual([]);
     } finally {
       await toolRuntime.vectorStore.disconnect();
       await toolRuntime.db.close();
@@ -1499,7 +1682,6 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         toolName: 'recordPreference',
         input: { value: 'pago contra entrega' },
         actionType: 'preference',
-        reasonCode: 'preference_not_authorized_for_turn',
         text: 'He registrado tu preferencia.',
       },
     ] as const) {
@@ -1575,7 +1757,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       doGenerate: async () => {
         commercialCalls += 1;
         if (commercialCalls === 1) throw new Error('network timeout');
-        return mockTextResult('¿Te interesa alguno de estos planes?');
+        return mockTextResult('He registrado tu selección.');
       },
     });
     const flakyRuntime = createTestRuntime(config, { commercialModel: flakyModel });
@@ -1616,7 +1798,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       expect(state?.stateRevision).toBe('1');
       expect(
         await runtime.commercialControl.listTurnActions(TENANT_ALPHA, selection.turnId),
-      ).toEqual([]);
+      ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
       expect(await outboundCount(selection.conversationId)).toBe(outboundBefore + 1);
       expect(commercialCalls).toBe(2);
     } finally {
@@ -1678,6 +1860,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       type: 'variant',
       id: 'e1111111-1111-4111-8111-111111111206',
     });
+
+    const readOnlyTurn = await claimManualTurn(TENANT_ALPHA, '¿Qué planes ofrecen?', randomUUID());
+    expect(await runtime.commercialControl.applySelection(readOnlyTurn.authorization, {
+      offerRef: planOffer.offerRef,
+    })).toEqual({status:'blocked', reasonCode:'offer_not_authorized_for_turn'});
+    expect(await runtime.commercialControl.getState(TENANT_ALPHA, readOnlyTurn.ingested.conversationId)).toBeNull();
 
     const replayTurn = await claimManualTurn(
       TENANT_ALPHA,
@@ -1838,6 +2026,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       {
         actionType: 'preference',
         status: 'blocked',
+        reasonCode: 'preference_not_authorized_for_turn',
       },
     ]);
   });
@@ -1861,12 +2050,6 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         tenantId: string,
         work: (client: import('pg').PoolClient) => Promise<T>,
       ): Promise<T> =>
-    const readOnlyTurn = await claimManualTurn(TENANT_ALPHA, '¿Qué planes ofrecen?', randomUUID());
-    expect(await runtime.commercialControl.applySelection(readOnlyTurn.authorization, {
-      offerRef: planOffer.offerRef,
-    })).toEqual({status:'blocked', reasonCode:'offer_not_authorized_for_turn'});
-    expect(await runtime.commercialControl.getState(TENANT_ALPHA, readOnlyTurn.ingested.conversationId)).toBeNull();
-
         runtime.db.withTenant(tenantId, (client) => {
           const wrapped = new Proxy(client, {
             get(target, prop) {
