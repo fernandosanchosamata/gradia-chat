@@ -1,10 +1,17 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-20
-- **Agente / sesión:** Codex, BL-A09 Golden 05 con LLM y RAG reales.
+- **Agente / sesión:** Codex, BL-A09 publicación por propósito y verificación GC45 R16.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit relevante:** `main` en `b87b0a5`. Base A09 publicada en cinco commits de propósito hasta `776d373`. Memoria `edb9acb`, tono `962bc19`, adaptador `3991d42` y prueba local D-05 `711829f`. Base remota anterior A08 `4c465c1`.
-- **Estado del working tree:** Golden 04 y 05 locales sin commit ni push. Sin despliegue, cambios en staging ni WhatsApp real.
+- **Rama y último commit relevante:** `main`, último commit técnico `8e126ce`. Base A09 publicada en cinco commits de propósito hasta `776d373`. Memoria `edb9acb`, tono `962bc19`, adaptador `3991d42` y prueba local D-05 `711829f`. Base remota anterior A08 `4c465c1`.
+- **Estado del working tree:** Golden 04 y 05 publicados hasta `0004474`. Prueba R16 y cierre documental en commits separados, sin cambios locales pendientes al publicar. Sin despliegue, cambios en staging ni WhatsApp real.
+
+## Continuación para el siguiente agente · 2026-12-20
+
+- El responsable autorizó publicar por propósito y comprobar GC45 con LLM real. Se publicaron guarda `39a180b`, instrucciones v8 `2c9711d`, motor `067350f`, regresiones `4b39e70`, evaluaciones `406606d` e informes `0004474`. Ejecutor GC45 `8e126ce`.
+- [R16 individual](../validation/BL-A09_GOLDEN_05_GC45.md) pasó 4/4. El intérprete devolvió recomendación y preferencia en vez de selección. El servidor validó la declaración explícita y Mastra aplicó la elección. Se corrigieron modalidad y servicio. Al recrear servicios se conservaron Consulta regular, 85 PEN y presencial sin otra mutación. Una pasada, canal simulado, sin consultas RAG en estos turnos. [Matriz AI-01–06](../validation/BL-A09_AI_01_06.md). Sigue pendiente el reinicio integral del backend con LLM real.
+- R16 costó USD 0,003037850 por 15 llamadas. Acumulado USD 0,145789795 de 2, con USD 0,000054260 de embeddings. Saldo USD 1,854210205. Sin inferencias pendientes. No reutilizar el número de ronda ni borrar los bloqueos. Conservar el registro temporal local de Golden 05. `node evaluations/runners/a09-report.mjs 05-gc45` reproduce el informe sin inferencia.
+- Pruebas locales `npm test` 76/76, `npm run test:integration` 88 aprobadas y una omitida por diseño. `npm run typecheck` correcto. Ocho informes reproducibles offline. Se verificaron cero vectores de D-05 y cero negocios Horizonte tras la prueba. Sin despliegue ni cambios en el laboratorio.
 
 ## Golden 05 · 2026-12-20
 
@@ -134,7 +141,7 @@ Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabas
 
 ## Siguiente acción concreta
 
-Comprobar la elección inicial de GC45 con el último cambio, contrastar las repeticiones de L01 y revisar la rúbrica de estilo antes de otro lote autorizado. Mantener abiertas AI-01–06 y las verificaciones de A08. Para staging hacen falta un plan de reindexación y reversión y autorización del despliegue. Para datos reales falta revisar privacidad y condiciones del proveedor.
+Proponer al responsable el trabajo de naturalidad y estilo antes de Golden 06. Revisar L01 («Perfecto» repetido), GC32 (límite y orientación) y GC45 R16 (tono administrativo). Mantener el criterio ratificado de media ≥4/5 en cada dimensión y revisión de todo valor ≤2. La valoración humana cubrió solo GC12-3 y GC32-1. Preparar una valoración única del juez por conversación y repeticiones de casos críticos con presupuesto acumulado. Golden 06 y nuevas llamadas facturables requieren autorización. Mantener abiertas AI-01–06 y las verificaciones de A08. Para staging hacen falta un plan de reindexación y reversión y autorización del despliegue. Para datos reales falta revisar privacidad y condiciones del proveedor.
 
 ## Referencias y autorizaciones
 

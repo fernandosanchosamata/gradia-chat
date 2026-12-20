@@ -147,3 +147,12 @@ El responsable autorizó las cinco recomendaciones. Se usó el mismo corpus y lo
 | R15, dos diálogos | 3,00 | 5,00 | 3,00 | 4,50 | 3,50 |
 
 La primera muestra excluye tres casos con alertas y GC32 por formato inválido. La segunda excluye GC45. Las poblaciones cambian entre ejecuciones. No hay evidencia de una mejora sostenida de tono. El responsable mantuvo el criterio de 4/5 por dimensión y revisó las dos muestras GC12-3 y GC32-1. El umbral sigue incumplido.
+
+### Verificación individual GC45 · R16 · 2026-12-20
+
+[Transcripción y acciones](BL-A09_GOLDEN_05_GC45.md). Autorización específica para verificar la corrección de selección después de publicar el motor hasta `0004474`. Ejecutor `8e126ce`, mismo comando de Golden 05, `A09_ROUND=16`, únicamente GC45. Una ejecución local, 4/4 respuestas sin alertas. Las otras 37 pruebas del archivo quedaron fuera del filtro. Para regenerar sin inferencia usar `node evaluations/runners/a09-report.mjs 05-gc45` con el registro temporal de Golden 05.
+
+- GC45-1 volvió a recibir `recommendation` y `preference`. El servidor reconoció «Quiero elegir el paquete de terapia» y habilitó `setCommercialSelection`. Se aplicaron paquete y modalidad virtual. El modelo distinguió la preferencia de la disponibilidad. La objeción del juez a la falta de otra confirmación no se considera un fallo de selección. El cliente había elegido explícitamente y no hubo compra ni reserva.
+- GC45-2 cambió únicamente la preferencia a presencial. GC45-3 cambió la selección a Consulta regular y conservó la preferencia. GC45-4, tras recrear servicios, informó Consulta regular, 85 PEN y presencial sin solicitar herramientas ni registrar acciones.
+- El juez puntuó 3/4/5/4/3 en naturalidad, claridad, continuidad, pertinencia y estilo. Esta muestra separada no modifica las medias de R12–14. No prueba estabilidad ni reinicio completo del proceso. Se indexaron cuatro documentos y no hubo búsquedas de conocimiento durante el diálogo. Canal simulado.
+- 15 llamadas conciliadas por USD 0,003037850. Total acumulado USD 0,145789795 de 2, incluidos USD 0,000054260 de embeddings. No se ejecutó Golden 06.
