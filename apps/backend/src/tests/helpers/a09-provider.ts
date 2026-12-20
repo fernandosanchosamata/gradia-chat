@@ -1,3 +1,4 @@
+import { createOpenRouterEmbeddings, D05_MODEL } from '../../modules/knowledge/openrouter-embeddings.js';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,24 +9,27 @@ export const model = {
   url: 'https://a09.invalid/v1', api: 'chat' as const,
 };
 const judge = 'anthropic/claude-haiku-5.5';
-const ledger = join(tmpdir(), 'gradia-a09-golden-02.jsonl');
+export const realRag = process.env.A09_PAID === 'GOLDEN-05-USD2';
+const ledger = join(tmpdir(), realRag ? 'gradia-a09-golden-05.jsonl' : 'gradia-a09-golden-02.jsonl');
 export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(row) + '\n');
 export function openBatch(round: number) {
-  if (process.env.A09_PAID !== 'GOLDEN-02-USD2' || ![1,2,3,4,5,6,7,8].includes(round)) throw Error('opt_in');
+  if (realRag ? ![12,13,14,15].includes(round) : process.env.A09_PAID !== 'GOLDEN-02-USD2' || ![1,2,3,4,5,6,7,8].includes(round)) throw Error('opt_in');
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw Error('missing_key');
   if (!existsSync(ledger)) writeFileSync(ledger, '', {flag:'wx',mode:0o600});
   const rows = readFileSync(ledger,'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
-  if (rows.some(r => r.start === round) || (round > 1 && !rows.some(r => r.end === round - 1))) throw Error('round_order');
+  if (rows.some(r => r.start === round) || (round > (realRag ? 12 : 1) && !rows.some(r => r.end === round - 1))) throw Error('round_order');
   const judged = new Set(rows.filter(r=>r.stage==='judge' && r.round === round).map(r=>r.label));
   // Reconcile only completed rounds. Keep a full reservation on missing usage.
   const confirmed = rows.filter(r => r.stage && typeof r.cost === 'number');
   const outstanding = rows.filter(r => r.reserve).length - confirmed.length;
-  if (outstanding < 0) throw Error('ledger_mismatch');
-  let reserved = 0.0161291 + confirmed.reduce((sum, row) => sum + row.cost, 0) + outstanding * 0.012;
+  if (outstanding < 0 || (realRag && outstanding !== 0)) throw Error('ledger_mismatch');
+  // Golden 01–04, extra and D-05 settled before Golden 05.
+  let embeddingReserved = 0.00003084 + confirmed.filter(r=>r.stage==='embedding').reduce((sum,r)=>sum+r.cost,0);
+  let reserved = (realRag ? 0.109957245 : 0.0161291) + confirmed.reduce((sum, row) => sum + row.cost, 0) + outstanding * 0.012;
   // Atomic lock for this round. The ledger and lock survive Vitest workers.
   writeFileSync(ledger + '.' + round + '.lock', '', {flag:'wx',mode:0o600});
-  logEval({start:round, date:new Date(), prompt:round >= 7 ? 'a09.v6' : 'a09.v5'});
+  logEval({start:round,verification:round===15, date:new Date(), prompt:realRag ? 'a09.v8' : round >= 7 ? 'a09.v6' : 'a09.v5'});
   const send = globalThis.fetch;
   let stopped = false;
   let label = '';
@@ -63,7 +67,7 @@ export function openBatch(round: number) {
     if (stage === 'semantic') {
       try {
         const parsed = JSON.parse(answer);
-        interpretation = {intents:parsed.intents, catalog:parsed.catalogQuery, knowledge:parsed.knowledgeQuery,
+        interpretation = {facts:parsed.facts?.map((f:{kind:string})=>f.kind),intents:parsed.intents, catalog:parsed.catalogQuery, knowledge:parsed.knowledgeQuery,
           references:parsed.references?.map((r:{resolution:string})=>r.resolution), ambiguous:parsed.ambiguities?.length};
       } catch { interpretation = 'invalid_json'; }
     }
@@ -77,12 +81,30 @@ export function openBatch(round: number) {
     stopped = false;
     return new Response(raw,{headers:{'content-type':body.stream?'text/event-stream':'application/json'}});
   };
+  let started = 0;
+  const provider = realRag ? createOpenRouterEmbeddings({
+    apiKey:key,
+    reserve() {
+      if (stopped || reserved + 0.001 > 2 || embeddingReserved + 0.001 > 0.10) throw Error('embedding_budget');
+      stopped = true;
+      started = Date.now();
+      reserved += 0.001;
+      embeddingReserved += 0.001;
+      logEval({round,label,reserve:0.001,embedding:true});
+    },
+    record(usage) {
+      logEval({round,label,stage:'embedding',model:D05_MODEL,cost:usage.cost,input:usage.prompt_tokens,output:0,ms:Date.now()-started});
+      if (usage.cost > 0.001) throw Error('embedding_cost');
+      stopped = false;
+    },
+  }) : undefined;
   return {
-    judged,
+    judged, provider,
     setLabel(value:string) { label=value; },
     get stopped() { return stopped; },
     async transport(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
       const req = new Request(input,init);
+      if(realRag && req.method==='POST' && req.url==='https://openrouter.ai/api/v1/embeddings') return send(req);
       if(req.url!=='https://a09.invalid/v1/chat/completions') throw Error('unexpected_endpoint');
       return request(await req.json() as Record<string, unknown>);
     },

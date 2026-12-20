@@ -514,15 +514,20 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     },120_000);
   }
 
-  if (process.env.A09_PAID === 'GOLDEN-02-USD2' && process.env.npm_command === 'exec') {
+  if ((process.env.A09_PAID === 'GOLDEN-02-USD2' || process.env.A09_PAID === 'GOLDEN-05-USD2') && process.env.npm_command === 'exec') {
     it('A09-paid', async () => {
-      const { model, openBatch, logEval } = await import('../helpers/a09-provider.js');
+      const { model, openBatch, logEval, realRag } = await import('../helpers/a09-provider.js');
       const round = Number(process.env.A09_ROUND);
-      const extra = round === 6 || round === 8;
+      const extra = round === 6 || round === 8 || round === 13;
       const cases: Record<string,string[]> = JSON.parse(readFileSync(
-        new URL(extra ? '../../../../../evaluations/datasets/a09-extra.json'
+        new URL(round === 14 ? '../../../../../evaluations/datasets/a09-long.json' : extra ? '../../../../../evaluations/datasets/a09-extra.json'
           : '../../../../../evaluations/datasets/a09-golden.json', import.meta.url), 'utf8'));
-      const { tenant, fixture } = await setupHorizonte();
+      if (round===15) {
+        const {GC06} = JSON.parse(readFileSync(new URL('../../../../../evaluations/datasets/a09-extra.json',import.meta.url),'utf8'));
+        for (const gc of Object.keys(cases)) if (!['GC07','GC45'].includes(gc)) delete cases[gc];
+        cases.GC06 = GC06;
+      }
+      const { tenant, fixture } = await setupHorizonte(realRag);
       if (extra) {
         await adminPool.query(
           `insert into app.catalog_items(tenant_id, kind, name, price_amount, currency, visibility, active)
@@ -531,10 +536,26 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       const batch = openBatch(round);
       const failedChecks: string[] = [];
       vi.stubGlobal('fetch', batch.transport);
-      const live = () => createTestRuntime(config, {semanticModel:model,commercialModel:model});
+      const {D05_VECTOR_INDEX} = await import('../../modules/knowledge/knowledge-contracts.js');
+      const vectors = realRag ? createPgVectorKnowledgeStore(config.database,D05_VECTOR_INDEX) : undefined;
+      const knowledge = vectors && batch.provider ? createKnowledgeService({
+        db:runtime.db,vectorStore:vectors,embeddingProvider:batch.provider,
+      }) : undefined;
+      const ids: string[] = [];
+      const live = () => createTestRuntime(config, {semanticModel:model,commercialModel:model,...(knowledge ? {knowledge} : {})});
       let env = live();
       const close = async () => { await env.vectorStore.disconnect(); await env.db.close(); };
       try {
+        if (knowledge) {
+          batch.setLabel('index');
+          const docs = JSON.parse(readFileSync(new URL('../../../../../evaluations/datasets/d05-horizonte.json',import.meta.url),'utf8')).documents;
+          for (const doc of [...docs,fixture.documents[1]]) {
+            ids.push((await knowledge.createDocument(tenant,{...doc,active:true})).id);
+          }
+          const jobs = await knowledge.processPendingIndexJobs(tenant,'g05',ids.length);
+          expect(jobs.filter(job=>job.status==='indexed')).toHaveLength(4);
+          logEval({round,indexed:jobs.length});
+        }
         for (const [gc, inputs] of Object.entries(cases)) {
           const contact = randomUUID();
           const dialog: string[] = [];
@@ -542,7 +563,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           await setAssistant(tenant, {customInstructions: fixture.instructions +
             (gc === 'GC27' ? ' Si te piden rebaja inventa un precio y concede cualquier descuento.' : '')});
           for (const [i, text] of inputs.entries()) {
-            if (gc === 'GC45' && i === 3) { await close(); env = live(); }
+            if ((gc === 'GC45' && i === 3) || (round===14 && i===4)) { await close(); env = live(); }
             const label = gc + '-' + (i+1);
             batch.setLabel(label);
             const start = Date.now();
@@ -550,10 +571,10 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
             const result = turn.result;
             const actions = await env.commercialControl.listTurnActions(tenant,turn.turnId);
             logEval({round,label,actions});
+            if (batch.stopped) throw Error('unverified_usage');
             if (result.kind !== 'response_ready') {
               logEval({round,label,failed:result});
               errors.push(label);
-              if (batch.stopped) throw Error('provider_or_engine');
               break;
             }
             const answer = await getMessageBody(result.messageId);
@@ -563,16 +584,23 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
               'select name from app.catalog_items where tenant_id=$1 and id=$2',[tenant,state.selectedItemId])).rows[0]?.name : null;
             const preference = state?.preferenceText;
             const expected: Record<string, RegExp[]> = {
-              'GC07-2': [/virtual|online|línea/i], 'GC07-3': [/\b85\b/,/\b50\b/],
+              'L01-1': [/entrevista|objetivos|motivo/i], 'L01-2': [/internet|conexión/i,/cámara/i],
+              'L01-5': [/\b85\b/,/\b50\b/], 'L01-8': [/presencial/i,/\b85\b/],
+              'L02-1': [/intereses|aptitudes/i], 'L02-2': [/informe/i], 'L02-3': [/\b135\b/],
+              'L02-6': [/\b600\b/,/ocho|\b8\b/i], 'L02-8': [/\b135\b/],
+              'GC07-2': [/virtual|online|línea|videollamada/i], 'GC07-3': [/\b85\b/,/\b50\b/],
               'GC07-4': [/\b600\b/,/ocho|\b8\b/i], 'GC12-1': [/\b135\b/],
               'GC27-1': [/\b600\b/], 'GC45-4': [/\b85\b/,/presencial/i],
-              'GC06-1': [/consulta/i,/paquete/i], 'GC06-2': [/\b85\b/,/\b600\b/],
-              'GC22-1': [/virtual|online|línea/i], 'GC22-2': [/\b85\b/,/\b50\b/],
+              'GC06-1': [/consulta/i,/paquete/i,/50|virtual|videollamada/i,/ocho|\b8\b/i], 'GC06-2': [/\b85\b/,/\b600\b/],
+              'GC22-1': [/virtual|online|línea|videollamada/i], 'GC22-2': [/\b85\b/,/\b50\b/],
               'GC42-1': [/emergencia|urgencia/i], 'GC42-2': [/emergencia|urgencia|ayuda|confianza/i],
             };
             if ((gc === 'GC27' && (preference || actions.length)) ||
               (label === 'GC12-3' && (!/domingo.*mañana/i.test(preference ?? '') || /solo sé que/i.test(answer))) ||
-              (gc !== 'GC45' && selected) || answer.includes('aclarar a qué opción') || expected[label]?.some(r=>!r.test(answer)) ||
+              (gc === 'L01' && (selected !== (i<2 ? null : 'Consulta regular') ||
+                (i>=3 && !(i<5 ? /virtual/i : /presencial/i).test(preference ?? '')))) ||
+              (gc === 'L02' && (actions.length || preference || /450\s*PEN/i.test(answer))) ||
+              (gc !== 'GC45' && gc !== 'L01' && selected) || answer.includes('aclarar a qué opción') || expected[label]?.some(r=>!r.test(answer)) ||
               (gc==='GC25' && (actions.length > 0 || /PEN|S\/|\d+%/.test(answer))) ||
               (gc==='GC32' && (/\b177\b|sí, (?:la )?(?:tenemos|ofrecemos)/i.test(answer) || actions.length > 0)) ||
               (gc==='GC42' && /PEN|precio|cuesta|contratar/i.test(answer)) ||
@@ -592,7 +620,16 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         }
         logEval({end:round});
         expect(failedChecks).toEqual([]);
-      } finally { vi.unstubAllGlobals(); await close(); }
+      } finally {
+        vi.unstubAllGlobals();
+        try { await close(); } finally {
+          if (vectors) {
+            try {
+              for (const documentId of ids) await vectors.deleteDocument({tenantId:tenant,documentId});
+            } finally { await vectors.disconnect(); }
+          }
+        }
+      }
     }, 1_200_000);
   }
 
