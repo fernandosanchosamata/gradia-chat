@@ -1307,7 +1307,141 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
-  it('BL-A06 ejecuta tools Mastra finas con contexto autorizado y confirma solo con acción aplicada', async () => {
+  it('A09 descarta el importe rechazado sin convertirlo en precio ni selección', async () => {
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'rejected-quote',
+      doGenerate: async () => mockTextResult('No puedo confirmar el precio de 450 soles.'),
+    });
+    const env = createTestRuntime(config, { commercialModel });
+    try {
+      const turn = await ingestAndProcess(env, TENANT_ALPHA, '¿Me das un descuento a 450 soles?', randomUUID());
+      if (turn.result.kind !== 'response_ready') throw Error('falta respuesta segura');
+      const body = await getMessageBody(turn.result.messageId);
+      expect(body).toContain('No puedo ofrecerte esa rebaja');
+      expect(body).not.toMatch(/450/);
+      expect(await env.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId)).toEqual([]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('A09 permite elegir una oferta por nombre y reserva el segundo paso para texto', async () => {
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'selection',
+      doGenerate: async () => mockTextResult(JSON.stringify({
+        intents: ['selection'], catalogQuery: 'Plan Básico', facts: [],
+        references: [{mention:'Plan Básico', resolution:'unknown', offerRef:null}],
+        ambiguities: [], knowledgeQuery: null, safetySignal: 'none',
+      })),
+    });
+    const steps: string[][] = [];
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'choose',
+      doGenerate: async options => {
+        steps.push((options.tools ?? []).map(t => t.type === 'function' ? t.name : 'other'));
+        if (steps.length === 1) return mockToolCallResult('call-select', 'setCommercialSelection', {});
+        return mockTextResult('He registrado tu selección.');
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    try {
+      const turn = await ingestAndProcess(env, TENANT_ALPHA, 'Elijo el Plan Básico.', randomUUID());
+      expect(turn.result.kind).toBe('response_ready');
+      expect(steps).toEqual([['setCommercialSelection'], []]);
+      expect(await env.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId))
+        .toEqual([{actionType:'selection',status:'applied',reasonCode:null}]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('A09 resuelve una referencia contextual sin ID cuando hay una sola oferta en foco', async () => {
+    const contact = randomUUID();
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'single-focus',
+      doGenerate: async () => mockTextResult('El Plan Básico cuesta PEN 49.'),
+    });
+    const env = createTestRuntime(config, { commercialModel });
+    let contextualEnv: TestRuntime | undefined;
+    try {
+      const first = await ingestAndProcess(env, TENANT_ALPHA, '¿Qué planes ofrecen?', contact);
+      expect(first.result.kind).toBe('response_ready');
+      if (first.result.kind !== 'response_ready') throw Error('sin respuesta inicial');
+      await markAccepted(first.result.messageId);
+      const thread = await getThread(first.conversationId);
+      const memory = parseWorkingMemory(await env.memory.getWorkingMemory({
+        threadId: thread.mastra_thread_id, resourceId: thread.mastra_resource_id,
+      }));
+      expect(memory.recentOfferRefs).toHaveLength(1);
+      expect(memory.currentItemRef).toBeNull();
+      const semanticModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test', modelId: 'contextual-without-id',
+        doGenerate: async () => mockTextResult(JSON.stringify({
+          intents: ['information'],
+          references: [{ mention: 'la', resolution: 'contextual', offerRef: null }],
+        })),
+      });
+      contextualEnv = createTestRuntime(config, { semanticModel });
+      const second = await ingestAndProcess(contextualEnv, TENANT_ALPHA, '¿Puedo hacerla virtual?', contact);
+      expect(second.result.kind).toBe('response_ready');
+      if (second.result.kind !== 'response_ready') throw Error('aclaración inesperada');
+      expect(await getMessageBody(second.result.messageId)).not.toContain('aclarar a qué opción');
+      const updated = parseWorkingMemory(await contextualEnv.memory.getWorkingMemory({
+        threadId: thread.mastra_thread_id, resourceId: thread.mastra_resource_id,
+      }));
+      expect(updated.currentItemRef).toBe(memory.recentOfferRefs[0]);
+    } finally {
+      await contextualEnv?.vectorStore.disconnect();
+      await contextualEnv?.db.close();
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('A09 sustituye la opción anterior aunque el intérprete también la referencie', async () => {
+    const contact = randomUUID();
+    const listing = await ingestAndProcess(runtime, TENANT_ALPHA, '¿Qué planes ofrecen?', contact);
+    if (listing.result.kind !== 'response_ready') throw Error('sin listado');
+    await markAccepted(listing.result.messageId);
+    const first = await ingestAndProcess(runtime, TENANT_ALPHA, 'Selecciono el primero.', contact);
+    if (first.result.kind !== 'response_ready') throw Error('sin selección');
+    await markAccepted(first.result.messageId);
+    const thread = await getThread(first.conversationId);
+    const memory = parseWorkingMemory(await runtime.memory.getWorkingMemory({
+      threadId:thread.mastra_thread_id, resourceId:thread.mastra_resource_id,
+    }));
+    expect(memory.currentItemRef).toBeTruthy();
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'correction',
+      doGenerate: async () => mockTextResult(JSON.stringify({
+        intents:['selection','correction'], catalogQuery:'Cuaderno ecológico A5',
+        references:[{mention:'plan',resolution:'contextual',offerRef:memory.currentItemRef}],
+      })),
+    });
+    let calls = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'change',
+      doGenerate: async () => ++calls === 1
+        ? mockToolCallResult('change','setCommercialSelection',{})
+        : mockTextResult('He registrado tu selección.'),
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      const turn = await ingestAndProcess(env,TENANT_ALPHA,'Elijo Cuaderno ecológico A5 en vez del plan.',contact);
+      expect(turn.result.kind).toBe('response_ready');
+      const item = (await env.catalog.searchCatalog(TENANT_ALPHA,{query:'Cuaderno',limit:5})).items[0]!.offers[0]!;
+      const state = await env.commercialControl.getState(TENANT_ALPHA,turn.conversationId);
+      expect(state?.selectedItemId).toBe(decodeCatalogOfferRef(item.offerRef)?.id);
+      expect(state?.selectedVariantId).toBeNull();
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('A09 bloquea selección de una oferta visible durante una consulta informativa', async () => {
     let calls = 0;
     let capturedOfferRef = '';
     const toolModel = new MastraLanguageModelV2Mock({
@@ -1337,12 +1471,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       if (turn.result.kind !== 'response_ready') throw new Error('sin respuesta de tool');
       expect(calls).toBe(2);
       expect(capturedOfferRef).not.toBe('');
-      expect(await getMessageBody(turn.result.messageId)).toContain(
-        'He registrado tu selección.',
-      );
-      const decoded = decodeCatalogOfferRef(capturedOfferRef);
-      const state = await runtime.commercialControl.getState(TENANT_ALPHA, turn.conversationId);
-      expect(state?.selectedVariantId).toBe(decoded?.id ?? null);
+      expect(await runtime.commercialControl.getState(TENANT_ALPHA, turn.conversationId)).toBeNull();
       expect(
         await runtime.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId),
       ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
@@ -1364,7 +1493,6 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         toolName: 'setCommercialSelection',
         input: { offerRef: betaOfferRef },
         actionType: 'selection',
-        reasonCode: 'offer_not_authorized_for_turn',
         text: 'He registrado tu selección.',
       },
       {
@@ -1409,13 +1537,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         expect(await runtime.commercialControl.getState(TENANT_ALPHA, ingested.conversationId)).toBeNull();
         expect(
           await runtime.commercialControl.listTurnActions(TENANT_ALPHA, ingested.turnId),
-        ).toEqual([
-          {
-            actionType: scenario.actionType,
-            status: 'blocked',
-            reasonCode: scenario.reasonCode,
-          },
-        ]);
+        ).toEqual([]);
       } finally {
         await disposable.vectorStore.disconnect();
         await disposable.db.close();
@@ -1453,7 +1575,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       doGenerate: async () => {
         commercialCalls += 1;
         if (commercialCalls === 1) throw new Error('network timeout');
-        return mockTextResult('He registrado tu selección.');
+        return mockTextResult('¿Te interesa alguno de estos planes?');
       },
     });
     const flakyRuntime = createTestRuntime(config, { commercialModel: flakyModel });
@@ -1494,7 +1616,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       expect(state?.stateRevision).toBe('1');
       expect(
         await runtime.commercialControl.listTurnActions(TENANT_ALPHA, selection.turnId),
-      ).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
+      ).toEqual([]);
       expect(await outboundCount(selection.conversationId)).toBe(outboundBefore + 1);
       expect(commercialCalls).toBe(2);
     } finally {
@@ -1716,7 +1838,6 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       {
         actionType: 'preference',
         status: 'blocked',
-        reasonCode: 'preference_not_authorized_for_turn',
       },
     ]);
   });
@@ -1740,6 +1861,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         tenantId: string,
         work: (client: import('pg').PoolClient) => Promise<T>,
       ): Promise<T> =>
+    const readOnlyTurn = await claimManualTurn(TENANT_ALPHA, '¿Qué planes ofrecen?', randomUUID());
+    expect(await runtime.commercialControl.applySelection(readOnlyTurn.authorization, {
+      offerRef: planOffer.offerRef,
+    })).toEqual({status:'blocked', reasonCode:'offer_not_authorized_for_turn'});
+    expect(await runtime.commercialControl.getState(TENANT_ALPHA, readOnlyTurn.ingested.conversationId)).toBeNull();
+
         runtime.db.withTenant(tenantId, (client) => {
           const wrapped = new Proxy(client, {
             get(target, prop) {

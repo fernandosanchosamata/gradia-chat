@@ -1,7 +1,7 @@
+import { z } from 'zod';
 import { createTool } from '@mastra/core/tools';
 import {
   commercialPreferenceInputSchema,
-  commercialSelectionInputSchema,
   type CommercialActionAuthorization,
 } from '../commercial-control/commercial-contracts.js';
 import type { CommercialControlService } from '../commercial-control/commercial-service.js';
@@ -14,7 +14,7 @@ export interface CommercialControlToolDependencies {
 /**
  * Adaptadores finos de tools de Mastra al Control Plane. El contexto autorizado
  * (tenant, turno, fence, políticas, ofertas y hechos aceptados) se fija por
- * cierre desde el servidor; el modelo solo aporta la referencia o el valor.
+ * cierre desde el servidor; el modelo no transcribe IDs de ofertas.
  */
 export function createCommercialControlTools(deps: CommercialControlToolDependencies) {
   const { authorization, commercialControl } = deps;
@@ -23,9 +23,11 @@ export function createCommercialControlTools(deps: CommercialControlToolDependen
     id: 'setCommercialSelection',
     description:
       'Registra la selección comercial vigente de una oferta autorizada del catálogo de este turno. No confirma compra, pago, reserva ni disponibilidad.',
-    inputSchema: commercialSelectionInputSchema,
-    execute: async (inputData) => {
-      return commercialControl.applySelection(authorization, inputData);
+    inputSchema: z.strictObject({}),
+    execute: async () => {
+      const refs = authorization.authorizedOfferRefs;
+      if (refs.length !== 1) return { status: 'blocked' as const, reasonCode: 'offer_not_authorized_for_turn' };
+      return commercialControl.applySelection(authorization, { offerRef: refs[0]! });
     },
   });
 

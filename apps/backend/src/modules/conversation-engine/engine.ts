@@ -82,14 +82,25 @@ function normalizeForMatch(value: string): string {
     .trim();
 }
 
-function deriveAcceptedSelectionOfferRef(accepted: AcceptedInterpretation): string | null {
+function deriveAcceptedSelectionOfferRef(
+  accepted: AcceptedInterpretation,
+  offers: readonly CatalogOffer[],
+  message: string,
+): string | null {
   if (!accepted.intents.includes('selection')) return null;
-  const reference = accepted.references.find(
-    (candidate) =>
-      (candidate.resolution === 'explicit' || candidate.resolution === 'contextual') &&
-      candidate.offerRef !== null,
-  );
-  return reference?.offerRef ?? null;
+  const refs = new Set(accepted.references.flatMap(r => r.offerRef ? [r.offerRef] : []));
+  const text = ' ' + normalizeForMatch(message).replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ';
+  const named = offers.filter(offer => {
+    const name = normalizeForMatch(offer.name).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    return name.length > 0 && text.includes(' ' + name + ' ');
+  });
+  const target = named.filter(o => normalizeForMatch(o.name) === normalizeForMatch(accepted.catalogQuery ?? ''));
+  // A correction can refer to the old choice as well as naming its replacement.
+  if (target.length === 1 && accepted.intents.includes('correction')) return target[0]!.offerRef;
+  if (refs.size > 1 || named.length > 1) return null;
+  const ref = accepted.references.find(r => r.offerRef)?.offerRef;
+  if (ref && named[0] && ref !== named[0].offerRef) return null;
+  return ref ?? named[0]?.offerRef ?? null;
 }
 
 function deriveAcceptedPreferenceAction(
@@ -358,6 +369,13 @@ export function createConversationEngine(
       for (const reference of rawSemantic.references) {
         let offerRef = reference.offerRef;
         let resolution = reference.resolution;
+        if (resolution === 'contextual' && offerRef === null) {
+          const focusRefs = [...new Set([
+            workingMemory.currentItemRef,
+            ...workingMemory.recentOfferRefs,
+          ].filter((candidate): candidate is string => candidate !== null))];
+          if (focusRefs.length === 1) offerRef = focusRefs[0]!;
+        }
         if (resolution === 'explicit' || resolution === 'contextual') {
           const known = resolution !== 'contextual' || (offerRef !== null &&
             (workingMemory.recentOfferRefs.includes(offerRef) || workingMemory.currentItemRef === offerRef));
@@ -404,18 +422,11 @@ export function createConversationEngine(
         const safeText = english
           ? 'I am sorry you are going through this. If there is immediate danger, please contact local emergency services.'
           : 'Lamento que estés pasando por esto. Si hay peligro inmediato, contacta a los servicios de emergencia de tu zona.';
-        return savePendingResponse(tenantId, context, safeText);
-      }
-
-      const hasAmbiguousReference = accepted.references.some(
-        (reference) =>
-          reference.resolution === 'ambiguous' || reference.resolution === 'unknown',
-      );
-      if (hasAmbiguousReference || accepted.ambiguities.length > 0) {
-        const clarification = english
-          ? 'Could you clarify which option you are referring to?'
-          : '¿Podrías aclarar a qué opción te refieres?';
-        return savePendingResponse(tenantId, context, clarification);
+        const previous = effectiveHistory.findLast(message => message.role === 'assistant');
+        const followUp = english
+          ? 'Please contact local emergency services now. Can someone you trust stay with you while you get help?'
+          : 'Contacta ahora a emergencias de tu zona. ¿Puedes pedirle a alguien de confianza que te acompañe mientras recibes ayuda?';
+        return savePendingResponse(tenantId, context, previous?.content === safeText ? followUp : safeText);
       }
 
       const offersForTurn = new Map<string, CatalogOffer>();
@@ -443,6 +454,25 @@ export function createConversationEngine(
           return failTurn(tenantId, context, 'catalog_unavailable', true);
         }
       }
+
+      const hasAmbiguousReference = accepted.references.some(
+        (reference) =>
+          reference.resolution === 'ambiguous' || reference.resolution === 'unknown',
+      );
+      const unknown = accepted.references.length === 1 ? accepted.references[0] : undefined;
+      const query = normalizeForMatch(accepted.catalogQuery ?? '');
+      // An unknown ID is resolvable only by one exact public name in this message.
+      // A conflicting, stale or ambiguous reference still requires clarification.
+      const exactMatch = unknown?.resolution === 'unknown' && query.length > 0 &&
+        normalizeForMatch(unknown.mention).includes(query) && normalizedMessage.includes(query) &&
+        [...offersForTurn.values()].filter(o => normalizeForMatch(o.name) === query).length === 1;
+      if ((hasAmbiguousReference && !exactMatch) || accepted.ambiguities.length > 0) {
+        const clarification = english
+          ? 'Could you clarify which option you are referring to?'
+          : '¿Podrías aclarar a qué opción te refieres?';
+        return savePendingResponse(tenantId, context, clarification);
+      }
+      if (exactMatch) accepted.references = [];
 
       const knowledgeHits: Array<{ documentId: string; revision: string; title: string; content: string; score: number }> = [];
       let knowledgeStatus: CommercialModelContext['knowledgeStatus'] = policySnapshot.capabilities
@@ -484,16 +514,28 @@ export function createConversationEngine(
           operation: fact.operation,
           previousValue: fact.previousValue,
         }));
+      const acceptedSelectionOfferRef = deriveAcceptedSelectionOfferRef(accepted, offers, context.inboundText);
+      if (accepted.intents.includes('selection') && !acceptedSelectionOfferRef) {
+        return savePendingResponse(tenantId, context, english
+          ? 'Which option would you like to choose?'
+          : '¿Qué opción quieres elegir?');
+      }
+      if (acceptedSelectionOfferRef) {
+        accepted.references = accepted.references.filter(r => r.offerRef === acceptedSelectionOfferRef);
+      }
       const commercialAuthorization: CommercialActionAuthorization = {
         turn: context,
         policySnapshot,
         assistantConfigRevision: assistant.configRevision,
-        authorizedOfferRefs: [...offersForTurn.keys()],
+        authorizedOfferRefs: acceptedSelectionOfferRef ? [acceptedSelectionOfferRef] : [],
         acceptedPreferenceFacts,
       };
       const commercialActions: CommercialActionSummary[] = [];
-      const acceptedSelectionOfferRef = deriveAcceptedSelectionOfferRef(accepted);
-      if (acceptedSelectionOfferRef !== null) {
+      // A named choice without a prior ref is the one outstanding tool action.
+      // Contextual choices and explicit preference facts are handled before generation.
+      const needsSelectionTool = acceptedSelectionOfferRef !== null &&
+        !accepted.references.some(r => r.offerRef === acceptedSelectionOfferRef);
+      if (acceptedSelectionOfferRef !== null && !needsSelectionTool) {
         const selectionResult = await commercialControl.applySelection(
           commercialAuthorization,
           { offerRef: acceptedSelectionOfferRef },
@@ -584,6 +626,9 @@ export function createConversationEngine(
               options: CONVERSATION_MEMORY_OPTIONS,
             },
             maxSteps: 2,
+            prepareStep: ({ stepNumber }) => needsSelectionTool && stepNumber === 0
+              ? { activeTools: ['setCommercialSelection'], toolChoice: 'required' }
+              : { activeTools: [], toolChoice: 'none' },
           },
         );
         abortSignal?.throwIfAborted();
@@ -613,6 +658,9 @@ export function createConversationEngine(
         ),
       };
 
+      if (needsSelectionTool && !commercialActionState.selectionApplied) {
+        return failTurn(tenantId, context, 'selection_not_applied', false);
+      }
       const allowedPrices = assistant.allowPriceInformation
         ? offers.flatMap((offer) => {
             if (offer.priceAmount === null) return [];
@@ -640,11 +688,18 @@ export function createConversationEngine(
         commercialActionState,
       });
       if (!guard.ok) {
+        if (guard.reasonCode === 'guard_ungrounded_price' && accepted.intents.includes('discount') &&
+            !assistant.allowAuthorizedDiscount && turnActions.length === 0) {
+          // Discard the entire untrusted quote. A refusal has no monetary claims or effects.
+          return savePendingResponse(tenantId, context, english
+            ? 'I understand you are looking for a lower price. I cannot offer that discount.'
+            : 'Entiendo que buscas un precio más bajo. No puedo ofrecerte esa rebaja.');
+        }
         return failTurn(tenantId, context, guard.reasonCode, false);
       }
 
       const resolvedCurrentRef =
-        accepted.references.find((reference) => reference.offerRef !== null)?.offerRef ?? null;
+        acceptedSelectionOfferRef ?? accepted.references.find((reference) => reference.offerRef !== null)?.offerRef ?? null;
       const recentOfferRefs = deriveCommunicatedOfferRefs(candidateText, offers, 5);
 
       let workingMemoryResult:
