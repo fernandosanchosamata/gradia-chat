@@ -94,6 +94,27 @@ function deriveAcceptedSelectionOfferRef(
   return ref ?? named[0]?.offerRef ?? null;
 }
 
+// Bound retrieval to two explicitly named offers. Preserve the original
+// query for other questions, including follow-ups about a single offer.
+export function knowledgeQueries(query: string, message: string, names: string[]): string[] {
+  const text = ' ' + normalizeForMatch(message).replace(/[^\p{L}\p{N}]+/gu,' ') + ' ';
+  if (!/\b(?:compara\w*|compare\w*|comparison|difer\w*|distint\w*|difference\w*|versus|vs)\b/.test(text)) return [query];
+  const named = [...new Set(names)].filter(name => {
+    const key = normalizeForMatch(name).replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+    return key && text.includes(' '+key+' ');
+  });
+  return named.length === 2 ? named : [query];
+}
+
+// Only an unqualified declaration naming a single public offer can
+// resolve a missed selection. The server still checks capabilities and tools.
+export function declaredChoice(message: string, names: string[]): boolean {
+  const parts = normalizeForMatch(message).split(/[.!]/).map(p=>p.trim()).filter(Boolean);
+  if (parts.length > 2 || (parts[1] && !/^prefiero (?:atencion |modalidad )?[\p{L}]+$/u.test(parts[1]))) return false;
+  const choice = /^(?:quiero elegir|elijo|i choose) (?:(?:el|la|the) )?(.+)$/.exec(parts[0] ?? '')?.[1];
+  return !!choice && names.filter(n=>normalizeForMatch(n)===choice).length===1;
+}
+
 function deriveAcceptedPreferenceAction(
   accepted: AcceptedInterpretation,
 ): { value: string | null } | null {
@@ -466,25 +487,30 @@ export function createConversationEngine(
         : 'disabled';
       if (policySnapshot.capabilities.queryKnowledge && accepted.knowledgeQuery) {
         try {
-          const knowledgeResult = await knowledgeService.searchKnowledge(tenantId, {
-            query: accepted.knowledgeQuery,
-            topK: 3,
-          });
-          if (knowledgeResult.status === 'found') {
-            knowledgeStatus = 'found';
-            for (const hit of knowledgeResult.hits) {
-              knowledgeHits.push({
-                documentId: hit.documentId,
-                revision: hit.revision,
-                title: hit.title,
-                content: hit.content,
-                score: hit.score,
-              });
+          const queries = knowledgeQueries(accepted.knowledgeQuery, context.inboundText,
+            [...offersForTurn.values()].map(offer=>offer.name));
+          const single = offersForTurn.size===1 ? [...offersForTurn.values()][0] : undefined;
+          const overview = /\b(?:en que consiste|que incluye|what does .+ include)\b/.test(normalizedMessage);
+          for (const query of queries) {
+            const topK = queries.length===1 ? 3 : 1;
+            let result = await knowledgeService.searchKnowledge(tenantId, {query,topK});
+            // One scoped retry only for a missing overview. No relaxed score,
+            // skip payment, discount and availability questions.
+            const target = queries.length===2 ? query :
+              overview && single && normalizedMessage.includes(normalizeForMatch(single.name)) ? single.name : null;
+            if (target && result.status==='not_found' && !accepted.intents.some(i=>
+              i==='payment_question' || i==='availability' || i==='discount')) {
+              const summary = (english ? 'Duration and formats of ' : 'Duración y modalidades de ') + target;
+              if (summary.length<=300) result = await knowledgeService.searchKnowledge(tenantId,{query:summary,topK});
             }
-          } else if (knowledgeResult.status === 'not_found') {
-            knowledgeStatus = 'not_found';
-          } else {
-            return failTurn(tenantId, context, 'knowledge_unavailable', true);
+            if (result.status === 'not_found') continue;
+            if (result.status !== 'found') return failTurn(tenantId, context, 'knowledge_unavailable', true);
+            knowledgeStatus = 'found';
+            for (const {documentId,revision,title,content,score} of result.hits) {
+              if (!knowledgeHits.some(hit=>hit.documentId===documentId && hit.content===content)) {
+                knowledgeHits.push({documentId,revision,title,content,score});
+              }
+            }
           }
         } catch {
           return failTurn(tenantId, context, 'knowledge_unavailable', true);
@@ -499,6 +525,11 @@ export function createConversationEngine(
           operation: fact.operation,
           previousValue: fact.previousValue,
         }));
+      if (!accepted.intents.includes('selection') && accepted.references.length===0 &&
+          accepted.intents.every(i=>['orientation','recommendation','preference','information'].includes(i)) &&
+          declaredChoice(context.inboundText,offers.map(o=>o.name))) {
+        accepted.intents = [...accepted.intents.filter(i=>i==='preference'), 'selection'];
+      }
       const acceptedSelectionOfferRef = deriveAcceptedSelectionOfferRef(accepted, offers, context.inboundText);
       if (accepted.intents.includes('selection') && !acceptedSelectionOfferRef) {
         return savePendingResponse(tenantId, context, english
@@ -695,7 +726,9 @@ export function createConversationEngine(
           tenantId,
           commercialAuthorization,
           (current) => {
-            let next = applyAcceptedFacts(current, accepted.facts);
+            const applied = turnActions.some(a=>a.actionType==='preference' && a.status==='applied');
+            const facts = applied ? accepted.facts : accepted.facts.filter(f=>f.kind!=='preference');
+            let next = applyAcceptedFacts(current, facts);
             if (resolvedCurrentRef) next = { ...next, currentItemRef: resolvedCurrentRef };
             return next;
           },

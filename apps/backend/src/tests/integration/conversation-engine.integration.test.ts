@@ -1526,6 +1526,11 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       ).toEqual([
         { actionType: 'preference', status: 'blocked', reasonCode: 'capability_disabled' },
       ]);
+      const thread = await getThread(first.conversationId);
+      const wm = parseWorkingMemory(await runtime.memory.getWorkingMemory({
+        threadId:thread.mastra_thread_id,resourceId:thread.mastra_resource_id,
+      }));
+      expect(wm.preferences.join(' ')).not.toMatch(/contra entrega/i);
     } finally {
       await setAssistant(TENANT_ALPHA, { canRecordPreferences: true });
     }
@@ -1536,11 +1541,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     const prior = await ingestAndProcess(runtime,TENANT_ALPHA,'¿Hay cupo el domingo por la mañana?',contact);
     if (prior.result.kind !== 'response_ready') throw Error('falta turno previo');
     await markAccepted(prior.result.messageId);
-    const evidence = ['Solo puedo ese día', 'otra opción que cueste menos'];
+    const evidence = ['', 'otra opción que cueste menos'];
     const semanticModel = new MastraLanguageModelV2Mock({
       provider:'gradia-test', modelId:'preference-evidence',
       doGenerate: async () => {
         const text = evidence.shift();
+        if (!text) return mockTextResult(JSON.stringify({intents:['availability','existing_service'],facts:[]}));
         return mockTextResult(JSON.stringify({intents:['preference'], facts:[
           {kind:'preference', operation:'add', evidence:text, value:text},
         ]}));
@@ -1587,12 +1593,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
-  it('A09 permite elegir una oferta por nombre y reserva el segundo paso para texto', async () => {
+  it.each(['selection','orientation','recommendation'])('A09 selección literal ante %s y segundo paso para texto', async intent => {
     const semanticModel = new MastraLanguageModelV2Mock({
       provider: 'gradia-test', modelId: 'selection',
       doGenerate: async () => mockTextResult(JSON.stringify({
-        intents: ['selection'], catalogQuery: 'Plan Básico', facts: [],
-        references: [{mention:'Plan Básico', resolution:'unknown', offerRef:null}],
+        intents: [intent], catalogQuery: 'Plan Básico', facts: [],
+        references: intent==='selection' ? [{mention:'Plan Básico', resolution:'unknown', offerRef:null}] : [],
         ambiguities: [], knowledgeQuery: null, safetySignal: 'none',
       })),
     });
@@ -1607,7 +1613,8 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     });
     const env = createTestRuntime(config, { semanticModel, commercialModel });
     try {
-      const turn = await ingestAndProcess(env, TENANT_ALPHA, 'Elijo el Plan Básico.', randomUUID());
+      const turn = await ingestAndProcess(env, TENANT_ALPHA,
+        intent==='selection' ? 'Elijo el Plan Básico.' : 'Quiero elegir el Plan Básico. Prefiero atención virtual.', randomUUID());
       expect(turn.result.kind).toBe('response_ready');
       expect(steps).toEqual([['setCommercialSelection'], []]);
       expect(await env.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId))

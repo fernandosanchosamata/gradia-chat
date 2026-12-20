@@ -10,7 +10,7 @@ const days = /\b(?:(?:lunes|martes|miércoles|miercoles|jueves|viernes|sábado|s
 
 function resolveDay(previousUserMessage: string): string | null {
   const matches = previousUserMessage.match(days) ?? [];
-  if (matches.length !== 1 || /\b(?:o|ni|or|excepto|except|menos)\b/.test(normalizeForMatch(previousUserMessage))) return null;
+  if (matches.length !== 1 || /\b(?:o|ni|or|no|not|excepto|except|menos)\b/.test(normalizeForMatch(previousUserMessage))) return null;
   return matches[0]!.toLowerCase();
 }
 
@@ -51,6 +51,18 @@ export function acceptTurnFacts(
       }
     }
     accepted.push({kind:fact.kind, value, operation:fact.operation, previousValue:fact.previousValue});
+  }
+  // A mixed turn can be classified solely as a question about availability.
+  // Only recover a standalone, explicit restriction with a unique antecedent.
+  const restriction = /^(?:solo puedo|solo tengo disponibilidad) (?:ese|aquel) dia[,.!;]*$|^i can only (?:come |attend )?that day[,.!;]*$/;
+  const first = clauses[0] ?? '';
+  if (restriction.test(first) && !accepted.some(f=>f.kind==='preference') &&
+      clauses.slice(1).every(c=>!c || c.startsWith('¿') || /^(?:is|was|can|does)\b.*\?$/.test(c))) {
+    const day = resolveDay(previousUserMessage);
+    if (day) accepted.push({
+      kind:'preference', operation:'add', previousValue:null,
+      value:(first.startsWith('i can') ? 'Only available on ' : 'Solo puedo el ') + day,
+    });
   }
   return accepted;
 }
