@@ -1,16 +1,22 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-20
-- **Agente / sesión:** Codex, BL-A09, versionado local y Golden 06.
+- **Agente / sesión:** Codex, BL-A09, correcciones locales tras Golden 06.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit relevante:** `main`, último técnico `c569106`. Base anterior `b902a22`. Horizonte 13 `0a03407`, instrucciones y escenarios `67ddc64`, motor y regresiones `fd95b29`, evidencia previa `6c146ee`.
-- **Estado del working tree:** trabajo y evidencia versionados localmente. Sin cambios pendientes previstos, push, despliegue ni WhatsApp real.
+- **Rama y último commit relevante:** `main` en `96642a4`, último técnico `c569106`. Seis commits locales por delante de `origin/main`.
+- **Estado del working tree:** cambios locales sin commit en motor, guarda, instrucciones, pruebas y documentación. Sin push ni despliegue.
+
+## Correcciones tras Golden 06 · Codex · 2026-12-20
+
+Se implementaron los seis puntos autorizados de BL-A09. [Evidencia y límites](../validation/BL-A09_LOCAL.md#correcciones-deterministas-tras-golden-06--2026-12-20) de GC06, GC45, GC27, L02 y L01. Instrucciones a09.v12. Pasaron 83 pruebas unitarias y de contrato, typecheck y build. Integración y seguridad pasaron 100 al repetir con una omitida de pago. A04 tuvo un fallo intermitente de recuperación documentado, sin cambios en ese módulo.
+
+Siguiente acción propuesta: validar los cinco diálogos afectados y sus continuaciones en Golden 07 con H13 y autorización específica de lote, alcance y tope. Usar registro y bloqueo nuevos. No se ejecutaron inferencias pagadas, WhatsApp ni staging en esta sesión.
 
 ## Golden 06 · Codex · 2026-12-20
 
 El responsable autorizó versionar y ejecutar Golden 06 con el tope propuesto de USD 0,10. [Informe y consumo](../validation/BL-A09_GOLDEN_06.md) y [transcripciones](../validation/BL-A09_GOLDEN_06_CONVERSACIONES.md). Pasaron 81 pruebas unitarias y de contrato, 96 de integración y seguridad y typecheck. Se omitió D05-paid. Golden 06 terminó con 8 alertas en 5 de 15 diálogos y falló la aserción global. Se conciliaron 118 llamadas, USD 0,029363420. Acumulado A09 USD 0,200577980 y embeddings USD 0,000814580. Lote cerrado, sin reutilización.
 
-Siguiente acción propuesta para A09: reproducir en local GC06 (catálogo parcial) y GC45 (puntuación en selección), después precios abreviados, referencias de L02 y posible falso positivo de L01. Sin autorización para más lotes. El estado de esta sección sustituye los pendientes históricos de versionado y Golden 06.
+Las correcciones locales posteriores están documentadas al inicio. Se conserva el resultado original de Golden 06.
 
 ## Correcciones de control · Codex · 2026-12-20
 

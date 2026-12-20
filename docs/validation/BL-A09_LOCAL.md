@@ -184,3 +184,21 @@ No se repitió NATURALIDAD ni se validó generación real con H13. El lote conve
 ## Golden 06 · 2026-12-20
 
 En la sesión posterior autorizada se ejecutó [Golden 06 con Horizonte 13](BL-A09_GOLDEN_06.md). Se registraron 41 respuestas, 2 bloqueos y 4 omisiones. La aserción global falló con ocho alertas. [Conversaciones completas](BL-A09_GOLDEN_06_CONVERSACIONES.md).
+
+## Correcciones deterministas tras Golden 06 · 2026-12-20
+
+BL-A09, RF-ENG-12, BF-22/23, RNF-QUA-01/02. Base local `96642a4`. Se reprodujeron cuatro pruebas fallidas antes de la corrección en `conversation-engine.integration.test.ts` y `conversation-engine.test.ts`. El conjunto usa Horizonte 13, PostgreSQL local y modelos semántico y comercial simulados. Los datos de interpretación reconstruyen los casos observados y no son una reproducción exacta de la inferencia del proveedor.
+
+| Caso | Cambio y verificación |
+|---|---|
+| GC06 | Para una comparación reconocida con consulta vacía, el motor busca por separado los dos términos en el catálogo del negocio. En un seguimiento directo puede usar la pregunta anterior del historial efectivo. Aumentar el límite a 20 falló con 21 ítems adicionales. La prueba definitiva comprueba las dos familias en ambos turnos con y sin esos ítems, las respuestas y la ausencia de acciones. |
+| GC45 | El motor recupera los separadores del nombre literal escrito por el usuario cuando el intérprete los pierde. Se comprueba la variante Senior guardada por la herramienta y la preferencia virtual en el mismo turno. |
+| GC27 y GC06 | La guarda reconoce abreviaturas tras nombrar la familia. Una tarifa compartida exige coincidencia de importe y moneda entre variantes. Se cubren nombres sin ancla, familias mezcladas, importes intercambiados, etiqueta desconocida, moneda incorrecta y variantes con tarifas distintas. |
+| L02 | La comparación informativa entre una familia y una referencia contextual verificada llega al modelo sin elegir variante. Cuando la rebaja está prohibida se puede rechazar una petición de descuento ambigua sin cotizar ni modificar el estado comercial. Se comprueban los contextos, los textos y las acciones en tres turnos. |
+| L01 | La respuesta histórica describe la conversación y su propósito. La comprobación anterior dependía de tres términos. Se conservaron esas pistas y se añadió la combinación de actividad y finalidad, con negativos sobre precio, duración y respuestas genéricas. La ejecución original sigue registrada como fallida. |
+
+El prompt protegido pasa a `a09.v12` y explica que las ofertas del turno son parciales. El alcance de la recuperación es acotado a comparaciones de dos términos reconocibles. La regla de abreviación admite etiquetas de una palabra que siguen al nombre del ítem. La calidad de generación y otras formulaciones quedan pendientes de validación real. No se ejecutaron Golden 07, pruebas pagadas, WhatsApp ni staging.
+
+Windows, Node 24.22.1, npm 11.19.1 y Vitest 5.1.2 en `apps/backend`. `npm.cmd test` pasó 83/83 pruebas unitarias y de contrato. `npm.cmd run typecheck` y `npm.cmd run build` terminaron correctamente. En `npm.cmd run test:integration` pasaron las regresiones de A09 en ambas ejecuciones. La primera terminó con 99 aprobadas, una fallida en A04 y una omitida. La segunda pasó 100 con D05-paid omitida, sin cambios de código entre ambas.
+
+**Incidencia intermitente de A04.** En `knowledge.integration.test.ts:287` la consulta por código antiguo encontró otro documento sintético. También ocurrió al aislar el caso con Vitest y `-t "cancela un trabajo obsoleto"`, esta vez con una semilla de envíos. Las comprobaciones de cancelación y revisión vigente pasaron. Como diagnóstico se comparó con Node y `embedDeterministicText` el fragmento semilla de envíos a domicilio frente a 1.000 códigos `inicial` seguidos del contador hexadecimal de 0 a 999 con diez dígitos. Seis superaron 0,15 de similitud, compatible con colisiones de la representación local. No se modificó A04. Conviene verificar por documento y revisión que no aparezca la versión obsoleta y separar esa garantía de la ausencia de cualquier coincidencia.
