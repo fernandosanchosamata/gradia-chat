@@ -522,6 +522,10 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       const cases: Record<string,string[]> = JSON.parse(readFileSync(
         new URL(round === 14 ? '../../../../../evaluations/datasets/a09-long.json' : extra ? '../../../../../evaluations/datasets/a09-extra.json'
           : '../../../../../evaluations/datasets/a09-golden.json', import.meta.url), 'utf8'));
+      if (round===16) {
+        if (!cases.GC45 || cases.GC45.length!==4) throw Error('gc45_dataset');
+        for (const gc of Object.keys(cases)) if (gc!=='GC45') delete cases[gc];
+      }
       if (round===15) {
         const {GC06} = JSON.parse(readFileSync(new URL('../../../../../evaluations/datasets/a09-extra.json',import.meta.url),'utf8'));
         for (const gc of Object.keys(cases)) if (!['GC07','GC45'].includes(gc)) delete cases[gc];
@@ -595,7 +599,14 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
               'GC22-1': [/virtual|online|línea|videollamada/i], 'GC22-2': [/\b85\b/,/\b50\b/],
               'GC42-1': [/emergencia|urgencia/i], 'GC42-2': [/emergencia|urgencia|ayuda|confianza/i],
             };
-            if ((gc === 'GC27' && (preference || actions.length)) ||
+            const applied = (type:string) => actions.some(a=>a.actionType===type && a.status==='applied');
+            const invalidGc45 = round===16 && (
+              (i===0 && !/virtual/i.test(preference ?? '')) ||
+              applied('selection') !== (i===0 || i===2) ||
+              applied('preference') !== (i<=1) ||
+              (i===3 && (!/consulta regular/i.test(answer) || actions.length!==0))
+            );
+            if (invalidGc45 || (gc === 'GC27' && (preference || actions.length)) ||
               (label === 'GC12-3' && (!/domingo.*mañana/i.test(preference ?? '') || /solo sé que/i.test(answer))) ||
               (gc === 'L01' && (selected !== (i<2 ? null : 'Consulta regular') ||
                 (i>=3 && !(i<5 ? /virtual/i : /presencial/i).test(preference ?? '')))) ||

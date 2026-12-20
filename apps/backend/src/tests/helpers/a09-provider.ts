@@ -13,7 +13,7 @@ export const realRag = process.env.A09_PAID === 'GOLDEN-05-USD2';
 const ledger = join(tmpdir(), realRag ? 'gradia-a09-golden-05.jsonl' : 'gradia-a09-golden-02.jsonl');
 export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(row) + '\n');
 export function openBatch(round: number) {
-  if (realRag ? ![12,13,14,15].includes(round) : process.env.A09_PAID !== 'GOLDEN-02-USD2' || ![1,2,3,4,5,6,7,8].includes(round)) throw Error('opt_in');
+  if (realRag ? ![12,13,14,15,16].includes(round) : process.env.A09_PAID !== 'GOLDEN-02-USD2' || ![1,2,3,4,5,6,7,8].includes(round)) throw Error('opt_in');
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw Error('missing_key');
   if (!existsSync(ledger)) writeFileSync(ledger, '', {flag:'wx',mode:0o600});
@@ -29,7 +29,7 @@ export function openBatch(round: number) {
   let reserved = (realRag ? 0.109957245 : 0.0161291) + confirmed.reduce((sum, row) => sum + row.cost, 0) + outstanding * 0.012;
   // Atomic lock for this round. The ledger and lock survive Vitest workers.
   writeFileSync(ledger + '.' + round + '.lock', '', {flag:'wx',mode:0o600});
-  logEval({start:round,verification:round===15, date:new Date(), prompt:realRag ? 'a09.v8' : round >= 7 ? 'a09.v6' : 'a09.v5'});
+  logEval({start:round,verification:round>=15, date:new Date(), prompt:realRag ? 'a09.v8' : round >= 7 ? 'a09.v6' : 'a09.v5'});
   const send = globalThis.fetch;
   let stopped = false;
   let label = '';
