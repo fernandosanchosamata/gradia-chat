@@ -156,3 +156,27 @@ La primera muestra excluye tres casos con alertas y GC32 por formato inválido. 
 - GC45-2 cambió únicamente la preferencia a presencial. GC45-3 cambió la selección a Consulta regular y conservó la preferencia. GC45-4, tras recrear servicios, informó Consulta regular, 85 PEN y presencial sin solicitar herramientas ni registrar acciones.
 - El juez puntuó 3/4/5/4/3 en naturalidad, claridad, continuidad, pertinencia y estilo. Esta muestra separada no modifica las medias de R12–14. No prueba estabilidad ni reinicio completo del proceso. Se indexaron cuatro documentos y no hubo búsquedas de conocimiento durante el diálogo. Canal simulado.
 - 15 llamadas conciliadas por USD 0,003037850. Total acumulado USD 0,145789795 de 2, incluidos USD 0,000054260 de embeddings. No se ejecutó Golden 06.
+
+### Naturalidad y estilo con LLM real · 2026-12-20
+
+[Evidencia y transcripciones](BL-A09_NATURALIDAD.md). El responsable autorizó abordar el punto 6 con LLM real. Se probó `a09.v10` con un tono más cálido, sin fórmulas mecánicas, sin repetir datos, con moneda y capitalización uniformes y la oferta junto al importe en la misma oración; también se suavizó la segunda respuesta protegida ante riesgo inminente (`engine.ts`) con prueba determinista.
+
+- `NATURALIDAD-01` abortó por un error del helper nuevo (faltó `judged`) tras GC07-1, con 7 llamadas y USD 0,000568920. Registro y bloqueo temporales se conservan sin reutilizar.
+- `NATURALIDAD-02` ejecutó los 11 diálogos sintéticos (43 turnos) con gate, ledger y bloqueo nuevos. 96 llamadas conciliadas, 115 304 tokens de entrada, 20 687 de salida, USD 0,024477605; registro cerrado y sin inferencias pendientes. 9 diálogos sin alertas y 9 dictámenes: naturalidad 3,22, claridad 4,78, continuidad 3,89, pertinencia 4,44 y estilo 3,33. Sigue por debajo del criterio de 4/5; las fórmulas del prompt se copiaron («Claro», «Sobre la Orientación vocacional»).
+- Alertas: GC22-1 pidió aclaración porque el intérprete devolvió una referencia `explicit` con `offerRef` sin resolver; GC22-2 y L02-1 fueron candidatos con precios correctos rechazados por `guard_ungrounded_price` al separar el nombre de la oferta del importe con punto y coma.
+- Acumulado A09 USD 0,171214560 de 2; embeddings USD 0,000442460 de 0,10; tope de naturalidad consumido USD 0,025046525 de 0,10 (saldo USD 0,074953475). `knowledge_te3small_v1` con 0 vectores, `knowledge_chunks` con 8 semilla, 0 tenants Horizonte y DML de `gradia_runtime` conservado.
+- Decisión del responsable (2026-12-20): revisó los diálogos y aceptó valores >3 para naturalidad y estilo en esta fase; la mejora de naturalidad/estilo queda diferida a una fase posterior. Las 3 alertas de control siguen pendientes como correcciones deterministas.
+- Pruebas finales del árbol actual sin variables pagadas: `npm test` 81/81; `npm run test:integration` 90 aprobadas y 1 omitida por diseño; `npm run typecheck` y `npm run build` correctos. Incluye la precedencia catálogo/documentos en `a09.v11` y el catálogo H13 de 19 ofertas.
+- Siguientes pasos: no publicar `a09.v10` como mejora; la mejora de estilo queda para una fase posterior. Corregir con regresiones deterministas la guarda de asociación de precios y la resolución de referencias explícitas con ID nulo, y solo con autorización específica ejecutar otro lote pagado con ledger/bloqueo nuevos. Sin commit ni despliegue.
+
+## Regresiones GC22 y L02 · 2026-12-20
+
+Se reprodujeron la aclaración de GC22-1 y el rechazo de precio en la prueba de guardas antes del cambio. Casos originales en [Naturalidad](BL-A09_NATURALIDAD.md#alertas-de-control). Alcance de BL-A09, RF-ENG-12 y RNF-QUA-01/02.
+
+- `engine.ts` permite continuar la consulta cuando hay una sola referencia explícita sin ID y el nombre público exacto aparece en la mención, la consulta al catálogo y el mensaje. Se conserva la aclaración ante ambigüedad o ID rechazado. La coincidencia por nombre no concede permiso para seleccionar.
+- `conversation-engine.integration.test.ts` cubre seis casos con PostgreSQL local y modelos semántico y comercial simulados. Usa Horizonte histórico para GC22-1, discrepancia de mensaje, palabra parcial e ID inválido. Horizonte 13 cubre una oferta única y una familia con variantes. Se comprueba la respuesta persistida y la ausencia de acciones comerciales.
+- `output-guard.ts` reconoce continuaciones acotadas de duración y entrega de resultados con una sola mención de precio y una oferta previa identificable. `conversation-engine.test.ts` incluye las respuestas originales de GC22-2 y L02-1 (85 y 135 PEN del catálogo histórico), otra redacción y rechazos por importe, moneda, varias ofertas, sujeto nuevo o segundo precio. Las continuaciones no reconocidas siguen requiriendo una asociación verificable.
+
+Validación final en `apps/backend` con Windows, Node 24.22.1, npm 11.19.1 y Vitest 5.1.2. `npm.cmd test` pasó 81/81 pruebas unitarias y de contrato. `npm.cmd run test:integration` pasó 96 de integración y seguridad con una omitida (D05-paid). `npm.cmd run typecheck` y `npm.cmd run build` finalizaron correctamente.
+
+No se repitió NATURALIDAD ni se validó generación real con H13. El lote conversacional nuevo requiere autorización específica.
