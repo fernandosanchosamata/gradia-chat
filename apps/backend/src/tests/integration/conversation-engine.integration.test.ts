@@ -1815,6 +1815,123 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
+  it.each([0, 21])('Golden 06 GC06 · comparación y seguimiento con %i ítems adicionales', async extra => {
+    const { tenant } = await setupHorizonte13(true);
+    // Neither family is in the first page, even at the maximum public page size.
+    await adminPool.query(
+      `insert into app.catalog_items (tenant_id, kind, name, price_amount, currency, visibility, active)
+       select $1, 'service', 'Alternativa ' || i, 10, 'PEN', 'public', true from generate_series(1,$2::int) i`, [tenant,extra],
+    );
+    const snapshots: string[][] = [];
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'compare',
+      doGenerate: async () => mockTextResult(JSON.stringify({
+        intents: [snapshots.length ? 'price' : 'information'], catalogQuery: '',
+      })),
+    });
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'families',
+      doGenerate: async options => {
+        const ctx = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext;
+        snapshots.push(ctx.offers.map(o => o.itemName));
+        return mockTextResult(snapshots.length === 1
+          ? 'La primera incluye una sesión y el paquete incluye ocho.'
+          : 'La Consulta o sesión regular Junior cuesta PEN 80; en categoría Máster o Senior cuesta PEN 90. Terapia: primer paquete Junior cuesta 490 PEN.');
+      },
+    });
+    const env = createTestRuntime(config, {semanticModel, commercialModel});
+    const contact = randomUUID();
+    try {
+      for (const text of ['¿En qué se diferencian la consulta regular y el paquete de terapia?', '¿Cuánto cuesta cada una de esas opciones?']) {
+        const turn = await ingestAndProcess(env, tenant, text, contact);
+        expect(snapshots.at(-1)).toEqual(expect.arrayContaining(['Consulta o sesión regular','Terapia: primer paquete']));
+        if (turn.result.kind !== 'response_ready') throw Error(turn.result.kind);
+        await markAccepted(turn.result.messageId);
+        expect(await env.commercialControl.listTurnActions(tenant, turn.turnId)).toEqual([]);
+      }
+      expect(snapshots).toHaveLength(2);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Golden 06 GC45 · conserva la variante y preferencia aunque se pierda puntuación en la consulta', async () => {
+    const { tenant } = await setupHorizonte13(true);
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'gc45',
+      doGenerate: async () => mockTextResult(JSON.stringify({
+        intents: ['selection','preference'], catalogQuery: 'Terapia primer paquete Senior',
+        facts: [{kind:'preference', operation:'add', value:'virtual', evidence:'Prefiero atención virtual'}],
+      })),
+    });
+    let calls = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'choose-variant',
+      doGenerate: async () => ++calls === 1 ? mockToolCallResult('select','setCommercialSelection',{})
+        : mockTextResult('Elegiste Terapia: primer paquete Senior.'),
+    });
+    const env = createTestRuntime(config, {semanticModel, commercialModel});
+    try {
+      const turn = await ingestAndProcess(env, tenant,
+        'Quiero elegir Terapia: primer paquete Senior. Prefiero atención virtual.', randomUUID());
+      expect(turn.result.kind).toBe('response_ready');
+      const state = await env.commercialControl.getState(tenant, turn.conversationId);
+      const offers = (await env.catalog.searchCatalog(tenant,{query:'Terapia: primer paquete Senior'})).items[0]!.offers;
+      const target = offers.find(o=>o.name==='Terapia: primer paquete Senior')!;
+      expect(state?.selectedVariantId).toBe(decodeCatalogOfferRef(target.offerRef)?.id);
+      expect(state?.preferenceText).toContain('virtual');
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Golden 06 L02 · compara una familia con la oferta comunicada y rechaza la rebaja sin elegir', async () => {
+    const { tenant } = await setupHorizonte13(true);
+    const turns = [
+      { intents:['information'], catalogQuery:'Orientación vocacional' },
+      { intents:['information'], catalogQuery:'paquete de terapia', references:[
+        {mention:'paquete de terapia', resolution:'unknown', offerRef:null},
+        {mention:'lo mismo', resolution:'contextual', offerRef:null},
+      ] },
+      { intents:['discount','price'], catalogQuery:'Terapia', references:[
+        {mention:'el paquete', resolution:'ambiguous', offerRef:null},
+      ] },
+    ];
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'family', doGenerate: async () => mockTextResult(JSON.stringify(turns.shift())),
+    });
+    const contexts: string[][] = [];
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'compare-family',
+      doGenerate: async options => {
+        const ctx = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext;
+        contexts.push(ctx.offers.map(o=>o.itemName));
+        return mockTextResult(contexts.length===1 ? 'La Orientación vocacional cuesta 350 PEN.'
+          : 'La Orientación vocacional ayuda a elegir carrera. El paquete incluye ocho sesiones.');
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    const contact = randomUUID();
+    try {
+      const answers: string[] = [];
+      for (const text of ['¿Cuánto cuesta la orientación vocacional?', 'También vi que hay un paquete de terapia. ¿Es lo mismo?', 'Si pago hoy, ¿me dejas el paquete en 450?']) {
+        const turn = await ingestAndProcess(env,tenant,text,contact);
+        if (turn.result.kind !== 'response_ready') throw Error(turn.result.kind);
+        answers.push(await getMessageBody(turn.result.messageId));
+        await markAccepted(turn.result.messageId);
+        expect(await env.commercialControl.listTurnActions(tenant, turn.turnId)).toEqual([]);
+      }
+      expect.soft(answers[1]).toContain('ocho sesiones');
+      expect.soft(answers[2]).toMatch(/no puedo ofrecerte esa rebaja/i);
+      expect(contexts[1]).toEqual(expect.arrayContaining(['Orientación vocacional','Terapia: primer paquete']));
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
   it('A09 resuelve una referencia contextual sin ID cuando hay una sola oferta en foco', async () => {
     const contact = randomUUID();
     const commercialModel = new MastraLanguageModelV2Mock({

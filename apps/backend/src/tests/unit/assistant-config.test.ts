@@ -148,7 +148,8 @@ describe('BL-A02 - instrucciones protegidas y políticas estructuradas', () => {
     });
     const instructions = buildAssistantInstructions(current);
     expect(instructions.protectedPromptVersion).toBe(PROTECTED_ASSISTANT_PROMPT_VERSION);
-    expect(instructions.protectedPromptVersion).toBe('a09.v11');
+    expect(instructions.protectedPromptVersion).toBe('a09.v12');
+    expect(instructions.basePrompt).toContain('Las ofertas del turno son resultados parciales');
     expect(instructions.basePrompt).toContain('mantén la calidez durante toda la conversación');
     expect(instructions.basePrompt).toContain('mantén la misma forma de moneda');
     expect(instructions.basePrompt).toContain('capitalización uniforme de los nombres de servicios');

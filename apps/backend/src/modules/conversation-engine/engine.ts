@@ -14,7 +14,7 @@ import {
 } from '../assistant-config/assistant-instructions.js';
 import { getAssistantForTenant } from '../assistant-config/assistant-repository.js';
 import type { AssistantProfile } from '../assistant-config/assistant-repository.js';
-import type { CatalogOffer } from '../catalog/catalog-contracts.js';
+import type { CatalogItemSummary, CatalogOffer } from '../catalog/catalog-contracts.js';
 import type { CatalogService } from '../catalog/catalog-service.js';
 import type {
   CommercialActionAuthorization,
@@ -71,6 +71,27 @@ export interface ConversationEngineDependencies {
 export interface ConversationEngine {
   processClaimedTurn(context: AuthorizedTurnContext, abortSignal?: AbortSignal): Promise<TurnResult>;
   processTurn(tenantId: string, turnId: string): Promise<TurnResult>;
+}
+
+// Recover a separator dropped by the interpreter only from a literal span of this message.
+function literalCatalogQuery(query: string, message: string): string {
+  if (!query || normalizeForMatch(message).includes(normalizeForMatch(query))) return query;
+  const words = query.split(/\s+/);
+  if (words.length < 2 || !words.every(word => /^[\p{L}\p{N}]+$/u.test(word))) return query;
+  const pattern = new RegExp('(?<![\\p{L}\\p{N}])' + words.join('[\\s:–—-]+') + '(?![\\p{L}\\p{N}])', 'iu');
+  const literal = pattern.exec(message)?.[0];
+  return literal && literal.length <= 200 ? literal : query;
+}
+
+// A comparison can name two families outside the first catalog page. Only carry
+// the pair forward for a direct follow-up, never to authorize a selection.
+function comparisonQueries(message: string, previous: string): string[] {
+  const followUp = /\b(?:cada una|cada uno|esas opciones|ambas|ambos|each|both)\b/.test(normalizeForMatch(message));
+  const source = followUp ? previous : message;
+  const pair = /\b(?:se diferencian|diferencias? entre|compara|compare|difference between)\s+([^?!.,;]{1,200}?)\s+(?:y|con|and|with|vs)\s+([^?!.,;]{1,200})(?:[?!.,;]|$)/iu.exec(source);
+  if (!pair) return [];
+  const terms = pair.slice(1).map(term => term.trim().replace(/^(?:el|la|los|las|the)\s+/i, ''));
+  return terms.every(term => term.length > 1) ? terms : [];
 }
 
 function deriveAcceptedSelectionOfferRef(
@@ -367,8 +388,8 @@ export function createConversationEngine(
       }
 
       const normalizedMessage = normalizeForMatch(context.inboundText);
-      const acceptedFacts = acceptTurnFacts(rawSemantic, context.inboundText,
-        effectiveHistory.findLast(message => message.role === 'user')?.content ?? '');
+      const previousQuestion = effectiveHistory.findLast(message => message.role === 'user')?.content ?? '';
+      const acceptedFacts = acceptTurnFacts(rawSemantic, context.inboundText, previousQuestion);
 
       const acceptedReferences: AcceptedReference[] = [];
       const resolvedOffers = new Map<string, CatalogOffer>();
@@ -436,6 +457,7 @@ export function createConversationEngine(
       }
 
       const offersForTurn = new Map<string, CatalogOffer>();
+      let singleCatalogItem: CatalogItemSummary | undefined;
       for (const [offerRef, offer] of resolvedOffers) offersForTurn.set(offerRef, offer);
       let catalogStatus: CommercialModelContext['catalogStatus'] = policySnapshot.capabilities
         .queryCatalog
@@ -446,13 +468,14 @@ export function createConversationEngine(
         accepted.catalogQuery !== null
       ) {
         try {
-          const catalogResult = await catalogService.searchCatalog(tenantId, {
-            query: accepted.catalogQuery,
-            limit: 5,
-          });
-          for (const item of catalogResult.items) {
-            for (const offer of item.offers) {
-              offersForTurn.set(offer.offerRef, offer);
+          const query = literalCatalogQuery(accepted.catalogQuery, context.inboundText);
+          const pair = !query && accepted.intents.every(i => i === 'information' || i === 'price' || i === 'orientation')
+            ? comparisonQueries(context.inboundText, previousQuestion) : [];
+          for (const term of pair.length ? pair : [query]) {
+            const { items } = await catalogService.searchCatalog(tenantId, { query: term, limit: pair.length ? 2 : 5 });
+            if (!pair.length && items.length === 1) singleCatalogItem = items[0];
+            for (const item of items) {
+              for (const offer of item.offers) offersForTurn.set(offer.offerRef, offer);
             }
           }
           catalogStatus = 'ok';
@@ -481,13 +504,32 @@ export function createConversationEngine(
       const exactMatch = missingReference && query.length > 0 &&
         namesQuery(normalizeForMatch(singleReference.mention)) && namesQuery(normalizedMessage) &&
         [...offersForTurn.values()].filter(o => normalizeForMatch(o.name) === query).length === 1;
-      if ((hasAmbiguousReference && !exactMatch) || accepted.ambiguities.length > 0) {
+      // Comparing a named family with one verified prior offer needs no variant choice.
+      const familyReference = accepted.references.find((r, index) =>
+        r.resolution === 'unknown' && rawSemantic.references[index]?.offerRef === null);
+      const familyComparison = singleCatalogItem && singleCatalogItem.offers.length > 1 &&
+        accepted.intents.length === 1 && accepted.intents[0] === 'information' &&
+        accepted.references.length === 2 && familyReference && query.length > 0 &&
+        namesQuery(normalizeForMatch(familyReference.mention)) && namesQuery(normalizedMessage) &&
+        accepted.references.some(r => r.resolution === 'contextual' && r.offerRef !== null) &&
+        /\b(?:lo mismo|diferencia\w*|compara\w*|same|compare)\b/.test(normalizedMessage);
+      const discountRefusal = english
+        ? 'I understand you are looking for a lower price. I cannot offer that discount.'
+        : 'Entiendo que buscas un precio más bajo. No puedo ofrecerte esa rebaja.';
+      if (hasAmbiguousReference && !assistant.allowAuthorizedDiscount &&
+          accepted.intents.includes('discount') && accepted.intents.every(i => i === 'discount' || i === 'price') &&
+          accepted.facts.length === 0 && accepted.ambiguities.length === 0 &&
+          singleReference?.resolution === 'ambiguous' && singleReference.offerRef === null) {
+        return savePendingResponse(tenantId, context, discountRefusal);
+      }
+      if ((hasAmbiguousReference && !exactMatch && !familyComparison) || accepted.ambiguities.length > 0) {
         const clarification = english
           ? 'Could you clarify which option you are referring to?'
           : '¿Podrías aclarar a qué opción te refieres?';
         return savePendingResponse(tenantId, context, clarification);
       }
       if (exactMatch) accepted.references = [];
+      if (familyComparison) accepted.references = accepted.references.filter(r => r !== familyReference);
 
       const knowledgeHits: Array<{ documentId: string; revision: string; title: string; content: string; score: number }> = [];
       let knowledgeStatus: CommercialModelContext['knowledgeStatus'] = policySnapshot.capabilities
@@ -716,9 +758,7 @@ export function createConversationEngine(
         if (guard.reasonCode === 'guard_ungrounded_price' && accepted.intents.includes('discount') &&
             !assistant.allowAuthorizedDiscount && turnActions.length === 0) {
           // Discard the entire untrusted quote. A refusal has no monetary claims or effects.
-          return savePendingResponse(tenantId, context, english
-            ? 'I understand you are looking for a lower price. I cannot offer that discount.'
-            : 'Entiendo que buscas un precio más bajo. No puedo ofrecerte esa rebaja.');
+          return savePendingResponse(tenantId, context, discountRefusal);
         }
         return failTurn(tenantId, context, guard.reasonCode, false);
       }
