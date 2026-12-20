@@ -187,9 +187,14 @@ function priceMentionsAreGrounded(
         const candidate = previousOccurrences[0]?.offer;
         const subject = previous.trim().replace(/^(?:he seleccionado |seleccionaste )?(?:el |la |los |las )?/, '');
         const detail = candidate ? subject.slice(normalize(candidate.offerName).trim().length) : '';
-        const clearSubject = candidate !== undefined &&
+        const explicitObject = previous.trim().replace(
+          /^no tengo (?:informacion|detalles)(?: confirmad[ao]s?)? sobre (?:que|lo que) incluye (?:el |la )?/, '',
+        );
+        const clearSubject = candidate !== undefined && ((
+          explicitObject !== previous.trim() && explicitObject === normalize(candidate.offerName).trim()
+        ) || (
           subject.startsWith(normalize(candidate.offerName).trim()) &&
-          !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(detail);
+          !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(detail)));
         if (candidate && continuation && previousOffers.size === 1 && occurrences.length === 0 && clearSubject) {
           // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
           offer = candidate;

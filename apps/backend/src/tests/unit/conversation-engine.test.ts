@@ -112,12 +112,15 @@ describe('BL-A05 - guardas de salida', () => {
   it('A09 valida precio anafórico solo con una oferta inequívoca y moneda vigente', () => {
     const only = { ...base, allowedPrices: [{ offerName: 'Paquete de terapia', currency: 'PEN', amount: 600 }] };
     for (const text of [
+      'No tengo información confirmada sobre qué incluye el paquete de terapia. Su precio es 600 PEN.',
       'El paquete de terapia incluye ocho sesiones. Su precio es S/ 600.',
       'El paquete de terapia incluye ocho sesiones. Cuesta 600 PEN.',
       'He seleccionado el paquete de terapia. El precio indicado es S/ 600.',
       'El precio del paquete es S/ 600.',
     ]) expect(guardCandidateResponse(text, only)).toEqual({ ok: true });
     for (const text of [
+      'No tengo detalles sobre qué incluye el paquete de terapia y la consulta. Su precio es 600 PEN.',
+      'No tengo información confirmada sobre qué incluye el paquete de terapia. Su precio es 85 PEN.',
       'La consulta y el paquete de terapia. Su precio es S/ 600.',
       'Paquete de terapia. Su precio es USD 600.',
       'Paquete de terapia. Su precio es S/ 450.',
