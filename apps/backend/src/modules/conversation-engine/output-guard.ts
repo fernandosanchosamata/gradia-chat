@@ -195,7 +195,17 @@ function priceMentionsAreGrounded(
         ) || (
           subject.startsWith(normalize(candidate.offerName).trim()) &&
           !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(detail)));
-        if (candidate && continuation && previousOffers.size === 1 && occurrences.length === 0 && clearSubject) {
+        // A duration or a description of the outcome can continue the same subject.
+        // Do not carry it through arbitrary text, another offer or a second price.
+        const duration = /^dura \d+ (?:minutos?|horas?) y (?:cuesta|vale|sale)\b/.test(segment.trim());
+        const outcome = /^(?:al final )?(?:te explican los resultados y )?recibes un (?:informe|resumen)(?: con [a-z]+(?: de [a-z]+)?)?,? por$/.test(prefix);
+        const continuedDetail = mentions.length === 1 && (duration || outcome);
+        const afterIntro = /^como [^,]+,\s+(?:el |la )?(.+)$/.exec(previous.trim())?.[1];
+        const introducedSubject = candidate && afterIntro &&
+          afterIntro.startsWith(normalize(candidate.offerName).trim() + ' ') &&
+          !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(afterIntro);
+        if (candidate && previousOffers.size === 1 && occurrences.length === 0 &&
+            ((continuation && clearSubject) || (continuedDetail && (clearSubject || introducedSubject)))) {
           // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
           offer = candidate;
         } else if (shortName) {

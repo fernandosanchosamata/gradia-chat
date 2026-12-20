@@ -149,6 +149,9 @@ describe('BL-A05 - guardas de salida', () => {
       'La Consulta regular dura 50 minutos y puede ser virtual o presencial; cuesta 85 PEN. El Paquete de terapia incluye ocho sesiones presenciales y cuesta 600 PEN.',
       'La *Consulta regular* cuesta 85 PEN; el _Paquete de terapia_ cuesta 600 PEN.',
       'La Consulta regular puede ser virtual. Cuesta 85 PEN.',
+      'La Consulta regular puede ser virtual por videollamada; dura 50 minutos y cuesta 85 PEN.',
+      'La Orientación vocacional incluye entrevistas; recibes un resumen con recomendaciones por S/ 135.',
+      'Como estás pensando qué carrera estudiar, la Orientación vocacional explora tus intereses y aptitudes mediante entrevistas y actividades; al final te explican los resultados y recibes un informe con opciones de estudio, por 135 PEN. La decisión final es tuya.',
     ]) expect(guardCandidateResponse(text, catalog).ok).toBe(true);
     expect(guardCandidateResponse(
       'El Plan Básico cuesta **PEN 49** y el Diseño Integral cuesta **USD 750**.', base,
@@ -156,6 +159,12 @@ describe('BL-A05 - guardas de salida', () => {
     for (const text of [
       'La **Consulta regular** cuesta **PEN 999**.',
       'La consulta regular dura 50 minutos; la consulta extendida cuesta 85 PEN.',
+      'La Consulta regular puede ser virtual; dura 50 minutos y cuesta 135 PEN.',
+      'La Consulta regular puede ser virtual; dura 50 minutos y cuesta 85 USD.',
+      'La Consulta regular y el Paquete de terapia; dura 50 minutos y cuesta 85 PEN.',
+      'La Consulta regular es virtual; otra modalidad dura 50 minutos y cuesta 85 PEN.',
+      'La Consulta regular es virtual; dura 50 minutos y cuesta 85 PEN y el extra cuesta 85 PEN.',
+      'La Orientación vocacional incluye entrevistas; al final recibes otro servicio por 135 PEN.',
       'La **consulta regular** puede ser virtual; la **consulta extendida** cuesta **85 PEN**.',
       'La Consulta regular cuesta 85 PEN; el Paquete de terapia cuesta 85 PEN.',
       'La Consulta regular cuesta **PEN 49** y el Paquete de terapia cuesta **85 PEN**.',

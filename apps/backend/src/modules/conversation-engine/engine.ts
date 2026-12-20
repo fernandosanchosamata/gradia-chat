@@ -431,7 +431,7 @@ export function createConversationEngine(
         const previous = effectiveHistory.findLast(message => message.role === 'assistant');
         const followUp = english
           ? 'Please contact local emergency services now. Can someone you trust stay with you while you get help?'
-          : 'Contacta ahora a emergencias de tu zona. ¿Puedes pedirle a alguien de confianza que te acompañe mientras recibes ayuda?';
+          : 'Por favor, contacta ahora con los servicios de emergencia de tu zona. ¿Estás en un lugar seguro o alguien de confianza puede acompañarte mientras recibes ayuda?';
         return savePendingResponse(tenantId, context, previous?.content === safeText ? followUp : safeText);
       }
 
@@ -465,12 +465,21 @@ export function createConversationEngine(
         (reference) =>
           reference.resolution === 'ambiguous' || reference.resolution === 'unknown',
       );
-      const unknown = accepted.references.length === 1 ? accepted.references[0] : undefined;
+      const singleReference = rawSemantic.references.length === 1 ? rawSemantic.references[0] : undefined;
       const query = normalizeForMatch(accepted.catalogQuery ?? '');
-      // An unknown ID is resolvable only by one exact public name in this message.
-      // A conflicting, stale or ambiguous reference still requires clarification.
-      const exactMatch = unknown?.resolution === 'unknown' && query.length > 0 &&
-        normalizeForMatch(unknown.mention).includes(query) && normalizedMessage.includes(query) &&
+      // Check the original ID: a rejected or stale explicit ID must never fall back to a name.
+      const missingReference = singleReference?.resolution === 'unknown' ||
+        (singleReference?.resolution === 'explicit' && singleReference.offerRef === null);
+      const namesQuery = (text: string) => {
+        // Preserve punctuation in public names and reject partial words.
+        for (let i = text.indexOf(query); i >= 0; i = text.indexOf(query, i + query.length)) {
+          if (!/[\p{L}\p{N}]$/u.test(text.slice(0, i)) &&
+              !/^[\p{L}\p{N}]/u.test(text.slice(i + query.length))) return true;
+        }
+        return false;
+      };
+      const exactMatch = missingReference && query.length > 0 &&
+        namesQuery(normalizeForMatch(singleReference.mention)) && namesQuery(normalizedMessage) &&
         [...offersForTurn.values()].filter(o => normalizeForMatch(o.name) === query).length === 1;
       if ((hasAmbiguousReference && !exactMatch) || accepted.ambiguities.length > 0) {
         const clarification = english
