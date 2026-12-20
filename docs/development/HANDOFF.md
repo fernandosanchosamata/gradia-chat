@@ -1,11 +1,28 @@
 # Handoff de desarrollo — gradIA chat
 
-- **Actualizado:** 2026-12-19
-- **Agente / sesión:** Codex — BL-A08, integración real de D-03 en staging (VAL-07).
-- **Etapa / BL actual:** BL-A08 `En curso`. Tasks y Scheduler activos en staging con entrada sintética y salida simulada.
-- **Rama y último commit relevante:** `main`, D-03 en `42b6772` (ejecución), `35eec01` (Google/OIDC) y `7513cba` (integración de staging).
-- **Estado del working tree:** desarrollo D-03 versionado por propósito. El responsable autorizó publicación, prueba de recuperación y concurrencia acotada, revisión de A08 e inicio de A09.
-- **Estado del trabajo:** BL-A01 `Aceptado`; D-01 aprobada como M2 e implementada/corregida en A05 (`readOnly:true`); BL-A02/A03/A04 `Pendiente de validación`; BL-A05/BL-A06 `Pendiente de validación` (staging `v10`; faltan revisión, LLM real y Evals); BL-A07 `Pendiente de validación` (backend `v10` y frontend Pages A07 desplegados; falta E2E navegador); BL-A08 `En curso` (recepción durable Zernio en staging `v10`, ejecutor, Send Gate y recuperación con Google verificados en staging, pendientes carga, aislamiento y E2E real); BL-A09 no iniciado
+- **Actualizado:** 2026-12-20
+- **Agente / sesión:** Codex, revisión local de BL-A09 tras el relevo de OpenCode.
+- **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
+- **Rama y último commit relevante:** `main` y `origin/main` en `4c465c1`. Publicados D-03 por propósito (`42b6772`, `35eec01`, `7513cba`, `9adc558`), correcciones de historial (`403f9b4`) y deduplicación (`f6aa2e8`) y evidencia (`4c465c1`).
+- **Estado del working tree:** cambios de A09 locales sin commit: motor, instrucciones, pruebas, datasets, runner, configuración de scripts e informes de validación. Sin cambios en staging ni despliegue. El responsable indicó continuar los seis puntos de la revisión dentro del tope acumulado de USD 2. Prueba manual real aplazada.
+
+## Revisión A09 (2026-12-20)
+
+Verificados registros de consumo y cuatro informes reproducibles sin inferencia. Corregida la atribución del precio de una oferta activa a una opción no autorizada tras punto y coma. Las 27 respuestas guardadas de R7/R8 superan la guarda actual en revisión offline. [Evidencia y límites](../validation/BL-A09_LOCAL.md). Cambios locales sin commit. Sin despliegue ni gasto adicional.
+
+## Continuación A09 (2026-12-19)
+
+- **Objetivo:** corregir autorización de selección, ejecución de tools/pasos, falsos positivos de precios, instrucciones/naturalidad; repetir las cinco Golden y ampliar cobertura con GC06/GC22/GC25/GC32.
+- **Completado verificable:** selección limitada a la oferta elegida con tool vinculada por servidor y segundo paso reservado a texto; resolución de referencia contextual con oferta única en foco; guardas con limpieza de marcadores de énfasis, continuidad tras `;` y sujeto previo único sin relajar oferta–importe–moneda; prompt `a09.v6` en texto plano. Pruebas deterministas: `npm test` 67/67, `npm run test:integration` 85/85, `npm run test:a09` 1/1, `npm run typecheck` y `npm run build` correctos.
+- **Evidencia pagada y límites:** [Golden 02](../validation/BL-A09_GOLDEN_02.md) rondas 1–5 (79 intentados, 76 respuestas, 3 fallos, 6 omitidos; USD 0,045157640), [extra](../validation/BL-A09_GOLDEN_EXTRA.md) R6 con fallo de guarda en GC06-1 y R8 10/10 sin fallos, y [Golden 03](../validation/BL-A09_GOLDEN_03.md) R7 17/17 sin fallos. Detalle, dictámenes y correcciones en [BL-A09_LOCAL.md](../validation/BL-A09_LOCAL.md). Acumulado Golden 01+02/extra/03: USD 0,082291580 de tope USD 2; 327 llamadas. Sin llamadas pendientes ni programadas. Los informes se generaron offline; no se repitieron llamadas para reportes.
+- **Pendientes/riesgos:** A09 sigue `En curso` y no cierra puerta A. Persisten debilidades de naturalidad/continuidad (p. ej. GC12-3 malinterpreta «Solo puedo ese día»; respuestas escuetas o repetitivas; GC27-3 guardó una preferencia desde una pregunta). AI-05 solo tiene evidencia parcial; AI-01–06 sin cierre integral; D-05 y E2E remoto siguen pendientes. No se modificó staging, laboratorio, WhatsApp real ni datos reales.
+
+## Resultado Golden 01 (2026-12-19)
+
+- **A09 Golden 01 ejecutado.** El responsable autorizó este lote con tope USD 2 y Golden del laboratorio como fuente oficial. [Resultados y límites](../validation/BL-A09_LOCAL.md) y [diálogos por turno](../validation/BL-A09_GOLDEN_01.md). 15 hilos, 40 turnos intentados, 34 respuestas, seis fallos y 11 omitidos. 73 llamadas GPT-6 Luna y dos juicios Haiku 5.5. USD 0,0161291 según OpenRouter. R1 con 14 aclaraciones genéricas. R2 y R3 con instrucciones de búsqueda ajustadas. Selección sin consentimiento en consultas, agotamiento de pasos de herramientas, precios correctos bloqueados y respuesta de crisis repetida. No cerrar A09. Regresión local 64/64 unitarias y contrato, 81/81 integración y seguridad. Sin cambios en staging ni en el laboratorio.
+
+- **A08.** [Prueba y revisión](../operations/STAGING_A08.md). Staging v12, `gradia-chat-backend-00017-duy` al 100 %. Caída del proceso de prueba tras reclamar el trabajo, recuperación automática, cuatro turnos con una respuesta simulada cada uno y ocho trabajos completados. Máximo observado de tres conexiones runtime en 107 muestras. Se corrigieron paginación numérica y eventos distintos para un mismo mensaje. Verificación final de health y GET webhook 200, dos rutas internas con token inválido 403 y cuatro barridos consecutivos sin fallos. Canal y asistente de prueba desactivados. Tasks y Scheduler siguen activos con posibles cargos. Faltan carga sostenida, presupuesto medido, validación remota de escritor vencido, decisión de aislamiento nativo y E2E real de canal.
+- **A09.** [Caso Horizonte](../validation/BL-A09_LOCAL.md). Siete turnos locales, datos sintéticos inspirados en Senses, Mastra y PgVector reales con modelos y embeddings deterministas. `npm run test:a09` pasó con diálogo inspeccionado. `npm test` 64/64 y `npm run test:integration` 81/81. `npm run typecheck` correcto en backend y frontend. La regresión Horizonte no usa inferencia pagada ni WhatsApp real. El cambio de redacción del modelo determinista solo existe en local.
 
 ## D-03 desplegada en staging (2026-12-19)
 
@@ -39,7 +56,7 @@ El responsable autorizó publicar los cambios existentes y explorar localmente l
 
 Objetivo cumplido en local desde webhook firmado sintético hasta respuesta persistida, despacho simulado y conciliación. Ver [evidencia y límites](../validation/BL-A08_LOCAL.md). El módulo `application/channel-worker.ts` se compila por separado y ejecuta un trabajo por llamada, sin activar envíos en el servidor HTTP. Se probaron dos instancias, recuperación de lease, timeout sin reenvío, referencias de ofertas aceptadas y barrera de desactivación.
 
-El responsable aplazó la prueba manual con Zernio o herramienta de desarrollo hasta después de las Evals. Esperar su indicación para iniciar A09, preparar el dataset sintético inspirado en Senses y evaluar conversaciones de varios turnos. No se creó una API de prueba ni se usaron proveedores de pago.
+El responsable aplazó la prueba manual con Zernio o herramienta de desarrollo hasta después de las Evals. Posteriormente se autorizó iniciar A09 con un dataset sintético inspirado en Senses. No se creó una API de prueba ni se usaron proveedores de pago.
 
 ## Acceso A07 (2026-12-19)
 
@@ -98,10 +115,11 @@ Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabas
 
 ## Siguiente acción concreta
 
-Siguiente paso de VAL-07/08. Versionar los cambios de v10 cuando se autorice. Planificar prueba de reinicio y carga acotada con seguimiento de conexiones y costos. Mantener abiertas VAL-02/07/08. No cambiar esquema, roles, infraestructura ni staging sin autorización. A09 espera indicación explícita del responsable. El E2E remoto aplazado impide aceptar A08 y cerrar la puerta A aunque se puedan preparar las pruebas de A09 cuando se autoricen.
+Priorizar GC27-3 (comparación sin mutación) y GC12-3 (preferencia explícita con día resuelto). Revisar con el responsable la naturalidad y continuidad de Golden 03 y extra. No repetir automáticamente los lotes Golden 01, 02, extra ni 03 consumidos. A09 no cierra puerta A; mantener abiertas VAL-02/07/08 y pendientes de A08 (carga, aislamiento, E2E remoto). Cualquier commit, despliegue, nueva prueba pagada o cambio de alcance requiere autorización específica.
 
 ## Referencias y autorizaciones
 
 - Referencia técnica Zernio (solo lectura, sin modificar): `D:\git\ai\02_clients\sensespsicologos\senses-agente-ia` (`src/channels/zernio.ts`, `src/index.ts`, `docs/tutorial-deploy-bot.md`, `docs/traslado-numero-zernio-20261206.md`).
-- `docs/product/MVP_BACKLOG.md` BL-A07/BL-A08; `docs/design/IMPLEMENTATION_PLAN.md` A07–A08; `docs/operations/STAGING_A01.md`; `docs/decisions/D-01-historial-efectivo-m2.md`; `docs/validation/TECHNICAL_REVIEW.md`.
+- `docs/product/MVP_BACKLOG.md` BL-A07/BL-A08/BL-A09; `docs/design/IMPLEMENTATION_PLAN.md` A07–A09; `docs/operations/STAGING_A01.md`; `docs/decisions/D-01-historial-efectivo-m2.md`; `docs/validation/TECHNICAL_REVIEW.md`; `docs/validation/BL-A09_LOCAL.md`, `BL-A09_GOLDEN_01.md`, `BL-A09_GOLDEN_02.md`, `BL-A09_GOLDEN_EXTRA.md`, `BL-A09_GOLDEN_03.md`.
+- **Autorización de la continuación A09 (2026-12-19):** el responsable indicó proceder con los seis puntos de la recomendación (autorización de selección, tools/pasos, guardas de precios, instrucciones/naturalidad, repetición de Golden y ampliación GC06/GC22/GC25/GC32), manteniendo el tope acumulado de USD 2 y sin commit, despliegue, staging, datos reales ni WhatsApp real. Fuente oficial de escenarios: `GOLDEN_CONVERSATIONS.md` del laboratorio en solo lectura.
 - **Autorización de la sesión anterior (2026-12-18):** el responsable autorizó desplegar BL-A07 en staging, iniciar BL-A08 con la referencia Zernio, commit/push de esta primera fase, aplicar la migración 08 en staging y desplegar la imagen. **No** se autorizó configurar secretos/mensajes reales Zernio, implementar aún Cloud Tasks/Scheduler, LLM/Evals pagadas, datos reales, GitHub Actions, BL-A09, producción ni modificar la referencia.

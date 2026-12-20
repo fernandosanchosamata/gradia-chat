@@ -162,6 +162,8 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 
 ### BL-A09 — Calidad conversacional y diagnóstico inicial (transversal)
 
+**Estado:** En curso (2026-12-20). [Golden 01/02/extra/03](../validation/BL-A09_LOCAL.md) con LLM real y embeddings deterministas. Golden 01: 40 turnos intentados, 34 respuestas, 6 fallos y 11 omitidos. Golden 02 (rondas 1–5): 79 intentados, 76 respuestas, 3 fallos y 6 omitidos, con correcciones de selección, tools, guardas e instrucciones. Extra R6: 8 intentados, 7 respuestas, 1 fallo de guarda y 2 omitidos. Verificación Golden 03 R7 (17/17) y extra R8 (10/10) sin fallos ni selecciones indebidas; USD 0,08229158 acumulados de tope USD 2. Revisión offline de 27 respuestas tras corregir la atribución de precios entre cláusulas. Pendientes preferencia en GC27-3, resolución del día en GC12-3 y naturalidad. Pendiente completar AI-01 a AI-06, revisión humana y cierre de la puerta A. Sin commit ni despliegue.
+
 **Depende de:** BL-A01 para comenzar; BL-A02 a BL-A08 para el cierre.  
 **Resultado:** evidencia de que la conversación funciona con calidad suficiente para avanzar, no solo que responde.
 
@@ -399,7 +401,7 @@ Para cada entregable:
 | BL-A06 | Control Plane básico | P0 | A01, A02, A03, A05 | Pendiente de validación |
 | BL-A07 | Historial y bandeja mínima | P0 | A01, A05, A06 | Pendiente de validación |
 | BL-A08 | WhatsApp textual | P0 | A01, A05, A06, A07 | En curso |
-| BL-A09 | Calidad y diagnóstico | P0 | A01 para iniciar; A02–A08 para cierre | Pendiente |
+| BL-A09 | Calidad y diagnóstico | P0 | A01 para iniciar; A02–A08 para cierre | En curso |
 | BL-B01 | Control humano y envío manual | P1 | Puerta A | Pendiente |
 | BL-B02 | Tickets y derivación | P1 | B01, A06 | Pendiente |
 | BL-B03 | Imágenes privadas | P1 | A07, A08 | Pendiente |
