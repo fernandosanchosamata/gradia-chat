@@ -1,10 +1,23 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-20
-- **Agente / sesión:** Codex, A09 memoria, tono v7 y prueba real D-05.
+- **Agente / sesión:** Codex, BL-A09 Golden 05 con LLM y RAG reales.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit relevante:** `main`. Base A09 publicada en cinco commits de propósito hasta `776d373`. Memoria `edb9acb`, tono `962bc19`, adaptador `3991d42` y prueba local D-05 `711829f`. Base remota anterior A08 `4c465c1`.
-- **Estado del working tree:** código, pruebas y evidencia versionados por propósito. Publicación autorizada. Sin despliegue, cambios en staging ni WhatsApp real.
+- **Rama y último commit relevante:** `main` en `b87b0a5`. Base A09 publicada en cinco commits de propósito hasta `776d373`. Memoria `edb9acb`, tono `962bc19`, adaptador `3991d42` y prueba local D-05 `711829f`. Base remota anterior A08 `4c465c1`.
+- **Estado del working tree:** Golden 04 y 05 locales sin commit ni push. Sin despliegue, cambios en staging ni WhatsApp real.
+
+## Golden 05 · 2026-12-20
+
+- Autorizadas las cinco recomendaciones. Evaluación local con a09.v8, Mastra, OpenRouter y PgVector. [R12–14](../validation/BL-A09_GOLDEN_05.md) con 39 respuestas, un rechazo y tres omisiones. [R15](../validation/BL-A09_GOLDEN_05_CHECK.md) con 11 respuestas, GC07 y GC06 correctos, GC45 con dos alertas. Se corrigieron la restricción declarada de GC12, la consulta de dos ofertas, una asociación de precio y el control de videollamada. La selección literal ajustada tras R15 solo se validó con regresiones deterministas. Ver [análisis](../validation/BL-A09_LOCAL.md).
+- [AI-01 a AI-06](../validation/BL-A09_AI_01_06.md). El responsable valoró favorablemente GC12-3 y GC32-1 y confirmó media mínima 4/5 por dimensión y revisión de notas ≤2. R12–14 naturalidad 3,43 y estilo 3,14 en siete dictámenes válidos. GC32 tuvo dictamen dividido. A09 continúa en curso.
+- USD 0,032794700 en 152 llamadas, USD 0,142751945 acumulados de 2. Lote terminado, sin inferencias pendientes. Índice D-05 y tenants sintéticos Horizonte vacíos tras la prueba. Sin WhatsApp real, despliegue ni cambios del laboratorio.
+- Pruebas locales `npm test` 76/76, `npm run test:integration` 88 aprobadas y una omitida por diseño. Lectura de selección y preferencia desde proceso Node independiente, prueba de vigencia completa de un mismo documento. `npm run typecheck` y `npm run build` correctos y siete informes reproducibles offline.
+
+## Golden 04 · 2026-12-20
+
+- Lote autorizado por el responsable, ejecutado una vez en local. [Informe por turno](../validation/BL-A09_GOLDEN_04.md) y [análisis](../validation/BL-A09_LOCAL.md). Cuatro documentos sintéticos y catálogo Horizonte. Canal simulado. Verificados cero vectores en el índice D-05 y cero tenants Centro Horizonte tras la limpieza.
+- 43/43 respuestas. R9 falló controles en GC07-2 (sinónimo válido) y GC12-3 (restricción sin persistir). R10 y R11 pasaron, incluidos dos diálogos originales de ocho turnos. Revisar la recuperación parcial de GC06 y naturalidad de GC32. Nueve dictámenes. 126 llamadas, USD 0,027650365 adicionales y USD 0,109957245 acumulados de USD 2. Ninguna llamada pendiente ni programada.
+- `npm test` 73/73, `npm run test:integration` 86 aprobadas y una omitida por diseño, `npm run typecheck` y `npm run build` correctos. Los cuatro informes históricos se reproducen offline. La evidencia pagada es independiente de la suite determinista.
 
 ## Memoria, instrucciones y embeddings reales (2026-12-20)
 
@@ -121,7 +134,7 @@ Entorno local: Node `v24.22.1`, npm `11.19.1`, PostgreSQL local `17.12`, Supabas
 
 ## Siguiente acción concreta
 
-Proponer Golden 04 con generación real y RAG real juntos, mismos nueve escenarios, preguntas inéditas de recuperación, correcciones y revisión humana. Confirmar su lote y presupuesto antes de llamadas nuevas. Mantener abiertas AI-01–06 y las verificaciones de A08. Para staging hacen falta un plan de reindexación y reversión y autorización del despliegue. Para datos reales falta revisar privacidad y condiciones del proveedor.
+Comprobar la elección inicial de GC45 con el último cambio, contrastar las repeticiones de L01 y revisar la rúbrica de estilo antes de otro lote autorizado. Mantener abiertas AI-01–06 y las verificaciones de A08. Para staging hacen falta un plan de reindexación y reversión y autorización del despliegue. Para datos reales falta revisar privacidad y condiciones del proveedor.
 
 ## Referencias y autorizaciones
 
