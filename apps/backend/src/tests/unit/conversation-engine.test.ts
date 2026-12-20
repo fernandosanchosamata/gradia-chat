@@ -173,6 +173,32 @@ describe('BL-A05 - guardas de salida', () => {
     ]) expect(guardCandidateResponse(text, catalog)).toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
   });
 
+  it('Golden 06 GC27 y GC06 · acota abreviaturas a la familia y verifica cada variante', () => {
+    const variants = (itemName: string, prices: number[]) =>
+      ['Junior', 'Senior', 'Máster'].map((label, i) => ({
+        itemName, offerName: itemName + ' ' + label, amount: prices[i]!, currency: 'PEN',
+      }));
+    const therapy = variants('Terapia: primer paquete', [490,600,640]);
+    const regular = variants('Consulta o sesión regular', [80,90,90]);
+    const context = { ...base, allowedPrices: [...therapy, ...regular] };
+    for (const text of [
+      'El paquete Terapia: primer paquete Junior cuesta 490 PEN, el Máster 640 PEN y el Senior 600 PEN.',
+      'La Consulta o sesión regular Junior cuesta PEN 80; en categoría Máster o Senior cuesta PEN 90.',
+    ]) expect(guardCandidateResponse(text, context), text).toEqual({ok:true});
+    for (const text of [
+      'El Senior cuesta 600 PEN.',
+      'Terapia: primer paquete Junior cuesta 490 PEN, el Máster 600 PEN y el Senior 640 PEN.',
+      'Terapia: primer paquete Junior cuesta 490 PEN, el Máster 490 PEN.',
+      'Terapia: primer paquete Junior cuesta 490 PEN, el Premium 490 PEN.',
+      'Terapia: primer paquete Junior cuesta 490 PEN, el Senior 90 PEN.',
+      'Terapia: primer paquete Junior cuesta 490 PEN, el Senior 600 USD.',
+      'Terapia: primer paquete Junior cuesta 490 PEN; en categoría Máster o Senior cuesta PEN 600.',
+      'Consulta o sesión regular Junior cuesta PEN 80; en categoría Junior o Senior cuesta PEN 90.',
+      'Consulta o sesión regular Junior y Terapia: primer paquete Junior; el Senior cuesta 90 PEN.',
+      'Consulta o sesión regular Junior cuesta 80 PEN. Otra oferta. El Senior cuesta 90 PEN.',
+    ]) expect(guardCandidateResponse(text, context), text).toEqual({ok:false,reasonCode:'guard_ungrounded_price'});
+  });
+
   it('permite precios oficiales autorizados y bloquea importes sin evidencia', () => {
     expect(guardCandidateResponse('El Plan Básico cuesta PEN 49.', base)).toEqual({ ok: true });
     expect(guardCandidateResponse('El Diseño Integral cuesta USD 750.', base)).toEqual({ ok: true });

@@ -1,5 +1,6 @@
 export interface AllowedPriceOffer {
   offerName: string;
+  itemName?: string;
   currency: string;
   amount: number;
 }
@@ -150,6 +151,23 @@ function extractPriceMentions(text: string): PriceMention[] {
   return mentions;
 }
 
+// A shortened variant is only meaningful within one explicitly named family.
+// Never infer the variant from its price, even when that price is unique.
+function abbreviatedVariant(
+  prefix: string, anchors: OfferOccurrence[], uniqueNames: Map<string, AllowedPriceOffer>,
+): AllowedPriceOffer | undefined {
+  const family = anchors[0]?.offer.itemName;
+  if (!family || !anchors.every(a => a.offer.itemName === family)) return;
+  const labels = prefix.trim().replace(/^(?:,\s*|y\s+)/, '')
+    .replace(/^(?:el |la |en categoria |en la categoria )/, '').split(/\s+(?:o|y)\s+/);
+  if (labels.length > 2 || labels.some(label=>!label || !/^[\p{L}\p{N}-]+$/u.test(label))) return;
+  const variants = labels.map(label => uniqueNames.get(normalize(family).trim() + ' ' + label));
+  const first = variants[0];
+  if (!first || !variants.every(v =>
+    v?.itemName === family && v.currency === first.currency && v.amount === first.amount)) return;
+  return first;
+}
+
 function priceMentionsAreGrounded(
   normalizedText: string,
   allowedPrices: readonly AllowedPriceOffer[],
@@ -169,7 +187,8 @@ function priceMentionsAreGrounded(
     const mentions = extractPriceMentions(segment);
     if (mentions.length === 0) continue;
     const occurrences = findOfferOccurrences(segment, uniqueNames);
-    for (const mention of mentions) {
+    for (const [position, mention] of mentions.entries()) {
+      const lastPrice = mentions[position - 1];
       const preceding = occurrences
         .filter((occurrence) => occurrence.end <= mention.start)
         .sort((left, right) => right.end - left.end)[0];
@@ -177,6 +196,13 @@ function priceMentionsAreGrounded(
         .filter((occurrence) => occurrence.start >= mention.end)
         .sort((left, right) => left.start - right.start)[0];
       let offer = (preceding ?? following)?.offer;
+      if (lastPrice && preceding && preceding.end <= lastPrice.start && preceding.offer.itemName &&
+          preceding.offer.itemName !== preceding.offer.offerName) {
+        // A second amount after a variant must have its own verifiable subject.
+        offer = abbreviatedVariant(segment.slice(lastPrice.end, mention.start),
+          occurrences.filter(o => o.end <= lastPrice.start), uniqueNames);
+        if (!offer) return false;
+      }
       if (!offer) {
         const previous = segments[index - 1] ?? '';
         const previousOccurrences = findOfferOccurrences(previous, uniqueNames);
@@ -208,6 +234,9 @@ function priceMentionsAreGrounded(
             ((continuation && clearSubject) || (continuedDetail && (clearSubject || introducedSubject)))) {
           // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
           offer = candidate;
+        } else if (candidate && occurrences.length === 0 && mentions.length === 1 &&
+                   extractPriceMentions(previous).length === 1 && /^(?:en (?:la )?categoria |el |la )/.test(prefix)) {
+          offer = abbreviatedVariant(prefix, previousOccurrences, uniqueNames);
         } else if (shortName) {
           const named = [...uniqueNames.entries()].filter(([name]) => name === shortName || name.startsWith(shortName + ' '));
           if (named.length === 1) offer = named[0]![1];

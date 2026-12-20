@@ -691,7 +691,7 @@ export function createConversationEngine(
             if (offer.priceAmount === null) return [];
             const amount = Number(offer.priceAmount);
             if (!Number.isFinite(amount)) return [];
-            return [{ offerName: offer.name, currency: offer.currency, amount }];
+            return [{ offerName: offer.name, itemName: offer.itemName, currency: offer.currency, amount }];
           })
         : [];
       const internalValues = [
