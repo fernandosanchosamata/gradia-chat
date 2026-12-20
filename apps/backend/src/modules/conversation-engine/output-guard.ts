@@ -46,7 +46,9 @@ function normalize(value: string): string {
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+    .toLowerCase()
+    // Markdown/WhatsApp emphasis markers must not hide prices or split offer names.
+    .replace(/[*_~`]+/g, '');
 }
 
 const PRICE_PATTERN =
@@ -108,6 +110,27 @@ function splitSegments(text: string): string[] {
   return segments;
 }
 
+function findOfferOccurrences(
+  segment: string,
+  uniqueNames: Map<string, AllowedPriceOffer>,
+): OfferOccurrence[] {
+  const occurrences: OfferOccurrence[] = [];
+  for (const [name, offer] of uniqueNames) {
+    let from = 0;
+    while (from < segment.length) {
+      const localIndex = segment.indexOf(name, from);
+      if (localIndex < 0) break;
+      occurrences.push({
+        offer,
+        start: localIndex,
+        end: localIndex + name.length,
+      });
+      from = localIndex + name.length;
+    }
+  }
+  return occurrences;
+}
+
 function extractPriceMentions(text: string): PriceMention[] {
   const mentions: PriceMention[] = [];
   for (const match of text.matchAll(PRICE_PATTERN)) {
@@ -141,23 +164,11 @@ function priceMentionsAreGrounded(
   }
   for (const name of ambiguousNames) uniqueNames.delete(name);
 
-  for (const segment of splitSegments(normalizedText)) {
+  const segments = splitSegments(normalizedText);
+  for (const [index, segment] of segments.entries()) {
     const mentions = extractPriceMentions(segment);
     if (mentions.length === 0) continue;
-    const occurrences: OfferOccurrence[] = [];
-    for (const [name, offer] of uniqueNames) {
-      let from = 0;
-      while (from < segment.length) {
-        const localIndex = segment.indexOf(name, from);
-        if (localIndex < 0) break;
-        occurrences.push({
-          offer,
-          start: localIndex,
-          end: localIndex + name.length,
-        });
-        from = localIndex + name.length;
-      }
-    }
+    const occurrences = findOfferOccurrences(segment, uniqueNames);
     for (const mention of mentions) {
       const preceding = occurrences
         .filter((occurrence) => occurrence.end <= mention.start)
@@ -165,12 +176,33 @@ function priceMentionsAreGrounded(
       const following = occurrences
         .filter((occurrence) => occurrence.start >= mention.end)
         .sort((left, right) => left.start - right.start)[0];
-      const matched = preceding ?? following;
-      if (!matched) return false;
-      if (Math.abs(matched.offer.amount - mention.amount) >= 0.0001) return false;
+      let offer = (preceding ?? following)?.offer;
+      if (!offer) {
+        const previous = segments[index - 1] ?? '';
+        const previousOccurrences = findOfferOccurrences(previous, uniqueNames);
+        const previousOffers = new Set(previousOccurrences.map((occurrence) => occurrence.offer.offerName));
+        const prefix = segment.slice(0, mention.start).trim();
+        const continuation = /^(?:(?:su precio|el precio indicado|el precio|su costo) es|cuesta|vale)\s*(?:s\/\.?|pen|usd|\$)?\s*\d/.test(segment.trim());
+        const shortName = /^el precio (?:del|de la) ([a-z]{4,}) es$/.exec(prefix)?.[1];
+        const candidate = previousOccurrences[0]?.offer;
+        const subject = previous.trim().replace(/^(?:he seleccionado |seleccionaste )?(?:el |la |los |las )?/, '');
+        const detail = candidate ? subject.slice(normalize(candidate.offerName).trim().length) : '';
+        const clearSubject = candidate !== undefined &&
+          subject.startsWith(normalize(candidate.offerName).trim()) &&
+          !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(detail);
+        if (candidate && continuation && previousOffers.size === 1 && occurrences.length === 0 && clearSubject) {
+          // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
+          offer = candidate;
+        } else if (shortName) {
+          const named = [...uniqueNames.entries()].filter(([name]) => name === shortName || name.startsWith(shortName + ' '));
+          if (named.length === 1) offer = named[0]![1];
+        }
+      }
+      if (!offer) return false;
+      if (Math.abs(offer.amount - mention.amount) >= 0.0001) return false;
       if (
         !mention.currency ||
-        normalizeCurrency(matched.offer.currency) !== mention.currency
+        normalizeCurrency(offer.currency) !== mention.currency
       ) {
         return false;
       }

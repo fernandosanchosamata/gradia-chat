@@ -115,7 +115,10 @@ export function toCommercialOfferContext(
     itemName: offer.itemName,
     description: offer.description,
     currency: offer.currency,
-    priceAmount: priceAllowed ? offer.priceAmount : null,
+    // PostgreSQL numeric(14,4) includes padding that can look like a thousands separator.
+    priceAmount: priceAllowed && offer.priceAmount !== null
+      ? offer.priceAmount.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+      : null,
     commercialConditions: offer.commercialConditions,
   };
 }

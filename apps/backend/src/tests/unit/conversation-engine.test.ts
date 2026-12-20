@@ -6,6 +6,7 @@ import {
   parseWorkingMemory,
   workingMemorySchema,
 } from '../../modules/conversation-engine/working-memory.js';
+import { toCommercialOfferContext } from '../../modules/conversation-engine/agent-context.js';
 import { guardCandidateResponse } from '../../modules/conversation-engine/output-guard.js';
 import { semanticTurnSchema } from '../../modules/conversation-engine/semantic-schema.js';
 
@@ -93,6 +94,72 @@ describe('BL-A05 - guardas de salida', () => {
     ],
     internalValues: ['11111111-1111-4111-8111-111111111111', 'offer-ref-interno'],
   };
+
+  it('A09 quita solo el relleno decimal en la vista del modelo y respeta la política de precios', () => {
+    for (const [source, shown] of [
+      ['0.0000','0'], ['135.0000','135'], ['10.1010','10.101'], ['10.1001','10.1001'], [null,null],
+    ] as const) {
+      const offer = {
+        name: 'Plan', itemName: 'Plan', kind: 'service' as const, priceAmount: source,
+        offerRef: 'ref', description: '', commercialConditions: '', currency: 'PEN', updatedAt: '',
+      };
+      expect(toCommercialOfferContext(offer, true).priceAmount).toBe(shown);
+      expect(toCommercialOfferContext(offer, false).priceAmount).toBeNull();
+      expect(offer.priceAmount).toBe(source);
+    }
+  });
+
+  it('A09 valida precio anafórico solo con una oferta inequívoca y moneda vigente', () => {
+    const only = { ...base, allowedPrices: [{ offerName: 'Paquete de terapia', currency: 'PEN', amount: 600 }] };
+    for (const text of [
+      'El paquete de terapia incluye ocho sesiones. Su precio es S/ 600.',
+      'El paquete de terapia incluye ocho sesiones. Cuesta 600 PEN.',
+      'He seleccionado el paquete de terapia. El precio indicado es S/ 600.',
+      'El precio del paquete es S/ 600.',
+    ]) expect(guardCandidateResponse(text, only)).toEqual({ ok: true });
+    for (const text of [
+      'La consulta y el paquete de terapia. Su precio es S/ 600.',
+      'Paquete de terapia. Su precio es USD 600.',
+      'Paquete de terapia. Su precio es S/ 450.',
+      'Paquete de terapia. Otra oferta. Su precio es PEN 600.',
+      'Paquete de terapia. La consulta cuesta S/ 600.',
+      'El precio del paquete premium es S/ 600.',
+      'El precio del paquete es S/ 600 y el extra cuesta S/ 600.',
+      'El precio del paquete es S/ 6000.',
+    ]) expect(guardCandidateResponse(text, only).ok).toBe(false);
+    expect(guardCandidateResponse('El precio del paquete es S/ 600.', {
+      ...only, allowedPrices: [...only.allowedPrices, {offerName:'Paquete básico', currency:'PEN', amount:450}],
+    }).ok).toBe(false);
+  });
+
+  it('A09 acepta precios correctos con énfasis, punto y coma o sujeto en la cláusula previa', () => {
+    const catalog = {
+      ...base,
+      allowedPrices: [
+        { offerName: 'Consulta regular', currency: 'PEN', amount: 85 },
+        { offerName: 'Orientación vocacional', currency: 'PEN', amount: 135 },
+        { offerName: 'Paquete de terapia', currency: 'PEN', amount: 600 },
+      ],
+    };
+    for (const text of [
+      'La **Consulta regular** dura 50 minutos y puede ser virtual o presencial; cuesta **85 PEN**. El **Paquete de terapia** incluye ocho sesiones presenciales y cuesta **600 PEN**.',
+      'La Consulta regular dura 50 minutos y puede ser virtual o presencial; cuesta 85 PEN. El Paquete de terapia incluye ocho sesiones presenciales y cuesta 600 PEN.',
+      'La *Consulta regular* cuesta 85 PEN; el _Paquete de terapia_ cuesta 600 PEN.',
+      'La Consulta regular puede ser virtual. Cuesta 85 PEN.',
+    ]) expect(guardCandidateResponse(text, catalog).ok).toBe(true);
+    expect(guardCandidateResponse(
+      'El Plan Básico cuesta **PEN 49** y el Diseño Integral cuesta **USD 750**.', base,
+    ).ok).toBe(true);
+    for (const text of [
+      'La **Consulta regular** cuesta **PEN 999**.',
+      'La consulta regular dura 50 minutos; la consulta extendida cuesta 85 PEN.',
+      'La **consulta regular** puede ser virtual; la **consulta extendida** cuesta **85 PEN**.',
+      'La Consulta regular cuesta 85 PEN; el Paquete de terapia cuesta 85 PEN.',
+      'La Consulta regular cuesta **PEN 49** y el Paquete de terapia cuesta **85 PEN**.',
+      'La Consulta regular y el Paquete de terapia cuestan 85 PEN y 600 PEN.',
+      'La Consulta regular y el Paquete de terapia. Cuesta 85 PEN.',
+    ]) expect(guardCandidateResponse(text, catalog)).toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
+  });
 
   it('permite precios oficiales autorizados y bloquea importes sin evidencia', () => {
     expect(guardCandidateResponse('El Plan Básico cuesta PEN 49.', base)).toEqual({ ok: true });
