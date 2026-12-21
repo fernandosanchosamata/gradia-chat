@@ -1,10 +1,72 @@
 # Handoff de desarrollo — gradIA chat
 
-- **Actualizado:** 2026-12-20
-- **Agente / sesión:** Codex, BL-A09, correcciones locales tras Golden 06.
+- **Actualizado:** 2026-12-21
+- **Agente / sesión:** Codex (evaluación independiente) y agente de desarrollo OpenCode (Fase 1 local), BL-A09.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit relevante:** `main` en `96642a4`, último técnico `c569106`. Seis commits locales por delante de `origin/main`.
-- **Estado del working tree:** cambios locales sin commit en motor, guarda, instrucciones, pruebas y documentación. Sin push ni despliegue.
+- **Rama y último commit relevante:** `main` y `origin/main` en `99b31dc`, verificado con Git. Publicados los seis commits hasta Golden 06 y las correcciones de precios `8dcbc14`, catálogo y referencias `e49cdab`, L01 `145f664` y documentación `99b31dc`.
+- **Estado del working tree:** se conservaron el arnés y la evidencia de Golden 07, motor, guarda, pruebas y documentación previos sin commit. La sesión de Fase 1 añadió cambios de código y pruebas sin commit; se actualizaron este archivo, el backlog y la evidencia local. Sin commit, push ni despliegue.
+
+## Fase 2A · is_default autorizado e implementado · 2026-12-21
+
+Codex · BL-A09 en curso · `main` en `99b31dc`. Se conserva el árbol previo y la entrega sin commit. [Evidencia 2A actualizada](../validation/BL-A09_FASE_2A_LOCAL.md). El responsable autorizó la marca y migración local. Aplicada solo 20261221000001, sin pendientes. Preferencia limitada a variantes elegibles con igual denominación comercial y referencia revalidada al confirmar. Pasaron 119 unitarias, 108 de integración (D05-paid omitida), typecheck y build. Pendiente de validación. Sin cambios remotos ni datos reales. Siguiente paso propuesto: Fase 2B previa autorización. Los pendientes de autorización de is_default de las entradas anteriores quedan resueltos.
+
+## Fase 2A · Codex · 2026-12-21
+
+BL-A09 en curso. Rama `main` sobre `99b31dc`, árbol previo y cambios actuales sin commit. [Evidencia 2A](../validation/BL-A09_FASE_2A_LOCAL.md). Base v14 y aclaración por opciones públicas sin cambiar la elección. Pasaron 119 unitarias, 107 de integración (D05-paid omitida), tipos y build. Pendiente autorización de modelo de datos (AGENTS.md §8) para preferencia explícita entre variantes elegibles. Siguiente paso tras aprobación: implementar unicidad por tenant e ítem y validar la confirmación ante cambios. Sin migraciones, despliegue ni Evals pagadas.
+
+## Fase 1 correctiva · Codex · 2026-12-21
+
+BL-A09 en curso, corrección local pendiente de validación. Rama `main`, base `99b31dc`, árbol previo conservado con cambios sin commit. [Evidencia vigente §6](../validation/BL-A09_FASE_1_LOCAL.md). Se corrigieron los seis casos de WP3 y se reforzó A para consultas directas sin llamadas adicionales. Pasaron 119 unitarias, 105 de integración (D05-paid omitida), tipos y build. La cobertura de duración es parcial. Un bloqueo puede dejar el turno sin salida. Siguiente paso propuesto: revisar las correcciones y avanzar con D-P2 en Fase 2A previa autorización. Sin push, despliegue, segundo LLM ni Golden 08.
+
+## Acuerdos posteriores con el responsable · 2026-12-21
+
+Codex · BL-A09 en curso · `main` sobre `99b31dc`. [Acuerdos vigentes D-P2 a D-P5](BL-A09_DECISIONES_PRODUCTO.md) sustituyen los pendientes históricos citados abajo. D-P4-1 definida como A reforzada. Revisados contrato semántico y contexto de guarda. Próximo paso propuesto: corregir WP3 y medir cobertura con las fuentes actuales sin llamadas adicionales. Segundo LLM selectivo solo como mejora futura condicionada. Cambios documentales sin commit sobre el árbol previo. Sin pruebas de ejecución ni Evals en esta actualización.
+
+## Fase 1 local implementada · 2026-12-21
+
+- **Autorización y evidencia:** el responsable autorizó la [propuesta de Fase 1](BL-A09_FASE_1_PROPUESTA.md). Evidencia, cambios y límites en [BL-A09_FASE_1_LOCAL.md](../validation/BL-A09_FASE_1_LOCAL.md). Sin Evals pagadas, staging, WhatsApp, datos reales, commit, push ni despliegue.
+- **Completado local:** WP0 retiró de publicación la táctica implícita de mínimo conservando la guarda de precios y las pruebas adaptadas al comportamiento conservador; WP1 versiona `a09.v13`, limpia la base protegida de ejemplos de Senses y transporta datos en bloque de menor autoridad con inbound único, alias locales y sin IDs persistentes ni inyección de WM nativa en el prompt; WP2 oculta descripción de variante interna, deriva términos protegidos por tenant y centraliza la guarda común; WP3 hace data-driven la moneda, bloquea algunos formatos de moneda no listada y algunas promesas de descuento/disponibilidad; WP4 añade evidencia unitaria/integrada de dos perfiles sintéticos. El experimento de composición mínima quedó documentado sin integración en producción.
+
+**Revisión posterior de Codex · 2026-12-21 · BL-A09 en curso.** [Evidencia §4](../validation/BL-A09_FASE_1_LOCAL.md). WP3 sigue abierto por seis casos aceptados indebidamente en la guarda aislada. Se reprodujeron 89/89 unitarias y 10/10 por columna con textos preescritos. Priorizar regresiones y corrección de WP3 antes de P5 y Golden 08. Solo documentación, sin commit ni Evals pagadas.
+- **Pruebas:** `npm test` 17 archivos, 89 pruebas aprobadas; `npm run test:integration` 9 archivos aprobados y 1 omitido, 105 aprobadas y 1 omitida por diseño; `npm run typecheck` y `npm run build` correctos; script `scripts/check/a09-fase-1-guard-comparison.ts` reproducible (10 casos, coincidencias 10/10 guarda y 10/10 composición+guarda sobre el conjunto elegido). Sin llamadas externas.
+- **Pendientes/decisiones:** presentación pública de Senses (D-P2-1), unidad de selección con variantes indistinguibles (D-P2-2), descripción pública/privada definitiva (D-P2-3), política de rebaja y campo (D-P3-1/D-P3-2), decisión sobre composición vs contrato (D-P4-1), matriz P5 completa con dos negocios (T01–T17) y Golden 08. Golden 08 sigue no recomendado.
+- **Siguiente acción:** revisar [BL-A09_FASE_1_LOCAL.md](../validation/BL-A09_FASE_1_LOCAL.md) y decidir D-P2-1/D-P2-2/D-P2-3 final, D-P3-1/D-P3-2, D-P4-1 y D-P5-1; después autorizar la matriz P5 o la Fase 2 comercial.
+
+## Segunda evaluación independiente · 2026-12-20
+
+- **Informe entregado:** [Dictamen técnico independiente](../validation/BL-A09_DICTAMEN_INDEPENDIENTE.md) y [propuesta concreta de Fase 1](BL-A09_FASE_1_PROPUESTA.md). Solo análisis y documentación; sin implementación, Evals pagadas, commit, push ni despliegue.
+- **Alcance y verificación:** `main` en `99b31dc` más árbol local compartido; los siete hashes de código de la guía coinciden. Pasaron 4 archivos unitarios (28 pruebas). Se reprodujo el transporte con un Mock de Mastra y una sonda aislada de la guarda; no se ejecutaron suite completa, integración, base de datos, staging, canal real ni proveedor real.
+- **Dictamen resumido:** P1 aceptar con ajustes (transporte mínimo, sin IDs persistentes y base protegida sin ejemplos de Senses); P2 aceptar como prioridad bloqueante con decisiones de producto pendientes; P3 rechazar la publicación de la táctica implícita de mínimo y exigir campo cerrado explícito solo si se aprueba; P4 aceptar dirección pero evidencia insuficiente para adoptar un contrato estructurado nuevo, con brecha confirmada de moneda en la guarda; P5 aceptar con subconjunto crítico y sin ocultar la brecha de moneda. **Golden 08 no se recomienda todavía.**
+- **Decisiones pendientes:** D-P2-1/D-P2-2 (presentación pública y unidad de selección), D-P3-1/D-P3-2 (estrategia de rebaja y campo), D-P1-1 (transporte y versión de prompt), D-P4-1 (composición vs contrato) y D-P5-1 (perfiles/criterios). No hay aprobación de implementación ni de evaluación pagada.
+- **Fase 1 propuesta:** [BL-A09_FASE_1_PROPUESTA.md](BL-A09_FASE_1_PROPUESTA.md). Paquetes WP0–WP4, congelación de mínimo implícito, contexto/prompt, proyección pública y términos protegidos, guarda común/data-driven y evidencia mínima de dos perfiles. Autorizada y ejecutada en local el 2026-12-21; ver [evidencia](BL-A09_FASE_1_LOCAL.md).
+
+## Próxima acción · Segunda evaluación de Configuration First y Multitenant by Design
+
+El responsable solicitó únicamente analizar y documentar. BL-A09 sigue en curso. Revisar primero la [guía de evaluación independiente](../validation/BL-A09_REVISION_MULTITENANT.md) y contrastar el diagnóstico con las [propuestas P1–P5](BL-A09_CONFIGURATION_FIRST.md). El segundo agente debe trabajar con el árbol compartido o una copia saneada de los cambios locales. Un clon de `99b31dc` no incluye esta entrega ni las correcciones posteriores a Golden 07.
+
+El servidor ya compone instrucciones por negocio. Quedan en revisión la autoridad de los datos en ambos agentes, la protección de categorías, la política de mínimo, la verificación de afirmaciones comerciales y la evidencia con dos negocios. Ninguna propuesta se considera aprobada. La revisión independiente se entregó en [BL-A09_DICTAMEN_INDEPENDIENTE.md](../validation/BL-A09_DICTAMEN_INDEPENDIENTE.md); la siguiente acción es la decisión del responsable sobre las preguntas de producto y el alcance autorizado.
+
+Evidencia local de esta sesión: 28 pruebas unitarias aprobadas en cuatro archivos. Ensayo de composición con Mastra y modelo simulado, más inspección de H13 y prueba aislada de guarda. La guía incluye entorno, comandos, límites y 17 escenarios propuestos sin ejecutar. Sin cambios de código o datos, integración, suite completa, Evals pagadas, canal real ni pruebas remotas. No se delegó la segunda evaluación.
+
+## Revisión de visibilidad y políticas · 2026-12-20
+
+El responsable confirmó que Junior, Senior y Máster son denominaciones internas de Senses. Conflicto con RF-CAT-05, RF-ENG-09, BF-09 y RNF-QUA-06. En el catálogo sintético H13 las 16 variantes están marcadas como públicas y 15 incluyen esas categorías en `publicLabel` y `description`. H13V-1 exige las tres en la respuesta. L02-5 y L02-6 de [Golden 07](../validation/BL-A09_GOLDEN_07_CONVERSACIONES.md#l02-5) muestran la exposición. Los resultados previos no validan la confidencialidad de estas categorías.
+
+Prueba aislada de `guardCandidateResponse` con Node y tsx sobre H13. La guarda aceptó una cotización con la etiqueta pública y una mención sin precio con solo referencias sintéticas en `internalValues`. Al proporcionar los nombres como valores protegidos rechazó la misma mención. La proyección actual conserva la descripción de la variante. Sin prueba de canal, suite completa ni Evals nuevas. Solo revisión y documentación, sin cambios funcionales, commit ni push.
+
+Antes de Golden 08 se propone definir cómo mostrar y distinguir las opciones de Senses sin revelar categorías, corregir datos y criterios de H13, verificar el control de salida por negocio y contrastar con otro negocio donde esas etiquetas sean públicas. RNF-MNT-03 exige comprobar la adaptación sin modificar el núcleo. El mínimo automático ante rebajas pendiente de commit es una política global condicionada por permisos generales. Revisar su activación por negocio antes de publicar.
+
+## Correcciones locales tras Golden 07 · Codex · 2026-12-20
+
+Se corrigieron GC06-1, L01-1 y L02-7. Ante una petición explícita de rebaja en un servicio con variantes, se comunica el mínimo autorizado del mismo servicio sin mencionar la categoría ni cambiar la selección. [Origen de L02, alcance y pruebas](../validation/BL-A09_LOCAL.md#correcciones-locales-de-golden-07--2026-12-20). Pasaron 83 pruebas unitarias y de contrato, 104 de integración y seguridad, typecheck y build. D05-paid omitida. Sin consumo adicional.
+
+La propuesta histórica de Golden 08 queda supeditada a la revisión indicada al inicio. El lote no se ha autorizado ni ejecutado.
+
+## Golden 07 · Codex · 2026-12-20
+
+El responsable autorizó los cinco diálogos de Golden 07 con tope USD 0,05 y la publicación del trabajo ya resuelto. [Resultado y diagnóstico](../validation/BL-A09_GOLDEN_07.md) y [transcripciones](../validation/BL-A09_GOLDEN_07_CONVERSACIONES.md). Pasaron seis regresiones locales y typecheck. La aserción pagada falló con tres alertas. GC45 y GC27 completos sin alertas. Se conciliaron 76 llamadas por USD 0,019228800, sin pendientes. Acumulado A09 USD 0,219806780, incluidos USD 0,001183860 de embeddings. Lote cerrado. No se repitió la suite completa ni se usó WhatsApp.
+
+GC06-2 y GC06-3 quedaron sin verificar en este lote. Las correcciones posteriores están registradas al inicio.
 
 ## Correcciones tras Golden 06 · Codex · 2026-12-20
 
