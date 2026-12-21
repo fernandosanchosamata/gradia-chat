@@ -1,13 +1,23 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Traspaso para Golden 08 R4.
+- **Agente / sesión:** OpenCode · BL-A09 · retoma, verificación local y preparación de Golden 08 R4.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en 08f55d7. Traspaso documental en commit separado.
+- **Rama y base:** `main` en `f28eff6` al iniciar; preparación local de R4 en `0b0a580`; cierre documental en commit separado.
+- **Estado del working tree:** limpio en `f28eff6` al inicio; solo se modificaron pruebas de evaluación/preparación R4 y documentación. Sin despliegue, Evals pagadas, migraciones ni datos reales.
+
+## Retoma verificada y preparación local de Golden 08 R4 · 2026-12-21
+
+- **Verificado contra Git y pruebas:** rama `main` limpia en `f28eff6`; commits de GC27 `c7f51a6` y GC45 `567eac6` presentes; prompt `a09.v18`; `npm test` 20 archivos y 161 pruebas al iniciar; `npm run typecheck` correcto; pruebas focalizadas GC45/GC45P/retry/Golden 08 local 8/8. Después de añadir la preparación R4 y la prueba de acciones: `npm test` **20 archivos, 166 pruebas aprobadas**, `npm run test:integration` **9 archivos aprobados y 1 omitido; 144 aprobadas y 1 omitida**, `npm run typecheck` y `npm run build` correctos. Sin llamadas al proveedor.
+- **Acciones comerciales:** revisada la idempotencia por `effect_key`/turno, rollback y reintento retryable. Añadida prueba `Golden 08 R4 · fallo posterior a selección y preferencia no duplica efectos al reintentar`: preferencia y selección aplicadas, fallo de guarda no retryable, `stateRevision=2`, sin salida; reejecución controlada del turno reproduce sin mutar y genera una sola respuesta. Riesgos registrados: fallo no retryable no se reintenta automáticamente; `commercial_state` persiste aunque WM/contexto del modelo no se actualicen antes del fallo; acciones en transacciones separadas. No se modificó el motor ni el flujo.
+- **Cobertura y paradas:** analizadas las condiciones actuales del ejecutor; se documenta propuesta separada de aceptación bloqueante R4 y modalidad diagnóstica con lote/registro propios y paradas de sistema, sin cambiar las reglas aprobadas. Ver [estrategia y verificación](BL-A09_GOLDEN_08_R4_ESTRATEGIA.md).
+- **R4 preparado localmente (`0b0a580`):** añadido `GOLDEN-08-R4` al proveedor (prompt `a09.v18`, prior `0.251075280`, embeddings `0.002286060`, cap 3), selector R4 en el ejecutor y pruebas offline de autorización, versión, credencial y 147 turnos. Registro/bloqueo de R4 ausentes; no se abrió el proveedor.
+- **Presupuesto verificado desde registros temporales:** acumulado A09 **USD 0,251075280**; embeddings **USD 0,002286060**; saldo global bajo tope USD 2: **USD 1,748924720**; sublímite embeddings: **USD 0,097713940**. La referencia de USD 3 por Golden excede el saldo global; se requiere autorización específica de gasto y decisión sobre el límite global antes de ejecutar R4.
+- **Siguiente acción:** revisar la estrategia diagnóstica y autorizar (o no) R4 con tope/identificador nuevos; no ejecutar Golden 09 ni desplegar. Mantener GC27/GC45 aprobados cualitativamente por el responsable sin reabrir su redacción. Se registra deuda residual de configuración/idioma en patrones españoles/PEN (`discount-response.ts`, `output-guard.ts`, `engine.ts`), sin añadir reglas nuevas de Senses al núcleo.
 
 ## Próximo agente · Golden 08 R4 · 2026-12-21
 
-**Leer primero la [guía de R4](BL-A09_GOLDEN_08_R4_TRASPASO.md).** La siguiente tarea es comprobar localmente GC45 y el riesgo de repetir efectos tras una respuesta fallida, y preparar R4 en español. El responsable aceptó cualitativamente GC27 y el candidato de GC45. R3 sigue incompleta. R4 aún no está implementada ni autorizada para gasto. No reutilizar intentos previos. Las secciones siguientes son históricas.
+**Leer primero la [guía de R4](BL-A09_GOLDEN_08_R4_TRASPASO.md).** La siguiente tarea es comprobar localmente GC45 y el riesgo de repetir efectos tras una respuesta fallida, y preparar R4 en español. El responsable aceptó cualitativamente GC27 y el candidato de GC45. R3 sigue incompleta. R4 está preparada localmente en `0b0a580` y sigue **sin autorización de gasto**. No reutilizar intentos previos. Las secciones siguientes son históricas.
 
 Comprobación documental sobre 08f55d7 con Node y tsx. Se contrastaron las condiciones de parada del ejecutor, los tres registros sintéticos y los guiones. Se alcanzaron 22 de 147 posiciones distintas. Saldo global USD 1,748924720. Sin cambios en el motor o el arnés, suite nueva, gasto ni despliegue.
 
