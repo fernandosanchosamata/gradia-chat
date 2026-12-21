@@ -1,13 +1,13 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Preparación de Golden 08.
+- **Agente / sesión:** Codex · BL-A09 · Ejecución de Golden 08.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en 8fb070e. Pruebas c7b0362 y documentación en commit separado para publicación.
+- **Rama y base:** main limpia al inicio en 43adc4f. Solo documentación para publicación por propósito.
 
 ## Golden 08 · 2026-12-21
 
-[Plan y evidencia local](../validation/BL-A09_GOLDEN_08.md). Dos perfiles, tres repeticiones, 36 diálogos y 147 turnos previstos. Windows, Node v24.22.1, PostgreSQL local y modelos deterministas. npm test 156 aprobadas, npm run test:integration 124 aprobadas y 1 omitida, npm run typecheck y npm run build correctos. Sin ejecución pagada, cambios al motor ni despliegues. Siguiente paso: confirmar autorización específica del lote y su tope. Se propone USD 3 por lote con el límite acumulado de A09 intacto (saldo USD 1,780193220). No se abrió el registro.
+[Resultado y conciliación](../validation/BL-A09_GOLDEN_08.md). Autorizada y ejecutada una vez en local con modelos reales. Dos pruebas locales previas aprobadas. Lote no aprobado, 16/147 turnos. GC06 omitió ocho sesiones, GC27 bloqueó una objeción como pregunta de precio y GC45 detuvo la ejecución por selección y preferencia ausentes. Sin juez, perfil B ni envíos reales. 47 llamadas conciliadas, acumulado USD 0,226959285 de 2, embeddings USD 0,001551460 incluidos. Registro y bloqueo consumidos. Próximo paso: reproducir las tres regresiones en local antes de solicitar otro lote. Sin cambios de motor, despliegue ni nueva suite completa.
 
 ## Criterios de evaluación · sesión anterior del 2026-12-21
 
