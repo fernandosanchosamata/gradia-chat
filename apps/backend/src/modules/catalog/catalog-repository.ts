@@ -54,6 +54,10 @@ function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+function variantRevision(parent: Date | string, variant: Date | string): string {
+  return `${Date.parse(toIso(parent))}-${Date.parse(toIso(variant))}`;
+}
+
 function latestIso(left: Date | string, right: Date | string): string {
   const leftIso = toIso(left);
   const rightIso = toIso(right);
@@ -104,7 +108,7 @@ function variantOffer(
     offerRef: encodeCatalogOfferRef({
       type: 'variant', id: variant.id,
       ...(versioned ? {
-        revision: `${Date.parse(toIso(item.updated_at))}-${Date.parse(toIso(variant.updated_at))}`,
+        revision: variantRevision(item.updated_at, variant.updated_at),
       } : {}),
     }),
     kind: item.kind,
@@ -330,6 +334,29 @@ export async function lowestEligibleRepository(
       (anchor.visibility === 'public' ? anchor.description : ''))) return null;
   if (!first.is_default && eligible[1]?.price_amount === first.price_amount) return null;
   return variantOffer(item, first, true);
+}
+
+// Confirm a qualifier against an already identified default. Never search the
+// catalog by a private term or return it to the commercial model.
+export async function matchesInternalDefaultRepository(
+  client: pg.PoolClient, tenantId: string, ref: CatalogOfferRef, qualifier: string,
+): Promise<boolean> {
+  if (ref.type !== 'variant' || !ref.revision) return false;
+  const result = await client.query<{updated_at:Date; item_updated_at:Date}>(
+    `select v.updated_at, i.updated_at as item_updated_at
+       from app.catalog_variants v
+       join app.catalog_items i on i.id=v.item_id and i.tenant_id=v.tenant_id
+      where v.tenant_id=$1 and v.id=$2 and v.active and v.is_default
+        and v.visibility='internal' and lower(btrim(v.name))=lower($3)
+        and nullif(btrim(v.public_label),'') is not null and i.active and i.visibility='public'
+        and not exists (
+          select 1 from app.catalog_variants other
+           where other.tenant_id=v.tenant_id and other.item_id=v.item_id and other.active
+             and (other.visibility='public' or nullif(btrim(other.public_label),'') is not null)
+             and (other.visibility='public' or btrim(other.public_label)<>btrim(v.public_label))
+        )`,[tenantId,ref.id,qualifier]);
+  const row = result.rows[0];
+  return !!row && ref.revision === variantRevision(row.item_updated_at, row.updated_at);
 }
 
 export async function getEligibleOfferRepository(

@@ -476,6 +476,26 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       return tenant;
     }
 
+    it('GC45 · la restricción privada depende del tenant, la etiqueta, la revisión y la predeterminada', async()=>{
+      const a = await profile('es');
+      const b = await profile('en');
+      await adminPool.query("update app.catalog_variants set name='Delta' where tenant_id=$1 and is_default",[a]);
+      const current = async () => {
+        const item = (await runtime.catalog.searchCatalog(a,{query:'Atlas'})).items[0]!;
+        return item.offers.find(o=>o.isDefault)!.offerRef;
+      };
+      const ref = await current();
+      expect(await runtime.catalog.matchesInternalDefault(a,ref,'Delta')).toBe(true);
+      expect(await runtime.catalog.matchesInternalDefault(a,ref,'Junior')).toBe(false);
+      expect(await runtime.catalog.matchesInternalDefault(b,ref,'Delta')).toBe(false);
+      expect((await runtime.catalog.searchCatalog(a,{query:'Delta'})).items).toEqual([]);
+      await adminPool.query('update app.catalog_variants set price_amount=650 where tenant_id=$1 and is_default',[a]);
+      expect(await runtime.catalog.matchesInternalDefault(a,ref,'Delta')).toBe(false);
+      expect(await runtime.catalog.matchesInternalDefault(a,await current(),'Delta')).toBe(true);
+      await adminPool.query("update app.catalog_variants set public_label='Atlas Azul' where tenant_id=$1 and not is_default",[a]);
+      expect(await runtime.catalog.matchesInternalDefault(a,await current(),'Delta')).toBe(false);
+    });
+
     it.each([['golden','GC27',3], ['long','L02',6]] as const)('GC27-4 / L02-7 · %s %s rechaza el importe sin registrarlo', async (dataset,key,index) => {
       const tenant = await profile('es');
       const contact = randomUUID();
@@ -1056,6 +1076,82 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
     return {tenant,fixture};
   }
+
+  it.each(['GC45','GC45P'])('%s · elección privada, preferencia, corrección y recuperación tras reinicio',async gc=>{
+    const {tenant} = await setup08('A');
+    const contact = randomUUID();
+    const inputs = scripts08('A')[gc]!;
+    const [therapy,regular] = ['Terapia: primer paquete','Consulta o sesión regular'] as const;
+    const suffix = gc==='GC45'?' Senior':'';
+    const steps = [
+      {intents:['selection','preference'],catalogQuery:therapy+suffix,
+        facts:[{kind:'preference',operation:'add',value:'virtual',evidence:'Prefiero atención virtual'}]},
+      {intents:['correction','preference'],facts:[{kind:'preference',operation:'replace',
+        value:'presencial',previousValue:'virtual',evidence:'prefiero presencial'}]},
+      {intents:['correction','selection'],catalogQuery:regular+suffix},
+      {intents:['price','information'],references:[{mention:'opción',offerRef:null,resolution:'contextual'}]},
+    ];
+    let i = 0;
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test',modelId:'gc45-replay',doGenerate:async()=>mockTextResult(JSON.stringify(steps[i])),
+    });
+    const seen:CommercialModelContext[] = [];
+    const selected = new Set<number>();
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test',modelId:'gc45-tools',doGenerate:async({prompt})=>{
+        seen.push(extractTurnContextFromPrompt(prompt) as CommercialModelContext);
+        if ((i===0 || i===2) && !selected.has(i)) {
+          selected.add(i);
+          return mockToolCallResult('choice-'+i,'setCommercialSelection',{});
+        }
+        return mockTextResult(['Elegiste Terapia: primer paquete. Prefieres atención virtual.',
+          'Ahora prefieres presencial.', 'Elegiste Consulta o sesión regular.',
+          'Consulta o sesión regular cuesta S/ 90. Prefieres atención presencial.'][i]!);
+      },
+    });
+    const live = ()=>createTestRuntime(config,{semanticModel,commercialModel});
+    let env = live();
+    const close = async()=>{await env.vectorStore.disconnect();await env.db.close();};
+    try {
+      for (const text of inputs) {
+        if (i===3) {await close();env=live();}
+        const turn = await ingestAndProcess(env,tenant,text,contact);
+        if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+        const answer = await getMessageBody(turn.result.messageId);
+        const actions = await env.commercialControl.listTurnActions(tenant,turn.turnId);
+        const state = await env.commercialControl.getState(tenant,turn.conversationId);
+        const expected = i<2?therapy:regular;
+        const item = (await env.catalog.searchCatalog(tenant,{query:expected})).items[0]!;
+        const target = item.offers.find(o=>o.isDefault)!;
+        expect(state?.selectedVariantId,answer).toBe(decodeCatalogOfferRef(target.offerRef)?.id);
+        expect(check08('A',gc,i+1,{answer,selected:expected,variant:'Senior',
+          preference:state?.preferenceText,actions}),answer).toEqual([]);
+        await markAccepted(turn.result.messageId);
+        i++;
+      }
+      expect(JSON.stringify(seen.map(ctx=>[ctx.offers,ctx.accepted.catalogQuery]))).not.toMatch(/Senior|Junior|Máster/i);
+      expect(seen.at(-1)?.workingMemory?.preferences).toContain('presencial');
+    } finally {await close();}
+  });
+
+  it('GC45 · no convierte otra categoría, una condición o una elección múltiple en la predeterminada', async()=>{
+    const {tenant} = await setup08('A');
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test',modelId:'gc45-conflict',doGenerate:async()=>mockTextResult(JSON.stringify({
+        intents:['selection'],catalogQuery:'Terapia: primer paquete',
+      })),
+    });
+    const env = createTestRuntime(config,{semanticModel});
+    try {
+      for (const text of ['Elijo Terapia: primer paquete Junior.', 'Elijo Terapia: primer paquete Senior si cuesta 450.',
+        'Elijo Terapia: primer paquete Junior o Senior.', 'Elijo Senior.']) {
+        const turn = await ingestAndProcess(env,tenant,text,randomUUID());
+        if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+        expect(await getMessageBody(turn.result.messageId)).toBe('¿Qué opción quieres elegir?');
+        expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+      }
+    } finally {await env.vectorStore.disconnect();await env.db.close();}
+  });
 
   it('GC27 · una objeción contextual no exige recotizar ni autoriza negociar', async () => {
     const {tenant} = await setup08('A');

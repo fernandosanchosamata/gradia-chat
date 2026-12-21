@@ -124,6 +124,25 @@ function selectionQuestion(item: CatalogItemSummary | undefined, english: boolea
   };
 }
 
+// Treat a customer-supplied private suffix as a constraint, never an alias.
+// A bare category, a conditional or a competing choice cannot select an offer.
+function qualifiedChoice(message:string, query:string, terms:readonly string[]) {
+  const text = normalizeForMatch(message);
+  const match = /^(?:cambio de idea,? )?(?:quiero elegir|elijo|i choose) (?:(?:el|la|the) )?([^.!?]+)(?:[.!] *(?:prefiero|i prefer) [\p{L} ]+)?[.!]*$/u.exec(text);
+  if (!match?.[1]) return null;
+  const choice = match[1].replace(/ en vez (?:del|de la) [\p{L}]+$/u,'');
+  const matches = terms.filter(term=>choice.endsWith(' '+normalizeForMatch(term)));
+  if (matches.length!==1) return null;
+  const qualifier = matches[0]!;
+  const label = choice.slice(0,-normalizeForMatch(qualifier).length).trim();
+  const key = (value:string)=>normalizeForMatch(value).replace(/[:–—-]+/g,' ').replace(/\s+/g,' ');
+  if (!label || ![key(choice),key(label)].includes(key(query))) return null;
+  // Use the user's original spelling for accent-sensitive catalog searches.
+  const literal = message.normalize('NFC').replace(/\s+/g,' ').trim();
+  const index = normalizeForMatch(literal).indexOf(label,match[0].indexOf(match[1]));
+  return index<0 ? null : {label:literal.slice(index,index+label.length),qualifier};
+}
+
 function deriveAcceptedSelectionOfferRef(
   accepted: AcceptedInterpretation,
   offers: readonly CatalogOffer[],
@@ -573,6 +592,13 @@ export function createConversationEngine(
 
       const offersForTurn = new Map<string, CatalogOffer>();
       let singleCatalogItem: CatalogItemSummary | undefined;
+      const clarifySelection = () => {
+        const question = selectionQuestion(singleCatalogItem, english);
+        return guardAndSave(question.text, makeGuardContext({ offers: [...offersForTurn.values()] }), question.refs);
+      };
+      const privateChoice = accepted.intents.includes('selection') && hidden(context.inboundText);
+      if (privateChoice && (accepted.catalogQuery === null || accepted.references.length ||
+          accepted.ambiguities.length || !policySnapshot.capabilities.queryCatalog)) return clarifySelection();
       for (const [offerRef, offer] of resolvedOffers) offersForTurn.set(offerRef, offer);
       let catalogStatus: CommercialModelContext['catalogStatus'] = policySnapshot.capabilities
         .queryCatalog
@@ -580,11 +606,22 @@ export function createConversationEngine(
         : 'disabled';
       if (policySnapshot.capabilities.queryCatalog && accepted.catalogQuery !== null) {
         try {
-          const query = literalCatalogQuery(accepted.catalogQuery, context.inboundText);
+          let query = literalCatalogQuery(accepted.catalogQuery, context.inboundText);
+          const constraint = privateChoice ? qualifiedChoice(context.inboundText,query,protectedTerms) : null;
+          if (privateChoice && !constraint) return clarifySelection();
+          if (constraint) query = constraint.label;
           const pair = !query && accepted.intents.every(i => i === 'information' || i === 'price' || i === 'orientation')
             ? comparisonQueries(context.inboundText, previousQuestion) : [];
           for (const term of pair.length ? pair : [query]) {
             const { items } = await catalogService.searchCatalog(tenantId, { query: term, limit: pair.length ? 2 : 5 });
+            if (constraint) {
+              const preferred = items.length===1 && items[0]!.offers.find(o=>o.isDefault);
+              if (!preferred || normalizeForMatch(preferred.name)!==normalizeForMatch(constraint.label) ||
+                  !await catalogService.matchesInternalDefault(tenantId,preferred.offerRef,constraint.qualifier)) {
+                return clarifySelection();
+              }
+              accepted.catalogQuery = preferred.name;
+            }
             if (!pair.length && items.length === 1) singleCatalogItem = items[0];
             for (const item of items) {
               for (const offer of presentationOffers(item)) offersForTurn.set(offer.offerRef, offer);
@@ -666,10 +703,6 @@ export function createConversationEngine(
         const body = minimumQuote(offer, english, recent.length === 1 && recent[0] === offer.offerRef);
         return guardAndSave(body, { ...makeGuardContext({ offers: [offer] }), minimumVerified: true }, [offer.offerRef]);
       }
-      const clarifySelection = () => {
-        const question = selectionQuestion(singleCatalogItem, english);
-        return guardAndSave(question.text, makeGuardContext({ offers: [...offersForTurn.values()] }), question.refs);
-      };
       if (hasAmbiguousReference && !assistant.allowAuthorizedDiscount &&
           accepted.intents.includes('discount') && accepted.intents.every(i => i === 'discount' || i === 'price') &&
           accepted.facts.length === 0 && accepted.ambiguities.length === 0 &&

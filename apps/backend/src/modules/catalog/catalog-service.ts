@@ -12,6 +12,7 @@ import {
 import {
   getEligibleOfferRepository,
   lowestEligibleRepository,
+  matchesInternalDefaultRepository,
   listProtectedTermsRepository,
   searchCatalogRepository,
 } from './catalog-repository.js';
@@ -24,6 +25,7 @@ async function publicOffer(client: pg.PoolClient, tenantId: string, offer: Catal
 }
 
 export interface CatalogService {
+  matchesInternalDefault(tenantId:string, offerRef:string, qualifier:string): Promise<boolean>;
   lowestEligible(tenantId: string, offerRef: string): Promise<CatalogOfferResult>;
   searchCatalog(tenantId: string, input?: unknown): Promise<CatalogSearchResult>;
   getOffer(tenantId: string, offerRef: string): Promise<CatalogOfferResult>;
@@ -36,6 +38,11 @@ export interface CatalogService {
  */
 export function createCatalogService(db: PostgresDatabase): CatalogService {
   return {
+    async matchesInternalDefault(tenantId,offerRef,qualifier) {
+      const ref = decodeCatalogOfferRef(offerRef);
+      if (!isUuid(tenantId) || !ref || !qualifier.trim()) return false;
+      return db.withTenant(tenantId,client=>matchesInternalDefaultRepository(client,tenantId,ref,qualifier));
+    },
     async lowestEligible(tenantId, offerRef) {
       const ref = decodeCatalogOfferRef(offerRef);
       if (!isUuid(tenantId) || !ref) return { status: 'not_found' };
