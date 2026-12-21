@@ -20,6 +20,7 @@ interface CatalogItemRow {
 }
 
 interface CatalogVariantRow {
+  is_default: boolean;
   id: string;
   item_id: string;
   name: string;
@@ -32,6 +33,7 @@ interface CatalogVariantRow {
 }
 
 interface VariantOfferRow {
+  is_default: boolean;
   id: string;
   public_label: string | null;
   name: string;
@@ -85,6 +87,7 @@ function variantOffer(
     updated_at: Date | string;
   },
   variant: {
+    is_default: boolean;
     id: string;
     name: string;
     public_label: string | null;
@@ -95,11 +98,19 @@ function variantOffer(
   },
 ): CatalogOffer {
   return {
-    offerRef: encodeCatalogOfferRef({ type: 'variant', id: variant.id }),
+    ...(variant.is_default ? { isDefault: true } : {}),
+    offerRef: encodeCatalogOfferRef({
+      type: 'variant', id: variant.id,
+      ...(variant.is_default ? {
+        revision: `${Date.parse(toIso(item.updated_at))}-${Date.parse(toIso(variant.updated_at))}`,
+      } : {}),
+    }),
     kind: item.kind,
     name: publicVariantName(variant),
     itemName: item.name,
-    description: variant.description,
+    // La descripción de una variante interna no está autorizada como texto
+    // público mientras no exista un campo específico o revisión de datos.
+    description: variant.visibility === 'internal' ? '' : variant.description,
     currency: item.currency,
     priceAmount: variant.price_amount,
     commercialConditions: item.commercial_conditions,
@@ -148,7 +159,10 @@ export async function searchCatalogRepository(
                  or (v.visibility = 'internal' and v.public_label is not null and btrim(v.public_label) <> '')
                )
                and position(
-                 lower($3::text) in lower(coalesce(nullif(btrim(v.public_label), ''), v.name) || ' ' || v.description)
+                 lower($3::text) in lower(
+                   coalesce(nullif(btrim(v.public_label), ''), case when v.visibility = 'public' then v.name else '' end)
+                   || case when v.visibility = 'public' then ' ' || v.description else '' end
+                 )
                ) > 0
           )
         )
@@ -161,7 +175,7 @@ export async function searchCatalogRepository(
 
   const itemIds = itemsResult.rows.map((row) => row.id);
   const variantsResult = await client.query<CatalogVariantRow>(
-    `select id, item_id, name, public_label, description,
+    `select id, item_id, name, public_label, description, is_default,
             price_amount::text as price_amount, active, visibility, updated_at
        from app.catalog_variants
       where tenant_id = $1::uuid
@@ -242,7 +256,7 @@ export async function getEligibleSelectionRepository(
   const result = await client.query<
     Omit<VariantOfferRow, 'id'> & { item_id: string; variant_id: string }
   >(
-    `select v.id as variant_id, v.item_id, v.public_label, v.name, v.description,
+    `select v.id as variant_id, v.item_id, v.public_label, v.name, v.description, v.is_default,
             v.price_amount::text as price_amount, v.active, v.visibility, v.updated_at,
             i.kind, i.name as item_name, i.description as item_description,
             i.currency, i.commercial_conditions, i.updated_at as item_updated_at
@@ -264,20 +278,15 @@ export async function getEligibleSelectionRepository(
   const variant = result.rows[0];
   if (!variant) return null;
 
+  const offer = variantOffer({
+    kind: variant.kind, name: variant.item_name, currency: variant.currency,
+    commercial_conditions: variant.commercial_conditions, updated_at: variant.item_updated_at,
+  }, { ...variant, id: variant.variant_id });
+  if (offer.offerRef !== encodeCatalogOfferRef(ref)) return null;
   return {
     itemId: variant.item_id,
     variantId: variant.variant_id,
-    offer: {
-      offerRef: encodeCatalogOfferRef({ type: 'variant', id: variant.variant_id }),
-      kind: variant.kind,
-      name: publicVariantName(variant),
-      itemName: variant.item_name,
-      description: variant.description,
-      currency: variant.currency,
-      priceAmount: variant.price_amount,
-      commercialConditions: variant.commercial_conditions,
-      updatedAt: latestIso(variant.item_updated_at, variant.updated_at),
-    },
+    offer,
   };
 }
 
@@ -288,4 +297,57 @@ export async function getEligibleOfferRepository(
 ): Promise<CatalogOffer | null> {
   const selection = await getEligibleSelectionRepository(client, tenantId, ref);
   return selection?.offer ?? null;
+}
+
+/**
+ * Términos internos que la salida pública no debe repetir para este tenant.
+ * Se derivan de metadatos existentes; si el término también es una
+ * denominación pública del mismo negocio, no se aplica un filtro ciego.
+ */
+export async function listProtectedTermsRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+): Promise<string[]> {
+  const result = await client.query<{ term: string }>(
+    `select distinct term from (
+       select btrim(v.name) as term
+         from app.catalog_variants v
+        where v.tenant_id = $1::uuid
+          and v.visibility = 'internal'
+          and btrim(coalesce(v.name, '')) <> ''
+          and not exists (
+            select 1
+              from app.catalog_variants pv
+             where pv.tenant_id = v.tenant_id
+               and pv.active = true
+               and (pv.visibility = 'public' or btrim(coalesce(pv.public_label, '')) <> '')
+               and lower(btrim(coalesce(nullif(btrim(pv.public_label), ''), pv.name))) = lower(btrim(v.name))
+          )
+          and not exists (
+            select 1
+              from app.catalog_items pi
+             where pi.tenant_id = v.tenant_id
+               and pi.active = true
+               and pi.visibility = 'public'
+               and lower(btrim(pi.name)) = lower(btrim(v.name))
+          )
+       union
+       select btrim(i.name) as term
+         from app.catalog_items i
+        where i.tenant_id = $1::uuid
+          and i.visibility = 'internal'
+          and btrim(coalesce(i.name, '')) <> ''
+          and not exists (
+            select 1
+              from app.catalog_items pi
+             where pi.tenant_id = i.tenant_id
+               and pi.active = true
+               and pi.visibility = 'public'
+               and lower(btrim(pi.name)) = lower(btrim(i.name))
+          )
+     ) protected
+      order by term`,
+    [tenantId],
+  );
+  return result.rows.map((row) => row.term).filter((term) => term.trim().length > 0);
 }

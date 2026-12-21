@@ -174,6 +174,7 @@ CHECK importe >= 0 cuando existe. No exigir nombre único (dos ofertas pueden co
 | item_id | uuid NN FK | Producto/servicio padre del mismo tenant |
 | name | text NN | Nombre de variante para administración; puede ser interno |
 | public_label | text ? | Denominación pública autorizada cuando no corresponda exponer name |
+| is_default | boolean NN DEFAULT false | D-P2-1. Un índice único parcial permite como máximo una predeterminada por (tenant_id, item_id), incluso si está inactiva. La preferencia no modifica la visibilidad ni la elegibilidad. |
 | description | text NN | Descripción pública autorizada; no introducir información interna aquí |
 | price_amount | numeric(14,4) ? | Precio independiente de la variante; null = desconocido |
 | active | boolean NN | Estado propio |

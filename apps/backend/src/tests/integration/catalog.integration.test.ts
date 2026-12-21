@@ -267,6 +267,27 @@ describe('BL-A03 - catálogo relacional, oferta pública y aislamiento', () => {
     }
   });
 
+  it('Fase 1 · variante interna no expone ni busca su descripción y los términos se derivan por tenant', async () => {
+    const alpha = await catalog.searchCatalog(TENANT_ALPHA, { query: 'especializado' });
+    const projected = findOffer(alpha, 'Plan Especializado');
+    expect(projected).toBeDefined();
+    expect(projected?.description).toBe('');
+    expect(JSON.stringify(projected)).not.toContain('Proyección pública');
+    expect(await catalog.searchCatalog(TENANT_ALPHA, { query: 'Proyección pública' })).toMatchObject({
+      items: [],
+    });
+
+    const termsAlpha = await catalog.listProtectedTerms(TENANT_ALPHA);
+    expect(termsAlpha).toContain('Plan interno especializado');
+    expect(termsAlpha).toContain('Servicio interno de prueba');
+    expect(termsAlpha).not.toContain('Plan Especializado');
+    expect(termsAlpha).not.toContain('Plan Básico');
+
+    const termsBeta = await catalog.listProtectedTerms(TENANT_BETA);
+    expect(termsBeta).toContain('Servicio interno de estudio');
+    expect(termsBeta).not.toContain('Esencial');
+  });
+
   it('RLS y grants impiden leer o modificar catálogo ajeno o fuera del tenant', async () => {
     const client = createRuntimeClient();
     await client.connect();

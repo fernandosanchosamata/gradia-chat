@@ -11,6 +11,8 @@ export interface CatalogSearchQuery {
 }
 
 export interface CatalogOffer {
+  /** Preferencia de presentación del servidor. No se proyecta al modelo. */
+  isDefault?: boolean;
   /** Referencia interna opaca para `getOffer`; no debe mostrarse al cliente final. */
   offerRef: string;
   kind: CatalogKind;
@@ -69,11 +71,12 @@ const OFFER_REF_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
 export type CatalogOfferRef =
   | { type: 'item'; id: string }
-  | { type: 'variant'; id: string };
+  | { type: 'variant'; id: string; revision?: string };
 
 export function encodeCatalogOfferRef(ref: CatalogOfferRef): string {
   const prefix = ref.type === 'item' ? 'i' : 'v';
-  return Buffer.from(`${prefix}:${ref.id}`, 'utf8').toString('base64url');
+  const suffix = ref.type === 'variant' && ref.revision ? ':' + ref.revision : '';
+  return Buffer.from(`${prefix}:${ref.id}${suffix}`, 'utf8').toString('base64url');
 }
 
 export function decodeCatalogOfferRef(raw: unknown): CatalogOfferRef | null {
@@ -84,10 +87,11 @@ export function decodeCatalogOfferRef(raw: unknown): CatalogOfferRef | null {
   } catch {
     return null;
   }
-  const match = /^([iv]):([0-9a-f-]{36})$/i.exec(decoded);
+  const match = /^([iv]):([0-9a-f-]{36})(?::([0-9]{1,16}-[0-9]{1,16}))?$/i.exec(decoded);
   if (!match) return null;
   const type = match[1] === 'i' ? 'item' : 'variant';
   const id = match[2];
   if (!id || !UUID_PATTERN.test(id)) return null;
+  if (match[3]) return type === 'variant' ? { type, id, revision: match[3] } : null;
   return { type, id };
 }

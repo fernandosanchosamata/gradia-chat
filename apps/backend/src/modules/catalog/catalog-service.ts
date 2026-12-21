@@ -8,12 +8,14 @@ import {
 } from './catalog-contracts.js';
 import {
   getEligibleOfferRepository,
+  listProtectedTermsRepository,
   searchCatalogRepository,
 } from './catalog-repository.js';
 
 export interface CatalogService {
   searchCatalog(tenantId: string, input?: unknown): Promise<CatalogSearchResult>;
   getOffer(tenantId: string, offerRef: string): Promise<CatalogOfferResult>;
+  listProtectedTerms(tenantId: string): Promise<string[]>;
 }
 
 /**
@@ -43,6 +45,15 @@ export function createCatalogService(db: PostgresDatabase): CatalogService {
         const offer = await getEligibleOfferRepository(client, tenantId, ref);
         return offer ? { status: 'found' as const, offer } : { status: 'not_found' as const };
       });
+    },
+
+    async listProtectedTerms(tenantId: string): Promise<string[]> {
+      if (!isUuid(tenantId)) {
+        throw new Error('tenant_id inválido para consultar el catálogo');
+      }
+      return db.withTenant(tenantId, async (client) =>
+        listProtectedTermsRepository(client, tenantId),
+      );
     },
   };
 }
