@@ -18,10 +18,11 @@ const batches = {
   'GOLDEN-07': { cap: 0.05, prior: 0.200577980, embeddings: 0.000814580, prompt: 'a09.v12' },
   'GOLDEN-08': { cap: 3, prior: 0.219806780, embeddings: 0.001183860, prompt: 'a09.v16' },
   'GOLDEN-08-R2': { cap: 3, prior: 0.226959285, embeddings: 0.001551460, prompt: 'a09.v17' },
+  'GOLDEN-08-R3': { cap: 3, prior: 0.235318950, embeddings: 0.001918800, prompt: 'a09.v18' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
 if (!Object.hasOwn(batches, BATCH)) throw Error('opt_in');
-const golden08 = BATCH === 'GOLDEN-08' || BATCH === 'GOLDEN-08-R2';
+const golden08 = BATCH === 'GOLDEN-08' || BATCH === 'GOLDEN-08-R2' || BATCH === 'GOLDEN-08-R3';
 export const realRag = true;
 const ledger = join(tmpdir(), 'gradia-a09-' + BATCH.toLowerCase() + '.jsonl');
 // Tope total original NATURALIDAD-01/02: USD 0,10. NATURALIDAD-01 consumió USD 0,000568920.

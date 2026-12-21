@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { check08, fixture08, judge08, parse08, report08, scripts08, thresholds } from '../helpers/golden-08.js';
 
 describe('Golden 08 offline',()=>{
-  it.each([undefined,'GOLDEN-08'])('R2 rechaza autorización ausente o ajena (%s)', async approval=>{
-    vi.stubEnv('A09_PAID','GOLDEN-08-R2');
+  it.each([undefined,'GOLDEN-08','GOLDEN-08-R2'])('R3 rechaza autorización ausente o ajena (%s)', async approval=>{
+    vi.stubEnv('A09_PAID','GOLDEN-08-R3');
     vi.stubEnv('A09_APPROVED_BATCH',approval);
     vi.stubEnv('OPENROUTER_API_KEY',undefined);
     try {
