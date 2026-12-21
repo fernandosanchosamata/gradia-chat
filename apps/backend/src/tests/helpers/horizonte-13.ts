@@ -42,6 +42,8 @@ export interface Horizonte13Fixture {
 // or a description of both the conversation and its purpose.
 export function describesFirstConsultation(answer: string): boolean {
   return /\b(?:entrevista|objetivos?|motivo)\b/i.test(answer) ||
+    (/\b(?:consulta|sesión)\b/i.test(answer) && /\b(?:expresar|comprender)\b/i.test(answer) &&
+     /\b(?:preocupaciones|necesidades|orientación inicial)\b/i.test(answer)) ||
     (/\b(?:conversar|hablar|explorar|conocer|entender)\b/i.test(answer) &&
      /\b(?:preocupaciones|necesidades|orientación inicial|lo que te preocupa)\b/i.test(answer));
 }

@@ -9,15 +9,18 @@ export const model = {
   url: 'https://a09.invalid/v1', api: 'chat' as const,
 };
 const judge = 'anthropic/claude-haiku-5.5';
-const golden06 = process.env.A09_PAID === 'GOLDEN-06';
-const BATCH = golden06 ? 'GOLDEN-06' : 'NATURALIDAD-02';
+const batches = {
+  'NATURALIDAD-02': { cap: 0.099431080, prior: 0.146736955, embeddings: 0.000436320, prompt: 'a09.v10' },
+  'GOLDEN-06': { cap: 0.10, prior: 0.171214560, embeddings: 0.000442460, prompt: 'a09.v11' },
+  'GOLDEN-07': { cap: 0.05, prior: 0.200577980, embeddings: 0.000814580, prompt: 'a09.v12' },
+} as const;
+const BATCH = process.env.A09_PAID as keyof typeof batches;
+if (!Object.hasOwn(batches, BATCH)) throw Error('opt_in');
 export const realRag = true;
 const ledger = join(tmpdir(), 'gradia-a09-' + BATCH.toLowerCase() + '.jsonl');
 // Tope total original NATURALIDAD-01/02: USD 0,10. NATURALIDAD-01 consumió USD 0,000568920.
-const BATCH_CAP = golden06 ? 0.10 : 0.099431080;
-const PRIOR_A09 = golden06 ? 0.171214560 : 0.146736955;
+const { cap: BATCH_CAP, prior: PRIOR_A09, embeddings: PRIOR_EMBEDDINGS, prompt } = batches[BATCH];
 const TOTAL_CAP = 2;
-const PRIOR_EMBEDDINGS = golden06 ? 0.000442460 : 0.000436320;
 const EMBEDDING_CAP = 0.10;
 // Reserva conservadora por llamada (32 KB y 1500 tokens máximos) y por embedding.
 const CALL_RESERVE = 0.004;
@@ -34,7 +37,7 @@ export function openBatch(round: number) {
   if (existsSync(ledger) || existsSync(ledger + '.lock')) throw Error('batch_used');
   writeFileSync(ledger + '.lock', '', { flag: 'wx', mode: 0o600 });
   writeFileSync(ledger, '', { flag: 'wx', mode: 0o600 });
-  logEval({ start: round, batch: BATCH, prompt: golden06 ? 'a09.v11' : 'a09.v10', date: new Date(), cap: BATCH_CAP });
+  logEval({ start: round, batch: BATCH, prompt, date: new Date(), cap: BATCH_CAP });
 
   const send = globalThis.fetch;
   const judged = new Set<string>();

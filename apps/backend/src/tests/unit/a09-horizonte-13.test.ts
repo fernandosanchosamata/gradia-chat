@@ -10,6 +10,8 @@ it('Golden 06 L01 · reconoce el propósito de la sesión sin depender de un té
   expect(describesFirstConsultation('La sesión dura 50 minutos y cuesta 90 PEN.')).toBe(false);
   expect(describesFirstConsultation('Podemos hablar más tarde.')).toBe(false);
   expect(describesFirstConsultation('Entiendo tus preocupaciones.')).toBe(false);
+  expect(describesFirstConsultation('Una sesión individual de 50 minutos para que puedas expresar tus preocupaciones, comprender mejor lo que estás viviendo y recibir orientación inicial.')).toBe(true);
+  expect(describesFirstConsultation('Gracias por expresar tus preocupaciones.')).toBe(false);
 });
 
 describe('BL-A09 Horizonte 13 — corpus sintético ampliado', () => {

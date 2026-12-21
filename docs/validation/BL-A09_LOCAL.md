@@ -185,6 +185,22 @@ No se repitió NATURALIDAD ni se validó generación real con H13. El lote conve
 
 En la sesión posterior autorizada se ejecutó [Golden 06 con Horizonte 13](BL-A09_GOLDEN_06.md). Se registraron 41 respuestas, 2 bloqueos y 4 omisiones. La aserción global falló con ocho alertas. [Conversaciones completas](BL-A09_GOLDEN_06_CONVERSACIONES.md).
 
+## Golden 07 · 2026-12-20
+
+La pasada selectiva posterior a las correcciones de Golden 06 está documentada en [Golden 07](BL-A09_GOLDEN_07.md). Los cinco diálogos dejaron tres alertas y falló la aserción global. [Transcripciones](BL-A09_GOLDEN_07_CONVERSACIONES.md).
+
+## Correcciones locales de Golden 07 · 2026-12-20
+
+BL-A09 sobre `99b31dc`, sin publicación. L02 es un guion sintético creado para [Golden 04](BL-A09_GOLDEN_04.md#l02) en `evaluations/datasets/a09-long.json` (origen `406606d`). El turno 7 pide el paquete de terapia por 450, después de consultar la duración y los precios del paquete. [Intercambio observado en Golden 07](BL-A09_GOLDEN_07_CONVERSACIONES.md#l02-6).
+
+- **L02-7 y GC27-4.** Criterio del responsable aplicado a solicitudes explícitas de rebaja con servicio identificable y varias ofertas elegibles. Informar el precio mínimo oficial del mismo servicio, sin nombrar la categoría ni cambiar la selección. Se respetan los permisos de catálogo, recomendación y precios. Si se comparan familias distintas y no se sabe cuál interesa, se pregunta por el servicio. RF-CAT-02/04/05/06 y AI-05 siguen vigentes. La cotización no concede un descuento ni altera el precio de una variante elegida. El mínimo se obtiene del catálogo de cada negocio. No se presupone una etiqueta comercial concreta. En H13 el mínimo de terapia es 490 PEN y el de la consulta regular es 80 PEN.
+- **GC06-1.** La guarda admite la coma antes de un importe y abreviaturas consecutivas dentro de la misma lista separada por puntos y coma. Se prueban moneda e importe erróneos, cambio de oración y pérdida del referente. El candidato original de Golden 07 sigue registrado como bloqueado.
+- **L01-1.** La comprobación admite la descripción de la sesión con «expresar» o «comprender» cuando explica su propósito. Un agradecimiento genérico por expresar preocupaciones no satisface la prueba.
+
+Se reprodujeron cinco fallos antes del ajuste. Pasaron diez pruebas dirigidas con Vitest y filtro `Golden 0[67]` en `conversation-engine.integration.test.ts`, `conversation-engine.test.ts` y `a09-horizonte-13.test.ts`. El entorno usa PostgreSQL local, Horizonte 13 y modelos simulados. Se incluyen casos con precios deshabilitados y con varios servicios posibles. No se ejecutaron Golden 08, llamadas pagadas, WhatsApp ni despliegues.
+
+Validación en Windows, Node 24.22.1, npm 11.19.1 y Vitest 5.1.2 desde `apps/backend`. `npm.cmd test` pasó 83/83 y `npm.cmd run test:integration` pasó 104 con una omitida (D05-paid). `npm.cmd run typecheck` y `npm.cmd run build` finalizaron correctamente.
+
 ## Correcciones deterministas tras Golden 06 · 2026-12-20
 
 BL-A09, RF-ENG-12, BF-22/23, RNF-QUA-01/02. Base local `96642a4`. Se reprodujeron cuatro pruebas fallidas antes de la corrección en `conversation-engine.integration.test.ts` y `conversation-engine.test.ts`. El conjunto usa Horizonte 13, PostgreSQL local y modelos semántico y comercial simulados. Los datos de interpretación reconstruyen los casos observados y no son una reproducción exacta de la inferencia del proveedor.
