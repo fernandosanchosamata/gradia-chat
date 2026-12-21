@@ -60,6 +60,16 @@ La [guarda](../../apps/backend/src/modules/conversation-engine/output-guard.ts) 
 
 La prueba respalda un falso positivo por la separación entre el nombre y el precio. La pregunta no exigía volver a cotizar. Próxima prueba local recomendada: reproducir GC45 con ambas acciones, verificar estado antes y después y evitar repetir acciones al recuperar una respuesta. Priorizar confirmaciones breves con la denominación pública, cubrir precios erróneos y cambios de servicio entre frases. Revisar el mensaje de negociación de GC27 antes de otro lote. No se cambió el motor durante R3.
 
+## Revisión del responsable posterior a R3 · 2026-12-21
+
+**GC27.** El responsable considera satisfactorias la claridad, la continuidad y la pertinencia de la negociación que retomó el paquete y ofreció S/490. Se cierra la discrepancia cualitativa, incluida la nota de claridad de 2/5 de la segunda repetición. No se exige modificar la respuesta por esas observaciones. Se conservan las notas originales sin asignar calificaciones humanas numéricas ni cambiar los umbrales por negocio.
+
+**GC45.** El responsable considera aceptable la respuesta que se bloqueó. La ejecución histórica permanece incompleta. Se ajustó la guarda local para admitir una confirmación que nombra de manera inequívoca la oferta seleccionada, seguida por una frase que reproduce una inclusión de su descripción pública y un solo precio. El motor proporciona esa descripción exclusivamente para la referencia cuya selección se aplicó en el turno. El importe, la moneda, la visibilidad y los permisos siguen sujetos al catálogo del tenant y a RF-CAT-04. No se cambió el prompt ni la política comercial. Una paráfrasis no respaldada por la coincidencia textual todavía puede pedir una revisión.
+
+La [regresión GC45](../../apps/backend/src/tests/integration/conversation-engine.integration.test.ts) usa el candidato exacto de R3 con modelos simulados, PostgreSQL y Mastra locales. Comprueba la selección, la preferencia, su corrección, el cambio de servicio y la recuperación tras reinicio. Las [pruebas de la guarda](../../apps/backend/src/tests/unit/conversation-engine.test.ts) usan un catálogo de sonido, otra tarifa y otra descripción. Mantienen bloqueos ante cambios de importe, moneda, inclusión, identidad de oferta, precios múltiples, ambigüedad y falta de permisos. No se probó la recuperación ante un fallo posterior a la escritura de acciones.
+
+Verificación local de 567eac6 en Windows con Node v24.22.1. npm test 161 aprobadas. npm run test:integration 143 aprobadas y una omitida de pago. npm run typecheck correcto. Sin repetir el lote pagado.
+
 ## Conciliación
 
 | Etapa y modelo | Llamadas | Tokens entrada / salida | p50 / p95 ms | USD |

@@ -1,9 +1,13 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Golden 08 R3 en español.
+- **Agente / sesión:** Codex · BL-A09 · Revisión humana de R3 y ajuste local de GC45.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en 416c17d. Arnés 4015e05, documentación en commit separado.
+- **Rama y base:** main limpia al inicio en fb3f6d7. Guarda y regresiones 567eac6, documentación en commit separado.
+
+## Revisión posterior a R3 · 2026-12-21
+
+[Dictamen humano y ajuste de GC45](../validation/BL-A09_GOLDEN_08_R3.md). El responsable validó claridad, continuidad y pertinencia de GC27 y el texto de GC45. Se conserva la guarda con evidencia pública de la selección aplicada. La reproducción local del texto original de GC45 pasó. Windows, Node v24.22.1, modelos simulados y PostgreSQL local. npm test 161 aprobadas, npm run test:integration 143 aprobadas y una omitida, npm run typecheck correcto. Sin nueva evaluación pagada, cambio de prompt ni despliegue. Pendiente verificar idempotencia ante fallos después de aplicar acciones y completar la evaluación en español en un lote nuevo autorizado.
 
 ## Golden 08 R3 · 2026-12-21
 
