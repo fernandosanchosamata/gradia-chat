@@ -1,10 +1,13 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex (evaluación independiente) y agente de desarrollo OpenCode (Fase 1 local), BL-A09.
+- **Agente / sesión:** Codex · BL-A09 · Fase 2B y publicación por propósito.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit relevante:** `main` y `origin/main` en `99b31dc`, verificado con Git. Publicados los seis commits hasta Golden 06 y las correcciones de precios `8dcbc14`, catálogo y referencias `e49cdab`, L01 `145f664` y documentación `99b31dc`.
-- **Estado del working tree:** se conservaron el arnés y la evidencia de Golden 07, motor, guarda, pruebas y documentación previos sin commit. La sesión de Fase 1 añadió cambios de código y pruebas sin commit; se actualizaron este archivo, el backlog y la evidencia local. Sin commit, push ni despliegue.
+- **Rama y último commit de código:** `main`, publicado en `origin/main` hasta `d81e3f3`. Golden 07, dictamen y fases previas publicados por propósito hasta `d8cca1a`. Fase 2B en `5130eba`, `855c604` y `d81e3f3`. Al preparar el cierre solo quedaba documentación para su commit. Los estados sin commit de entradas anteriores son históricos.
+
+## Fase 2B · 2026-12-21
+
+[Evidencia y configuración](../validation/BL-A09_FASE_2B_LOCAL.md). Implementación pendiente de validación. El responsable autorizó migración local y push. Aplicada solo en local `20261221000002_a09_discount_response.sql`. Mínimo verificado por ítem, sin cambio de selección hasta confirmación. Pasaron 131 unitarias, 115 de integración, tipos y build. D05-paid omitida. Sin despliegue, datos reales ni Golden 08. Siguiente paso propuesto: matriz P5 T01–T17, con cambios de tema, empates, condiciones distintas e intenciones mixtas. Antes de desplegar verificar las migraciones pendientes del entorno de destino.
 
 ## Fase 2A · is_default autorizado e implementado · 2026-12-21
 

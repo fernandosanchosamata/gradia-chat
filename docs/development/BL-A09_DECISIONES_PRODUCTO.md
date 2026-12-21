@@ -26,7 +26,7 @@ Así se evita depender de que el modelo recuerde una prohibición. Verificar tam
 
 Aprobada la alternativa B de D-P3-2. El negocio configura la conducta y las instrucciones orientan la redacción. Para Senses, ante solicitud explícita de rebaja, el servidor debe determinar el mínimo entre todas las variantes vigentes y elegibles del mismo servicio o paquete, moneda y condiciones solicitadas. Respetar permisos y evitar deducir el mínimo de una búsqueda parcial. Si ya se informó el mínimo, confirmarlo sin prometer ahorro. Si no se puede verificar, evitar afirmar que es el mínimo. Cotizar una alternativa del catálogo no concede una rebaja ni modifica la selección.
 
-Ejemplo sintético tras cotizar S/ 90: «Tenemos una opción de S/ 80. Es el precio más bajo que podemos ofrecerte para esta consulta». Mantener el comportamiento conservador en negocios sin política habilitada. El contrato de almacenamiento sigue pendiente de diseño.
+Ejemplo sintético tras cotizar S/ 90: «Tenemos una opción de S/ 80. Es el precio más bajo que podemos ofrecerte para esta consulta». Mantener el comportamiento conservador en negocios sin política habilitada. [Contrato y evidencia de Fase 2B](../validation/BL-A09_FASE_2B_LOCAL.md).
 
 ## D-P4-1 · Cómo verificar antes de enviar
 

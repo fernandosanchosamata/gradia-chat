@@ -184,6 +184,8 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 
 **BL-A09 · [Fase 2A local](../validation/BL-A09_FASE_2A_LOCAL.md) · Pendiente de validación · 2026-12-21.** Migración de is_default autorizada y aplicada localmente. Preferencia, aclaración pública y rechazo de cotización obsoleta verificados. 119 unitarias y 108 de integración aprobadas, una omitida. Tipos y build correctos. BL-A09 sigue en curso.
 
+**BL-A09 · [Fase 2B](../validation/BL-A09_FASE_2B_LOCAL.md) · Pendiente de validación · 2026-12-21.** Política de rebaja por asistente y mínimo por ítem publicados. Migración solo local. Pasaron 131 unitarias y 115 de integración, una omitida, tipos y build. Siguen pendientes P5 y Golden 08.
+
 **Depende de:** BL-A01 para comenzar; BL-A02 a BL-A08 para el cierre.  
 **Resultado:** evidencia de que la conversación funciona con calidad suficiente para avanzar, no solo que responde.
 
