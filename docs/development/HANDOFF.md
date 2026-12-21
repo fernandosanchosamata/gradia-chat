@@ -1,9 +1,15 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · GC27 · pasos 3 a 5, validación local.
+- **Agente / sesión:** Codex · BL-A09 · Golden 08 R3 en español.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en d3c2bc1. Motor y regresiones c7f51a6, documentación en commit separado.
+- **Rama y base:** main limpia al inicio en 416c17d. Arnés 4015e05, documentación en commit separado.
+
+## Golden 08 R3 · 2026-12-21
+
+[Resultado y conciliación](../validation/BL-A09_GOLDEN_08_R3.md). Autorizada y ejecutada una vez en español con a09.v18 y modelos reales. Windows, Node v24.22.1 y PostgreSQL local. 32 pruebas locales seleccionadas y typecheck correctos. Sin suite completa ni despliegue. R3 no aprobada. 22/147 turnos. GC06 y GC27 superaron controles comerciales 3/3 cada uno. Revisar claridad 2/5 en GC27 y condición temporal. GC45-1 registró ambas acciones y guard_ungrounded_price bloqueó la respuesta. Reproducido localmente con la guarda. Sin envíos reales. 64 llamadas conciliadas. Acumulado A09 USD 0,251075280 de 2 con embeddings USD 0,002286060 incluidos. R3 consumida.
+
+Siguiente acción: reproducir GC45 en local con estado y acciones, revisar la confirmación sin repetir efectos y mejorar la explicación comercial de GC27. Sin reintentar el lote.
 
 ## GC27 · pasos 3 a 5 · 2026-12-21
 
