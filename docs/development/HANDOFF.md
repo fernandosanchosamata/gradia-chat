@@ -1,9 +1,13 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Golden 08 R2 ejecutada en español.
+- **Agente / sesión:** Codex · BL-A09 · GC27 · diagnóstico del contexto comercial.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en 6e8e7f7. Arnés 9ca30ad y documentación en commit separado.
+- **Rama y base:** main limpia al inicio en 11a028b. Solo documentación en commit separado.
+
+## GC27 · paso 1 · 2026-12-21
+
+[Diagnóstico del contexto comercial](../validation/BL-A09_GC27_CONTEXTO.md). Revisados historial, memoria, alias, selección y descuento. Comprobación parcial con Node y tsx sobre la traza sintética R2. Falta reproducir el flujo completo y comprobar qué referencia se elige. Próximo paso 2 en local, antes de modificar la resolución y la validación de la familia. Sin cambios del motor, suite, gasto ni despliegue.
 
 ## Golden 08 R2 · 2026-12-21
 
