@@ -25,6 +25,7 @@ import {
 import {
   extractTurnContextFromPrompt,
   type CommercialModelContext,
+  type SemanticModelContext,
 } from '../../modules/conversation-engine/agent-context.js';
 import { createConversationMemory, memoryClaim } from '../../modules/conversation-engine/native-memory.js';
 import { createConversationEngine } from '../../modules/conversation-engine/engine.js';
@@ -1151,6 +1152,140 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
       }
     } finally {await env.vectorStore.disconnect();await env.db.close();}
+  });
+
+  // Characterization of R2, not acceptance criteria. Replace the observed wrong
+  // quote and unnecessary clarifications when implementing GC27 steps 4 and 5.
+  describe('GC27 paso 2 · rastreo del foco comercial', () => {
+    it.each([
+      ['alias reciente', 'consulta'],
+      ['alias anterior', 'aclarar'],
+      ['contextual sin alias', 'aclarar'],
+      ['sin referencia', 'consulta'],
+      ['sin objeción intermedia', 'consulta'],
+      ['nombre recuperado del historial', 'aclarar'],
+      ['dos paquetes y ambigüedad declarada', 'aclarar'],
+      ['dos paquetes y alias reciente', 'evaluación'],
+      ['consulta explícita', 'consulta'],
+      ['terapia explícita', 'terapia'],
+      ['referencia caducada', 'aclarar'],
+      ['referencia de otro negocio', 'aclarar'],
+    ] as const)('%s · resultado observado: %s', async (scenario, observed) => {
+      const {tenant} = await setup08('A');
+      const contact = randomUUID();
+      const inputs = scripts08('A').GC27!;
+      const twoPackages = scenario.startsWith('dos paquetes');
+      const ambiguous = scenario==='dos paquetes y ambigüedad declarada';
+      const skipObjection = scenario==='sin objeción intermedia';
+      const regular = 'Consulta o sesión regular';
+      const therapy = 'Terapia: primer paquete';
+      const direct = scenario==='consulta explícita' ? regular : scenario==='terapia explícita' ? therapy : null;
+      const alternative = twoPackages ? 'Paquete de evaluación psicológica' : regular;
+      async function defaultRef(owner:string, name:string) {
+        const {items} = await runtime.catalog.searchCatalog(owner,{query:name});
+        const ref = items.find(item=>item.name===name)?.offers.find(o=>o.isDefault)?.offerRef;
+        if (!ref) throw Error('missing_default_'+name);
+        return ref;
+      }
+      const original = await defaultRef(tenant,therapy);
+      const latest = await defaultRef(tenant,alternative);
+      const foreign = scenario==='referencia de otro negocio'
+        ? await defaultRef((await setup08('A')).tenant,regular) : null;
+      const reference = (offerRef:string|null,mention:string)=>({mention,offerRef,resolution:'contextual'});
+      const lastRefs = () => {
+        if (foreign) return [{mention:'el paquete',offerRef:foreign,resolution:'explicit'}];
+        if (scenario==='sin referencia' || scenario==='nombre recuperado del historial' || direct || ambiguous) return [];
+        const alias = scenario==='alias anterior' ? 'offer-2' :
+          scenario==='contextual sin alias' || skipObjection ? null : 'offer-1';
+        return [reference(alias,'el paquete')];
+      };
+      const semantics = [
+        {intents:['price'],catalogQuery:'paquete de terapia'},
+        {intents:['price_objection'],references:[reference('offer-1','caro')]},
+        {intents:['recommendation','price'],catalogQuery:twoPackages ? alternative : ''},
+        {intents:['discount'],references:lastRefs(),ambiguities:ambiguous?['dos paquetes']:[],
+          catalogQuery:direct ?? (scenario==='nombre recuperado del historial' ? 'paquete de terapia' : null)},
+      ];
+      const replies = [
+        'Terapia: primer paquete cuesta S/ 600 e incluye ocho sesiones individuales de 50 minutos.',
+        'Entiendo, es una inversión importante. No cuento con una rebaja autorizada para ofrecerte.',
+        twoPackages ? 'Paquete de evaluación psicológica cuesta S/ 480.' :
+          'Como alternativa de menor costo, Consulta o sesión regular cuesta S/ 90 e incluye una sesión individual de 50 minutos. No es un paquete.',
+      ];
+      let step = 0;
+      const contexts:SemanticModelContext[] = [];
+      const semanticModel = new MastraLanguageModelV2Mock({
+        provider:'gradia-test',modelId:'gc27-focus',doGenerate:async({prompt})=>{
+          contexts.push(extractTurnContextFromPrompt(prompt) as SemanticModelContext);
+          return mockTextResult(JSON.stringify(semantics[step]));
+        },
+      });
+      const commercialModel = new MastraLanguageModelV2Mock({
+        provider:'gradia-test',modelId:'gc27-replies',doGenerate:async()=>mockTextResult(replies[step]!),
+      });
+      const env = createTestRuntime(config,{semanticModel,commercialModel});
+      const lookup = vi.spyOn(env.catalog,'getOffer');
+      const minimum = vi.spyOn(env.catalog,'lowestEligible');
+      const history:string[] = [];
+      try {
+        for (step=0;step<3;step++) {
+          if (skipObjection && step===1) continue;
+          const text = inputs[step]!;
+          const turn = await ingestAndProcess(env,tenant,text,contact);
+          if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+          const answer = await getMessageBody(turn.result.messageId);
+          expect(answer).toBe(replies[step]);
+          history.push(text,answer);
+          expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+          const thread = await getThread(turn.conversationId);
+          const read = async()=>parseWorkingMemory(await env.memory.getWorkingMemory({
+            threadId:thread.mastra_thread_id,resourceId:thread.mastra_resource_id,
+          }));
+          expect((await read()).recentOfferRefs).toEqual(step===0 ? [] : [original]);
+          await markAccepted(turn.result.messageId);
+          const memory = await read();
+          expect(memory.currentItemRef).toBe(step===0 || skipObjection ? null : original);
+          expect(memory.recentOfferRefs).toEqual([step===2 ? latest : original]);
+        }
+        if (scenario==='referencia caducada') {
+          await adminPool.query('update app.catalog_variants set price_amount=price_amount+1 where tenant_id=$1 and id=$2',
+            [tenant,decodeCatalogOfferRef(latest)?.id]);
+        }
+        lookup.mockClear();
+        const message = direct ? '¿Me haces un descuento en ' + direct + '?' : inputs[3]!;
+        const turn = await ingestAndProcess(env,tenant,message,contact);
+        if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+        const ctx = contexts.at(-1)!;
+        expect(ctx.recentHistory.map(m=>m.content)).toEqual(history);
+        expect(ctx.recentOfferAliases).toEqual(skipObjection?['offer-1']:['offer-1','offer-2']);
+        expect(JSON.stringify(ctx)).not.toContain(original);
+        expect(JSON.stringify(ctx)).not.toContain(latest);
+        if (scenario==='alias anterior') expect(lookup).toHaveBeenCalledWith(tenant,original);
+        if (scenario==='alias reciente' || skipObjection || scenario==='referencia caducada') {
+          expect(lookup).toHaveBeenCalledWith(tenant,latest);
+        }
+        if (foreign) expect(lookup).toHaveBeenCalledWith(tenant,foreign);
+        expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+        expect((await env.commercialControl.getState(tenant,turn.conversationId))?.selectedItemId).toBeFalsy();
+        const answer = await getMessageBody(turn.result.messageId);
+        if (observed!=='aclarar') {
+          expect(minimum).toHaveBeenCalledExactlyOnceWith(tenant,observed==='terapia' ? original : latest);
+          expect(answer).toContain({
+            consulta:'Consulta o sesión regular: S/ 80.',
+            terapia:'Terapia: primer paquete: S/ 490.',
+            evaluación:'Paquete de evaluación psicológica: S/ 450.',
+          }[observed]);
+        } else {
+          expect(minimum).not.toHaveBeenCalled();
+          expect(answer).toBe('¿Para qué opción buscas un mejor precio?');
+        }
+      } finally {
+        lookup.mockRestore();
+        minimum.mockRestore();
+        await env.vectorStore.disconnect();
+        await env.db.close();
+      }
+    });
   });
 
   it('GC27 · una objeción contextual no exige recotizar ni autoriza negociar', async () => {
