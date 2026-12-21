@@ -96,12 +96,13 @@ function variantOffer(
     visibility: 'public' | 'internal';
     updated_at: Date | string;
   },
+  versioned = variant.is_default,
 ): CatalogOffer {
   return {
     ...(variant.is_default ? { isDefault: true } : {}),
     offerRef: encodeCatalogOfferRef({
       type: 'variant', id: variant.id,
-      ...(variant.is_default ? {
+      ...(versioned ? {
         revision: `${Date.parse(toIso(item.updated_at))}-${Date.parse(toIso(variant.updated_at))}`,
       } : {}),
     }),
@@ -281,13 +282,51 @@ export async function getEligibleSelectionRepository(
   const offer = variantOffer({
     kind: variant.kind, name: variant.item_name, currency: variant.currency,
     commercial_conditions: variant.commercial_conditions, updated_at: variant.item_updated_at,
-  }, { ...variant, id: variant.variant_id });
+  }, { ...variant, id: variant.variant_id }, variant.is_default || Boolean(ref.revision));
   if (offer.offerRef !== encodeCatalogOfferRef(ref)) return null;
   return {
     itemId: variant.item_id,
     variantId: variant.variant_id,
     offer,
   };
+}
+
+// A text search can be paginated or return several families. Use the actual
+// variant's parent and read all siblings and the anchor in one statement.
+export async function lowestEligibleRepository(
+  client: pg.PoolClient, tenantId: string, ref: CatalogOfferRef,
+): Promise<CatalogOffer | null> {
+  if (ref.type !== 'variant') return null;
+  const result = await client.query<VariantOfferRow>(
+    `select v.id, v.name, v.public_label, v.description, v.price_amount::text,
+            v.active, v.visibility, v.updated_at, v.is_default, i.kind,
+            i.name as item_name, i.currency, i.commercial_conditions, i.updated_at as item_updated_at
+       from app.catalog_variants anchor
+       join app.catalog_items i on i.tenant_id = anchor.tenant_id and i.id = anchor.item_id
+       join app.catalog_variants v on v.tenant_id = i.tenant_id and v.item_id = i.id
+      where anchor.tenant_id = $1 and anchor.id = $2 and i.active and i.visibility = 'public'
+      order by v.price_amount asc nulls last, v.is_default desc`,
+    [tenantId, ref.id],
+  );
+  const eligible = result.rows.filter(isVariantEligible);
+  const anchor = eligible.find(row => row.id === ref.id);
+  if (!anchor) return null;
+  const item = {
+    kind: anchor.kind, name: anchor.item_name, currency: anchor.currency,
+    commercial_conditions: anchor.commercial_conditions, updated_at: anchor.item_updated_at,
+  };
+  if (variantOffer(item, anchor, anchor.is_default || Boolean(ref.revision)).offerRef !== encodeCatalogOfferRef(ref)) {
+    return null;
+  }
+  // Public differences can change what was requested. Unknown prices cannot
+  // establish a floor. Never pick an arbitrary variant in an unresolved tie.
+  const first = eligible[0]!;
+  if (eligible.some(row => row.price_amount === null ||
+      publicVariantName(row) !== publicVariantName(anchor) ||
+      (row.visibility === 'public' ? row.description : '') !==
+      (anchor.visibility === 'public' ? anchor.description : ''))) return null;
+  if (!first.is_default && eligible[1]?.price_amount === first.price_amount) return null;
+  return variantOffer(item, first, true);
 }
 
 export async function getEligibleOfferRepository(

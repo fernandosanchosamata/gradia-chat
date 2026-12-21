@@ -8,11 +8,13 @@ import {
 } from './catalog-contracts.js';
 import {
   getEligibleOfferRepository,
+  lowestEligibleRepository,
   listProtectedTermsRepository,
   searchCatalogRepository,
 } from './catalog-repository.js';
 
 export interface CatalogService {
+  lowestEligible(tenantId: string, offerRef: string): Promise<CatalogOfferResult>;
   searchCatalog(tenantId: string, input?: unknown): Promise<CatalogSearchResult>;
   getOffer(tenantId: string, offerRef: string): Promise<CatalogOfferResult>;
   listProtectedTerms(tenantId: string): Promise<string[]>;
@@ -24,6 +26,14 @@ export interface CatalogService {
  */
 export function createCatalogService(db: PostgresDatabase): CatalogService {
   return {
+    async lowestEligible(tenantId, offerRef) {
+      const ref = decodeCatalogOfferRef(offerRef);
+      if (!isUuid(tenantId) || !ref) return { status: 'not_found' };
+      return db.withTenant(tenantId, async client => {
+        const offer = await lowestEligibleRepository(client, tenantId, ref);
+        return offer ? { status: 'found' as const, offer } : { status: 'not_found' as const };
+      });
+    },
     async searchCatalog(tenantId: string, input?: unknown): Promise<CatalogSearchResult> {
       if (!isUuid(tenantId)) {
         throw new Error('tenant_id inválido para consultar el catálogo');
