@@ -169,14 +169,15 @@ El lenguaje, framework, librerías específicas de persistencia, diseño de tabl
 
 Se exige que las pruebas deterministas obligatorias de la entrega pasen en su totalidad y que no existan fallos bloqueantes conocidos sin resolver. Esto se refiere a las pruebas ejecutadas y su cobertura documentada, no a una garantía estadística de cero fallos futuros.
 
-Los siguientes valores son **propuestas iniciales de trabajo**, no métricas ya acordadas ni observadas. Los objetivos dependientes de carga, proveedor y presupuesto deberán confirmarse antes del cierre de A09 y revisarse antes de C08. No retrasar pruebas tempranas por carecer de una cifra definitiva, pero tampoco cerrar una puerta de aceptación cuantitativa sin haber acordado el objetivo y obtenido evidencia.
+Los siguientes valores son propuestas iniciales de trabajo salvo los controles bloqueantes y los umbrales expresamente aprobados. Los objetivos dependientes de carga, proveedor y presupuesto deberán confirmarse antes del cierre de A09 y revisarse antes de C08. No retrasar pruebas tempranas por carecer de una cifra definitiva, pero tampoco cerrar una puerta de aceptación cuantitativa sin haber acordado el objetivo y obtenido evidencia.
 
 | Indicador | Criterio inicial / método | Estado |
 |---|---|---|
 | Pruebas deterministas obligatorias | 100 % de casos obligatorios ejecutados aprobados; registrar cobertura, datos y limitaciones. | Criterio de aceptación propuesto; coherente con puertas del backlog. |
 | Fugas, importes incorrectos, efectos prohibidos y duplicados conocidos | Cero incidentes en los escenarios obligatorios probados; cualquier fallo bloquea la entrega afectada. | Bloqueante. |
 | Regresión conversacional | Ejecutar Golden compatibles con el MVP; repetir inicialmente 3 veces los casos críticos dependientes del LLM, con hilos aislados. Ajustar el número por riesgo y presupuesto. | Propuesta de muestreo. |
-| Naturalidad, claridad, continuidad y pertinencia | Rúbrica de 1–5 por dimensión, con anclajes observables y revisión de casos bajos; propuesta de objetivo inicial: media ≥4/5 por dimensión y revisión de toda calificación ≤2/5. | Calibrar con el usuario y casos reales sintéticos; no sustituye bloqueantes. |
+| Naturalidad | Media ≥ 3/5. Ver [rúbrica y método BL-A09](../validation/BL-A09_CRITERIOS_EVALUACION.md). | Umbral aprobado por el responsable el 2026-12-21. |
+| Claridad, continuidad y pertinencia | Media ≥ 4/5 por dimensión. Se propone revisar toda nota ≤ 2/5, incluida naturalidad. | Propuesta pendiente de calibración. Se mantienen los controles bloqueantes. |
 | Recuperación RAG | Medir proporción de consultas con evidencia relevante entre los fragmentos recuperados (hit@k), y calidad de respuesta final; incluir consultas sin evidencia y documentos desactivados. | Definir k, corpus y umbral en A04/A09. Aislamiento y vigencia son bloqueantes. |
 | Latencia de IA y WhatsApp | Medir p50/p95 del turno completo, tiempos de componentes y tasa de timeout. Separar frío/caliente, texto simple, catálogo, RAG y concurrencia. | Definir objetivos en A09 con línea base; no existe SLO numérico acordado. |
 | Concurrencia y capacidad | Probar como mínimo dos tenants sintéticos, varios hilos independientes y ráfagas sobre un mismo hilo; medir tasa de errores y espera. | El volumen y duración de carga se fijan según demanda piloto estimada. |

@@ -1,9 +1,13 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Fase 2C y publicación por propósito.
+- **Agente / sesión:** Codex · BL-A09 · Criterios de evaluación para Golden 08.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit de código:** `main`, base `1ad1261`, Fase 2C hasta `afebc7a`. Al preparar el cierre solo queda la documentación de 2C para su commit. Los estados sin commit de entradas anteriores son históricos.
+- **Rama y base:** `main` limpia al inicio en `284746f` (Fase 2C, código hasta `afebc7a`). Esta sesión solo modifica documentación, preparada para publicación por propósito.
+
+## Criterios de evaluación · 2026-12-21
+
+[Guía de BL-A09](../validation/BL-A09_CRITERIOS_EVALUACION.md). Naturalidad ≥ 3/5 aprobada. El desglose por perfil y los demás umbrales de calidad siguen propuestos. Se contrastaron los cinco diálogos de Golden 07 y la rúbrica con los archivos locales. Prueba directa con Node y tsx de `explicitDiscountRequest(normalizeForMatch(texto))`: GC27-4 y L02-7 originales devuelven false. Es una comprobación aislada del detector. Próximo paso: reproducir ambos turnos en el motor y adaptar las expectativas de Golden 08 sin alterar las líneas base. Sin cambios al motor, suite completa, Evals pagadas ni despliegue. Lote y presupuesto pendientes de autorización.
 
 ## Fase 2C · 2026-12-21
 
