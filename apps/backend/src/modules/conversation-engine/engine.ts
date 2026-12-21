@@ -1,4 +1,5 @@
 import { acceptTurnFacts, normalizeForMatch } from './fact-validation.js';
+import { discountSubject, resolveDiscountSubject } from './discount-focus.js';
 import { explicitDiscountRequest, minimumQuote, negotiatedAmount, rejectedQuote } from './discount-response.js';
 import { isRunFenceConflictError } from '@mastra/core/storage';
 import { enqueueSendMessageJobRepository } from '../jobs/job-repository.js';
@@ -436,26 +437,32 @@ export function createConversationEngine(
 
       const policySnapshot = buildAssistantPolicySnapshot(assistant);
       const assistantInstructions = buildAssistantInstructions(assistant);
-      const recentOfferAliases: string[] = [];
       const aliasToOfferRef = new Map<string, string>();
       for (const ref of [...new Set([
         ...workingMemory.recentOfferRefs,
         ...(workingMemory.currentItemRef ? [workingMemory.currentItemRef] : []),
       ])]) {
-        const alias = `offer-${recentOfferAliases.length + 1}`;
+        const alias = `offer-${aliasToOfferRef.size + 1}`;
         aliasToOfferRef.set(alias, ref);
-        recentOfferAliases.push(alias);
       }
 
       // Restrict replay of old labels without making an urgent response
       // depend on successful access to the catalog.
       let visibilityUnavailable = false;
+      let publicNames = new Map<string,string>();
       try {
-        protectedTerms = await catalogService.listProtectedTerms(tenantId);
+        const visibility = await catalogService.getTurnVisibility(tenantId,
+          policySnapshot.capabilities.queryCatalog ? [...aliasToOfferRef.values()] : []);
+        protectedTerms = visibility.terms;
+        publicNames = visibility.names;
       } catch {
         visibilityUnavailable = true;
       }
       const hidden = protectedText(protectedTerms);
+      // Keep ordinal positions even when a reference has expired.
+      const recentOfferAliases = [...aliasToOfferRef].map(([alias,ref])=>({
+        alias, name:publicNames.get(ref) ?? null, recent:workingMemory.recentOfferRefs.includes(ref),
+      }));
       const visibleHistory = visibilityUnavailable ? [] : effectiveHistory.filter(m => !hidden(m.content));
       const visibleMemory = {
         needSummary: visibilityUnavailable || hidden(workingMemory.needSummary ?? '') ? null : workingMemory.needSummary,
@@ -673,20 +680,37 @@ export function createConversationEngine(
         if (!assistant.canQueryCatalog || !assistant.canRecommend || !assistant.allowPriceInformation ||
             assistant.handoffOnUnauthorizedDiscount) return refused();
         const recent = workingMemory.recentOfferRefs;
-        const named = singleCatalogItem && query && namesQuery(normalizedMessage)
-          ? presentationOffers(singleCatalogItem) : [];
-        const focus = resolvedOffers.size === 1 ? [...resolvedOffers.keys()][0] :
-          recent.length === 1 ? recent[0] : undefined;
-        // The reference locates the parent. It never registers a choice.
-        const anchor = query ? named[0]?.offerRef : focus;
-        if (!anchor || accepted.ambiguities.length || (hasAmbiguousReference && !exactMatch) ||
-            resolvedOffers.size > 1 || (resolvedOffers.size && !resolvedOffers.has(anchor)) ||
-            (!query && !recent.includes(anchor))) {
-          return guardAndSave(english ? 'Which option do you mean?' : '¿Para qué opción buscas un mejor precio?',
-            makeGuardContext());
-        }
+        const clarify = () => guardAndSave(
+          english ? 'Which option do you mean?' : '¿Para qué opción buscas un mejor precio?',makeGuardContext());
+        if (accepted.ambiguities.length || rawSemantic.references.length>1) return clarify();
+        const subject = discountSubject(context.inboundText);
+        // A missing contextual alias can be disambiguated by the message.
+        // Never repair an invalid, foreign or superseded reference by name.
+        const missingAlias = singleReference?.resolution==='contextual' && singleReference.offerRef===null;
+        if (hasAmbiguousReference && !(subject && missingAlias)) return clarify();
+        let anchor:string|undefined;
         let minimum;
         try {
+          if (subject) {
+            if (hidden(subject) || subject.length>200 || publicNames.size!==aliasToOfferRef.size) return clarify();
+            const {items} = await catalogService.searchCatalog(tenantId,{query:subject,limit:20});
+            if (items.length===20) return clarify();
+            const match = resolveDiscountSubject(subject,items.flatMap(presentationOffers),
+              visibleHistory.filter(m=>m.origin==='assistant').map(m=>m.content),
+              offer=>makeGuardContext({offers:[offer]}));
+            if (!match || (singleReference?.resolution==='explicit' && !resolvedOffers.has(match.offerRef))) {
+              return clarify();
+            }
+            anchor = match.offerRef;
+          } else {
+            const named = singleCatalogItem && query && namesQuery(normalizedMessage)
+              ? presentationOffers(singleCatalogItem) : [];
+            const focus = resolvedOffers.size===1 ? [...resolvedOffers.keys()][0] :
+              recent.length===1 ? recent[0] : undefined;
+            anchor = query ? (named.length===1 ? named[0]?.offerRef : undefined) : focus;
+            if (!anchor || (resolvedOffers.size && !resolvedOffers.has(anchor)) ||
+                (!query && !recent.includes(anchor))) return clarify();
+          }
           minimum = await catalogService.lowestEligible(tenantId, anchor);
         } catch {
           return failTurn(tenantId, context, 'catalog_unavailable', true);
@@ -949,6 +973,15 @@ export function createConversationEngine(
           durationRequested: /\b(?:cuanto dura|duracion|how long|duration)\b/.test(normalizedMessage),
           durationSources,
         };
+      }
+      // A reaction to cost alone neither requests nor rules out a concession.
+      if (!english && !turnActions.length && accepted.intents.length === 1 &&
+          accepted.intents[0] === 'price_objection' && accepted.safetySignal === 'none' &&
+          /\b(?:descuentos?|rebajas?|promocion(?:es)?|precio (?:minimo|mas bajo)|no (?:hay|tenemos) alternativas)\b/.test(
+            normalizeForMatch(candidateText))) {
+        candidateText = assistant.canRecommend && assistant.canQueryCatalog
+          ? 'Entiendo, es una inversión importante. ¿Quieres que revisemos otras opciones?'
+          : 'Entiendo que el precio te preocupe. Puedes tomarte tu tiempo para decidir.';
       }
       const guard = guardCandidateResponse(candidateText, finalGuardContext);
       if (!guard.ok) {

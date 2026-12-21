@@ -90,7 +90,7 @@ function buildDeterministicSemantic(context: SemanticModelContext, currentMessag
   ];
   for (const { pattern, index, mention } of referencePatterns) {
     if (!pattern.test(lower)) continue;
-    const offerRef = context.recentOfferAliases[index] ?? null;
+    const offerRef = context.recentOfferAliases.filter(o=>o.recent)[index]?.alias ?? null;
     references.push({
       mention,
       offerRef,

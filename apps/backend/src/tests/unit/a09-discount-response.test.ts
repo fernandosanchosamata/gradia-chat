@@ -1,8 +1,30 @@
 import { describe, expect, it } from 'vitest';
+import { discountSubject, resolveDiscountSubject } from '../../modules/conversation-engine/discount-focus.js';
 import { explicitDiscountRequest } from '../../modules/conversation-engine/discount-response.js';
 import { guardCandidateResponse } from '../../modules/conversation-engine/output-guard.js';
 
 describe('D-P3 · rebaja explícita', () => {
+  it('identifica el objeto de una negociación sin depender de una categoría del negocio',()=>{
+    expect(discountSubject('¿Me dejas la bicicleta en 400?')).toBe('bicicleta');
+    expect(discountSubject('¿La bicicleta tiene descuento?')).toBe('bicicleta');
+    expect(discountSubject('¿Qué descuento me das por el abrigo?')).toBe('abrigo');
+    expect(discountSubject('¿Me puedes bajar el precio del abrigo?')).toBe('abrigo');
+    expect(discountSubject('¿Me das un descuento de 25%?')).toBeNull();
+    expect(discountSubject('¿Me haces un descuento para la sesión inicial?')).toBe('sesión inicial');
+  });
+  it('no recupera nombres parciales, menciones sin importe, precios caducados o nombres duplicados',()=>{
+    const offer = {name:'Plan anual',itemName:'Plan anual',offerRef:'A',priceAmount:'600',currency:'PEN',
+      kind:'service' as const,description:'',commercialConditions:'',updatedAt:''};
+    const guard = ()=>({allowedPrices:[{offerName:offer.name,amount:600,currency:'PEN'}],
+      priceInformationAllowed:true,discountAllowed:false,internalValues:[]});
+    for (const text of ['Plan anual.', 'Plan anual cuesta S/ 550.', 'Plan anuales por S/ 600.']) {
+      expect(resolveDiscountSubject('plan',[offer],[text],guard)).toBeNull();
+    }
+    const history = ['Plan anual cuesta S/ 600.'];
+    expect(resolveDiscountSubject('plan',[offer],history,guard)).toBe(offer);
+    expect(resolveDiscountSubject('plan',[offer,{...offer,offerRef:'B'}],history,guard)).toBeNull();
+    expect(resolveDiscountSubject('plan',[offer,{...offer,name:'Plan',offerRef:'B'}],history,guard)).toBeNull();
+  });
   it.each(['¿cuesta 450 soles?', 'no me dejas el paquete en 450', '¿me dejas el paquete en casa?',
     '¿me dejas el paquete en 450%?', '¿me dejas el paquete en 450 usd?', 'si pago hoy son 450'])(
     'no interpreta como oferta negociada %s', text => expect(explicitDiscountRequest(text)).toBe(false));

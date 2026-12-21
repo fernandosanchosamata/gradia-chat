@@ -109,7 +109,7 @@ export interface SemanticWorkingMemory {
 export interface SemanticModelContext {
   language: string;
   workingMemory: SemanticWorkingMemory;
-  recentOfferAliases: readonly string[];
+  recentOfferAliases: readonly { alias:string; name:string|null; recent:boolean }[];
   recentHistory: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>;
 }
 

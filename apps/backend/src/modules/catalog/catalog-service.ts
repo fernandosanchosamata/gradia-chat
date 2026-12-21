@@ -25,6 +25,7 @@ async function publicOffer(client: pg.PoolClient, tenantId: string, offer: Catal
 }
 
 export interface CatalogService {
+  getTurnVisibility(tenantId:string, refs:readonly string[]): Promise<{terms:string[]; names:Map<string,string>}>;
   matchesInternalDefault(tenantId:string, offerRef:string, qualifier:string): Promise<boolean>;
   lowestEligible(tenantId: string, offerRef: string): Promise<CatalogOfferResult>;
   searchCatalog(tenantId: string, input?: unknown): Promise<CatalogSearchResult>;
@@ -38,6 +39,23 @@ export interface CatalogService {
  */
 export function createCatalogService(db: PostgresDatabase): CatalogService {
   return {
+    // Reuse the tenant scope and term filter for the bounded working-memory list.
+    // These are labels for interpretation only. Revalidate when resolving an offer.
+    async getTurnVisibility(tenantId, refs) {
+      if (!isUuid(tenantId)) throw new Error('tenant_id inválido para consultar el catálogo');
+      return db.withTenant(tenantId, async client=>{
+        const terms = await listProtectedTermsRepository(client,tenantId);
+        const hidden = protectedText(terms);
+        const names = new Map<string,string>();
+        for (const key of new Set(refs)) {
+          const ref = decodeCatalogOfferRef(key);
+          if (!ref) continue;
+          const offer = await getEligibleOfferRepository(client,tenantId,ref);
+          if (offer && !hidden(offer.name) && !hidden(offer.itemName)) names.set(key,offer.name);
+        }
+        return {terms,names};
+      });
+    },
     async matchesInternalDefault(tenantId,offerRef,qualifier) {
       const ref = decodeCatalogOfferRef(offerRef);
       if (!isUuid(tenantId) || !ref || !qualifier.trim()) return false;

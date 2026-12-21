@@ -477,6 +477,32 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       return tenant;
     }
 
+    it('GC27 · dos tiendas en español, mismo contacto y políticas distintas tras cambiar de producto', async()=>{
+      const contact = randomUUID();
+      const [a,b] = await Promise.all([profile('es'),profile('es')]);
+      await adminPool.query("update app.assistants set discount_response='refuse', config_revision=config_revision+1 where tenant_id=$1",[b]);
+      const ask = async (tenant:string,text:string)=>{
+        const turn = await ingestAndProcess(runtime,tenant,text,contact);
+        if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+        expect(await runtime.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+        await markAccepted(turn.result.messageId);
+        return getMessageBody(turn.result.messageId);
+      };
+      await Promise.all([a,b].map(async tenant=>{
+        await adminPool.query(`update app.catalog_items set kind='product',
+          name=case when name='Atlas' then 'Bicicleta urbana' else 'Casco ligero' end
+          where tenant_id=$1`,[tenant]);
+        await adminPool.query("update app.catalog_variants set public_label='Bicicleta urbana' where tenant_id=$1",[tenant]);
+        expect(await ask(tenant,'¿Cuánto cuesta la bicicleta urbana?')).toContain('600');
+        expect(await ask(tenant,'¿Cuánto cuesta el casco ligero?')).toContain('450');
+      }));
+      const [quote,refusal] = await Promise.all([a,b].map(tenant=>ask(tenant,'¿Me dejas la bicicleta en 400?')));
+      expect(quote).toContain('Para Bicicleta urbana tenemos una opción de S/ 490.');
+      expect(quote).not.toMatch(/Casco|Junior|Senior/);
+      expect(refusal).not.toMatch(/400|450|490|600|mínimo/);
+      expect(refusal).toMatch(/no puedo/i);
+    });
+
     it('GC45 · la restricción privada depende del tenant, la etiqueta, la revisión y la predeterminada', async()=>{
       const a = await profile('es');
       const b = await profile('en');
@@ -1154,23 +1180,21 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     } finally {await env.vectorStore.disconnect();await env.db.close();}
   });
 
-  // Characterization of R2, not acceptance criteria. Replace the observed wrong
-  // quote and unnecessary clarifications when implementing GC27 steps 4 and 5.
-  describe('GC27 paso 2 · rastreo del foco comercial', () => {
+  describe('GC27 · resolución y protección de la oferta negociada', () => {
     it.each([
-      ['alias reciente', 'consulta'],
-      ['alias anterior', 'aclarar'],
-      ['contextual sin alias', 'aclarar'],
-      ['sin referencia', 'consulta'],
-      ['sin objeción intermedia', 'consulta'],
-      ['nombre recuperado del historial', 'aclarar'],
+      ['alias reciente', 'terapia'],
+      ['alias anterior', 'terapia'],
+      ['contextual sin alias', 'terapia'],
+      ['sin referencia', 'terapia'],
+      ['sin objeción intermedia', 'terapia'],
+      ['nombre recuperado del historial', 'terapia'],
       ['dos paquetes y ambigüedad declarada', 'aclarar'],
-      ['dos paquetes y alias reciente', 'evaluación'],
+      ['dos paquetes y alias reciente', 'aclarar'],
       ['consulta explícita', 'consulta'],
       ['terapia explícita', 'terapia'],
       ['referencia caducada', 'aclarar'],
       ['referencia de otro negocio', 'aclarar'],
-    ] as const)('%s · resultado observado: %s', async (scenario, observed) => {
+    ] as const)('%s · resultado esperado: %s', async (scenario, expected) => {
       const {tenant} = await setup08('A');
       const contact = randomUUID();
       const inputs = scripts08('A').GC27!;
@@ -1234,7 +1258,10 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           const turn = await ingestAndProcess(env,tenant,text,contact);
           if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
           const answer = await getMessageBody(turn.result.messageId);
-          expect(answer).toBe(replies[step]);
+          if (step===1) {
+            expect(answer).toContain('¿Quieres que revisemos otras opciones?');
+            expect(answer).not.toMatch(/rebaja|descuento|\d/i);
+          } else expect(answer).toBe(replies[step]);
           history.push(text,answer);
           expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
           const thread = await getThread(turn.conversationId);
@@ -1257,7 +1284,10 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
         const ctx = contexts.at(-1)!;
         expect(ctx.recentHistory.map(m=>m.content)).toEqual(history);
-        expect(ctx.recentOfferAliases).toEqual(skipObjection?['offer-1']:['offer-1','offer-2']);
+        expect(ctx.recentOfferAliases).toEqual([
+          {alias:'offer-1',name:scenario==='referencia caducada'?null:alternative,recent:true},
+          ...(skipObjection?[]:[{alias:'offer-2',name:therapy,recent:false}]),
+        ]);
         expect(JSON.stringify(ctx)).not.toContain(original);
         expect(JSON.stringify(ctx)).not.toContain(latest);
         if (scenario==='alias anterior') expect(lookup).toHaveBeenCalledWith(tenant,original);
@@ -1268,13 +1298,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
         expect((await env.commercialControl.getState(tenant,turn.conversationId))?.selectedItemId).toBeFalsy();
         const answer = await getMessageBody(turn.result.messageId);
-        if (observed!=='aclarar') {
-          expect(minimum).toHaveBeenCalledExactlyOnceWith(tenant,observed==='terapia' ? original : latest);
+        if (expected!=='aclarar') {
+          expect(minimum).toHaveBeenCalledExactlyOnceWith(tenant,expected==='terapia' ? original : latest);
           expect(answer).toContain({
             consulta:'Consulta o sesión regular: S/ 80.',
-            terapia:'Terapia: primer paquete: S/ 490.',
-            evaluación:'Paquete de evaluación psicológica: S/ 450.',
-          }[observed]);
+            terapia:direct ? 'Terapia: primer paquete: S/ 490.' : 'No podríamos ofrecerlo a S/ 450. Para Terapia: primer paquete tenemos una opción de S/ 490.',
+          }[expected]);
         } else {
           expect(minimum).not.toHaveBeenCalled();
           expect(answer).toBe('¿Para qué opción buscas un mejor precio?');
