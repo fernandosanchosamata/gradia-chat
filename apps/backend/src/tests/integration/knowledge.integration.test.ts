@@ -23,6 +23,15 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
   let service: KnowledgeService;
   let adminPool: ReturnType<typeof createAdminPool>;
   const createdDocuments: Array<{ tenantId: string; documentId: string }> = [];
+  const isolatedTenants: string[] = [];
+
+  // A zero-hit assertion requires a corpus without other matching documents.
+  async function isolatedTenant() {
+    const id = randomUUID();
+    await adminPool.query("insert into app.tenants(id,name) values ($1,'Revisiones sintéticas')",[id]);
+    isolatedTenants.push(id);
+    return id;
+  }
 
   async function cleanupDocument(tenantId: string, documentId: string): Promise<void> {
     await vectorStore.deleteDocument({ tenantId, documentId }).catch(() => undefined);
@@ -70,6 +79,9 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
   afterAll(async () => {
     for (const created of createdDocuments) {
       await cleanupDocument(created.tenantId, created.documentId).catch(() => undefined);
+    }
+    for (const id of isolatedTenants) {
+      await adminPool.query('delete from app.tenants where id=$1',[id]);
     }
     await vectorStore?.disconnect();
     await db?.close();
@@ -177,23 +189,24 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
   });
 
   it('AI-06 invalida la revisión anterior, publica la nueva y la excluye al desactivar', async () => {
+    const tenant = await isolatedTenant();
     // Keep the local embedding coordinates stable across runs.
     const token = 'revisionmostrador';
     const oldCode = `antiguo${token}`;
     const newCode = `nuevo${token}`;
-    const document = await createDocument(TENANT_ALPHA, {
+    const document = await createDocument(tenant, {
       title: `Documento ${token}`,
       content: `## Regla primera\nEl código vigente es ${oldCode} y se atiende en mostrador.`,
       active: true,
     });
-    await processAll(TENANT_ALPHA);
-    const oldSearch = await service.searchKnowledge(TENANT_ALPHA, {
+    await processAll(tenant);
+    const oldSearch = await service.searchKnowledge(tenant, {
       query: `${oldCode} mostrador`,
     });
     expect(oldSearch.status).toBe('found');
 
     // Actualizar antes de procesar la nueva revisión deja el documento sin cobertura.
-    const updated = await service.updateDocument(TENANT_ALPHA, document.id, {
+    const updated = await service.updateDocument(tenant, document.id, {
       title: `Documento ${token}`,
       content: `## Regla segunda\nEl código vigente es ${newCode} y se atiende por ventanilla.`,
       active: true,
@@ -202,26 +215,26 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
     expect(updated.indexedRevision).toBeNull();
     expect(updated.indexStatus).toBe('pending');
 
-    const staleVectorSearch = await service.searchKnowledge(TENANT_ALPHA, {
+    const staleVectorSearch = await service.searchKnowledge(tenant, {
       query: `${oldCode} mostrador`,
     });
     expect(staleVectorSearch).toEqual({ status: 'not_found' });
 
-    const outcomes = await processAll(TENANT_ALPHA);
+    const outcomes = await processAll(tenant);
     const ours = outcomes.filter((outcome) => outcome.documentId === document.id);
     expect(ours.some((outcome) => outcome.status === 'indexed' && outcome.revision === '2')).toBe(
       true,
     );
 
-    const current = await service.getDocument(TENANT_ALPHA, document.id);
+    const current = await service.getDocument(tenant, document.id);
     expect(current.indexStatus).toBe('ready');
     expect(current.indexedRevision).toBe('2');
 
-    const oldAfter = await service.searchKnowledge(TENANT_ALPHA, {
+    const oldAfter = await service.searchKnowledge(tenant, {
       query: `${oldCode} mostrador`,
     });
     expect(oldAfter).toEqual({ status: 'not_found' });
-    const newSearch = await service.searchKnowledge(TENANT_ALPHA, {
+    const newSearch = await service.searchKnowledge(tenant, {
       query: `${newCode} ventanilla`,
     });
     expect(newSearch.status).toBe('found');
@@ -233,7 +246,7 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
     const remainingVectors = await adminPool.query<{ count: string }>(
       `select count(*)::text as count from app_vectors.knowledge_chunks
         where metadata->>'tenantId' = $1 and metadata->>'documentId' = $2`,
-      [TENANT_ALPHA, document.id],
+      [tenant, document.id],
     );
     expect(remainingVectors.rows[0]?.count).toBe('1');
     expect(
@@ -241,32 +254,33 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
         `select count(*)::text as count from app_vectors.knowledge_chunks
           where metadata->>'tenantId' = $1 and metadata->>'documentId' = $2
             and metadata->>'revision' = '1'`,
-        [TENANT_ALPHA, document.id],
+        [tenant, document.id],
       ),
     ).toMatchObject({ rows: [{ count: '0' }] });
-    await service.setDocumentActive(TENANT_ALPHA, document.id, false);
+    await service.setDocumentActive(tenant, document.id, false);
     for (const query of [oldCode+' mostrador', newCode+' ventanilla']) {
-      expect(await service.searchKnowledge(TENANT_ALPHA, {query})).toEqual({status:'not_found'});
+      expect(await service.searchKnowledge(tenant, {query})).toEqual({status:'not_found'});
     }
   });
 
   it('cancela un trabajo obsoleto si el documento cambia antes de procesar la revisión', async () => {
-    const token = randomUUID().replaceAll('-', '').slice(0, 10);
+    const tenant = await isolatedTenant();
+    const token = 'revisionborrador';
     const oldCode = `inicial${token}`;
     const newCode = `final${token}`;
-    const document = await createDocument(TENANT_ALPHA, {
+    const document = await createDocument(tenant, {
       title: `Borrador ${token}`,
       content: `## Borrador\nContenido inicial ${oldCode} antes de corregir.`,
       active: true,
     });
-    const updated = await service.updateDocument(TENANT_ALPHA, document.id, {
+    const updated = await service.updateDocument(tenant, document.id, {
       title: `Borrador ${token}`,
       content: `## Corregido\nContenido final ${newCode} después de corregir.`,
       active: true,
     });
     expect(updated.contentRevision).toBe('2');
 
-    const outcomes = await processAll(TENANT_ALPHA);
+    const outcomes = await processAll(tenant);
     const ours = outcomes.filter((outcome) => outcome.documentId === document.id);
     expect(
       ours.some(
@@ -279,14 +293,14 @@ describe('BL-A04 - conocimiento textual, indexación durable y PgVector', () => 
     expect(ours.some((outcome) => outcome.status === 'indexed' && outcome.revision === '2')).toBe(
       true,
     );
-    const current = await service.getDocument(TENANT_ALPHA, document.id);
+    const current = await service.getDocument(tenant, document.id);
     expect(current.indexStatus).toBe('ready');
     expect(current.indexedRevision).toBe('2');
     expect(
-      await service.searchKnowledge(TENANT_ALPHA, { query: oldCode }),
+      await service.searchKnowledge(tenant, { query: oldCode }),
     ).toEqual({ status: 'not_found' });
     expect(
-      (await service.searchKnowledge(TENANT_ALPHA, { query: newCode })).status,
+      (await service.searchKnowledge(tenant, { query: newCode })).status,
     ).toBe('found');
   });
 
