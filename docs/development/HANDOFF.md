@@ -1,9 +1,13 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · GC27 · paso 2, reproducción local.
+- **Agente / sesión:** Codex · BL-A09 · GC27 · pasos 3 a 5, validación local.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en 293b256. Pruebas 70d08b6 y documentación en commit separado.
+- **Rama y base:** main limpia al inicio en d3c2bc1. Motor y regresiones c7f51a6, documentación en commit separado.
+
+## GC27 · pasos 3 a 5 · 2026-12-21
+
+[Correcciones y límites de a09.v18](../validation/BL-A09_GC27_CORRECCIONES.md). Objeciones sin adelantar negativas, alias con nombres públicos vigentes y contraste del objeto negociado con catálogo e historial aceptado. Doce regresiones y dos tiendas en español. Windows, Node v24.22.1, PostgreSQL y memoria locales, modelos simulados. npm test 159 aprobadas, npm run test:integration 143 aprobadas y una omitida de pago, npm run typecheck y npm run build correctos. Sin nuevas llamadas al modelo por turno, migración, gasto ni despliegue. Próximo paso: preparar Golden 08 R3 en español con a09.v18, identificador independiente, saldo conciliado y autorización específica antes de ejecutar. Los lotes anteriores están consumidos.
 
 ## GC27 · paso 2 · 2026-12-21
 

@@ -2,6 +2,8 @@
 
 **2026-12-21 · Fallo reproducido en local.** Continuación del [diagnóstico de contexto](BL-A09_GC27_CONTEXTO.md) tras [Golden 08 R2](BL-A09_GOLDEN_08_R2.md). El código productivo de a09.v17 permanece intacto. Esta prueba describe el comportamiento observado para poder cambiarlo en una entrega posterior. Una aserción que reproduce el fallo no acredita que el negocio esté funcionando correctamente.
 
+**Actualización posterior.** Las aserciones de caracterización originales se conservan en el commit 70d08b6. El [informe de los pasos 3 a 5](BL-A09_GC27_CORRECCIONES.md) contiene las expectativas y el filtro de pruebas actuales.
+
 ## Método
 
 En [conversation-engine.integration.test.ts](../../apps/backend/src/tests/integration/conversation-engine.integration.test.ts) se reutilizan los mensajes en español de GC27, el perfil A de Golden 08 y las tres respuestas previas de R2. Los modelos se sustituyen por dobles de Mastra con salidas explícitas. El motor, el catálogo PostgreSQL, las guardas, la memoria del hilo y el control comercial se ejecutan localmente. El arnés simula la aceptación de cada mensaje previo. Se observan las invocaciones reales de getOffer y lowestEligible sin reemplazar su implementación.
