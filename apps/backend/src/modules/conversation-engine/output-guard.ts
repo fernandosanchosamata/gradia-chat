@@ -3,6 +3,8 @@ import { protectedText } from '../catalog/catalog-visibility.js';
 
 export interface AllowedPriceOffer {
   offerName: string;
+  /** Public evidence bound to the selection actually applied on this turn. */
+  selectedDescription?: string;
   itemName?: string;
   currency: string;
   amount: number;
@@ -308,12 +310,19 @@ function priceMentionsAreGrounded(
         const duration = /^dura \d+ (?:minutos?|horas?) y (?:cuesta|vale|sale)\b/.test(segment.trim());
         const outcome = /^(?:al final )?(?:te explican los resultados y )?recibes un (?:informe|resumen)(?: con [a-z]+(?: de [a-z]+)?)?,? por$/.test(prefix);
         const continuedDetail = mentions.length === 1 && (duration || outcome);
+        // A confirmation can introduce a second sentence quoting the selected
+        // offer's public description. Require the complete clause, not a substring.
+        const inclusion = /^(incluye .+) y(?: cuesta| vale| sale)?$/.exec(prefix)?.[1];
+        const confirmation = /^(?:(?:puedo confirmar|confirmo) la seleccion de|elegiste|seleccionaste|he seleccionado) (.+)$/.exec(previous.trim());
+        const confirmedDetail = mentions.length === 1 && inclusion && candidate?.selectedDescription &&
+          confirmation?.[1] === normalize(candidate.offerName).trim() &&
+          normalize(candidate.selectedDescription).split(/[.;!?\n]/).some(part=>part.trim()===inclusion);
         const afterIntro = /^como [^,]+,\s+(?:el |la )?(.+)$/.exec(previous.trim())?.[1];
         const introducedSubject = candidate && afterIntro &&
           afterIntro.startsWith(normalize(candidate.offerName).trim() + ' ') &&
           !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(afterIntro);
         if (candidate && previousOffers.size === 1 && occurrences.length === 0 &&
-            ((continuation && clearSubject) || (continuedDetail && (clearSubject || introducedSubject)))) {
+            (confirmedDetail || (continuation && clearSubject) || (continuedDetail && (clearSubject || introducedSubject)))) {
           // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
           offer = candidate;
         } else if (priorAnchors.length && occurrences.length === 0 && mentions.length === 1 &&

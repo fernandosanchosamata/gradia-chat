@@ -1131,7 +1131,10 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           selected.add(i);
           return mockToolCallResult('choice-'+i,'setCommercialSelection',{});
         }
-        return mockTextResult(['Elegiste Terapia: primer paquete. Prefieres atención virtual.',
+        const confirmation = gc==='GC45'
+          ? 'Puedo confirmar la selección de Terapia: primer paquete. Incluye ocho sesiones individuales de 50 minutos y cuesta 600 PEN. Tendré en cuenta tu preferencia por la atención virtual; la modalidad se confirma al coordinar la cita. Me falta información para confirmar la variante que mencionas.'
+          : 'Elegiste Terapia: primer paquete. Prefieres atención virtual.';
+        return mockTextResult([confirmation,
           'Ahora prefieres presencial.', 'Elegiste Consulta o sesión regular.',
           'Consulta o sesión regular cuesta S/ 90. Prefieres atención presencial.'][i]!);
       },

@@ -372,6 +372,7 @@ export function createConversationEngine(
         offers?: readonly CatalogOffer[];
         knowledgeHits?: ReadonlyArray<{ documentId: string }>;
         commercialActionState?: OutputGuardContext['commercialActionState'];
+        selectedRef?: string | null;
       } = {}): OutputGuardContext => {
         const guardOffers = options.offers ?? [];
         const guardKnowledge = options.knowledgeHits ?? [];
@@ -380,7 +381,10 @@ export function createConversationEngine(
               if (offer.priceAmount === null) return [];
               const amount = Number(offer.priceAmount);
               if (!Number.isFinite(amount)) return [];
-              return [{ offerName: offer.name, itemName: offer.itemName, currency: offer.currency, amount }];
+            return [{ offerName: offer.name, itemName: offer.itemName, currency: offer.currency, amount,
+              ...(options.commercialActionState?.selectionApplied && offer.offerRef === options.selectedRef
+                ? {selectedDescription:offer.description} : {}),
+            }];
             })
           : [];
         return {
@@ -945,7 +949,9 @@ export function createConversationEngine(
       if (needsSelectionTool && !commercialActionState.selectionApplied) {
         return failTurn(tenantId, context, 'selection_not_applied', false);
       }
-      const finalGuardContext = makeGuardContext({ offers, knowledgeHits, commercialActionState });
+      const finalGuardContext = makeGuardContext({
+        offers, knowledgeHits, commercialActionState, selectedRef: acceptedSelectionOfferRef,
+      });
       // Scope coverage to a single offer and a direct inquiry. Never replay a tool
       // or impose quote requirements on handoffs, refusals or selections.
       const candidates = offers.length === 1 ? offers : offers.filter(offer =>

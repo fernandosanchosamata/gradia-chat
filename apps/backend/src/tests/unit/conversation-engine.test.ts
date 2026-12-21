@@ -135,6 +135,26 @@ describe('BL-A05 - guardas de salida', () => {
     }).ok).toBe(false);
   });
 
+  it('GC45 · vincula la inclusión literal solo a la selección y tarifa de ese negocio', () => {
+    const name = 'Plan de sonido';
+    const detail = 'Incluye dos altavoces y un micrófono';
+    const answer = 'Puedo confirmar la selección de ' + name + '. ' + detail + ' y cuesta 120 PEN.';
+    const offer = {offerName:name, currency:'PEN', amount:120};
+    const selected = {...offer,selectedDescription:detail+'.'};
+    const context = {...base,commercialActionState:{selectionApplied:true,preferenceApplied:false},allowedPrices:[selected]};
+    expect(guardCandidateResponse(answer,context)).toEqual({ok:true});
+    expect(guardCandidateResponse(answer.replace('Puedo confirmar la selección de','Elegiste'),context)).toEqual({ok:true});
+    for (const invalid of [
+      answer.replace('120','125'), answer.replace('PEN','USD'), answer.replace('dos','tres'),
+      answer.replace(name,name+' y otro servicio'), answer.replace('Incluye','Otra oferta. Incluye'),
+      answer.replace('120 PEN','120 PEN y 120 PEN'),
+    ]) expect(guardCandidateResponse(invalid,context).ok).toBe(false);
+    for (const allowedPrices of [[offer],[{...selected, amount:140}],[{...selected,selectedDescription:'Incluye dos auriculares.'}],[selected,selected]]) {
+      expect(guardCandidateResponse(answer,{...context,allowedPrices}).ok).toBe(false);
+    }
+    expect(guardCandidateResponse(answer,{...context,priceInformationAllowed:false}).ok).toBe(false);
+  });
+
   it('A09 acepta precios correctos con énfasis, punto y coma o sujeto en la cláusula previa', () => {
     const catalog = {
       ...base,
