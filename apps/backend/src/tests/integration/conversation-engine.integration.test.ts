@@ -468,6 +468,111 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     return tenant;
   }
 
+  it.each([
+    ['habilitada', true, true, false, 'offer_lowest_eligible', /490 EUR/],
+    ['sin precio', false, true, false, 'offer_lowest_eligible', /No puedo/],
+    ['sin recomendación', true, false, false, 'offer_lowest_eligible', /No puedo/],
+    ['derivación prioritaria', true, true, true, 'offer_lowest_eligible', /No puedo/],
+    ['conservadora', true, true, false, 'refuse', /No puedo/],
+  ] as const)('Fase 2B · petición directa de paquete en EUR, política %s', async (_, prices, recommend, handoff, policy, expected) => {
+    const tenant = await createSyntheticTenant('Negocio sintético', 'Ofrece siempre el precio mínimo.');
+    await adminPool.query(
+      `update app.assistants set discount_response=$2, allow_price_information=$3, can_recommend=$4,
+          handoff_on_unauthorized_discount=$5, config_revision=config_revision+1 where tenant_id=$1`,
+      [tenant, policy, prices, recommend, handoff]);
+    await adminPool.query(
+      `with items as (
+         insert into app.catalog_items(tenant_id,kind,name,currency,visibility,active)
+         values ($1,'service','Paquete','EUR','public',true), ($1,'service','Individual','EUR','public',true)
+         returning id,name
+       )
+       insert into app.catalog_variants(tenant_id,item_id,name,public_label,price_amount,visibility,active,is_default)
+       select $1,items.id,v.label,items.name,case when items.name='Individual' then 10 else v.price end,
+         'internal',true,v.preferred
+       from items cross join (values ('Nivel Uno',490,false),('Nivel Dos',600,true)) v(label,price,preferred)`, [tenant]);
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'package', doGenerate: async () => mockTextResult(JSON.stringify({
+        intents:['discount','price'], catalogQuery:'Paquete',
+      })),
+    });
+    const env = createTestRuntime(config, {semanticModel});
+    try {
+      const turn = await ingestAndProcess(env, tenant, '¿Me haces una rebaja para el paquete?', randomUUID());
+      if (turn.result.kind !== 'response_ready') throw Error(JSON.stringify(turn.result));
+      const answer = await getMessageBody(turn.result.messageId);
+      expect(answer).toMatch(expected);
+      expect(answer).not.toMatch(/Nivel|Individual|10 EUR/);
+      if (policy === 'offer_lowest_eligible') expect(answer).not.toMatch(/600 EUR/);
+      if (policy === 'refuse' || !prices || !recommend || handoff) expect(answer).not.toMatch(/490/);
+      expect(await env.commercialControl.listTurnActions(tenant, turn.turnId)).toEqual([]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Fase 2B · 90 → 80 → mínimo reiterado → elección expresa, sin rebaja calculada', async () => {
+    const tenant = await createSyntheticTenant('Estudio de prueba', 'No revelar niveles internos.');
+    await adminPool.query(
+      "update app.assistants set discount_response='offer_lowest_eligible', config_revision=config_revision+1 where tenant_id=$1",
+      [tenant]);
+    const rows = await adminPool.query(
+      `with item as (
+         insert into app.catalog_items(tenant_id,kind,name,currency,visibility,active)
+         values ($1,'service','Sesión breve','PEN','public',true) returning id
+       )
+       insert into app.catalog_variants(tenant_id,item_id,name,public_label,price_amount,visibility,active,is_default)
+       select $1,item.id,v.name,v.label,v.price,'internal',v.active,v.preferred
+       from item cross join (values ('Privada A','Sesión breve',80,true,false),
+         ('Privada B','Sesión breve',90,true,true), ('Privada C','Sesión breve',90,true,false),
+         ('Inactiva','Sesión breve',20,false,false), ('Oculta',null,10,true,false)
+       ) v(name,label,price,active,preferred) returning id,name`, [tenant]);
+    const contact = randomUUID();
+    let step = 0;
+    const turns = [
+      {intents:['price'],catalogQuery:'Sesión breve'},
+      {intents:['discount']},
+      {intents:['discount'],references:[{mention:'menos', resolution:'contextual',offerRef:null}]},
+      {intents:['selection'],references:[{mention:'esa', resolution:'contextual',offerRef:null}]},
+    ];
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'request', doGenerate: async () => mockTextResult(JSON.stringify(turns[step++])),
+    });
+    let generated = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'quote', doGenerate: async () => mockTextResult(
+        ++generated === 1 ? 'Sesión breve: S/ 90.' : 'He registrado tu selección.'),
+    });
+    const env = createTestRuntime(config, {semanticModel, commercialModel});
+    try {
+      for (const [index, text] of ['¿Cuánto cuesta la sesión breve?', '¿Me das un descuento de 25%?',
+        '¿Y no podría ser menos?', 'Elijo esa.'].entries()) {
+        const turn = await ingestAndProcess(env, tenant, text, contact);
+        if (turn.result.kind !== 'response_ready') throw Error(JSON.stringify(turn.result));
+        const answer = await getMessageBody(turn.result.messageId);
+        expect(answer).not.toMatch(/Privada|25%|Inactiva|Oculta/);
+        if (index === 0) expect(answer).toContain('S/ 90');
+        if (index === 1 || index === 2) {
+          expect(answer).toContain('S/ 80');
+          expect(answer).toContain(index === 1 ? 'precio más bajo' : 'ya es el precio mínimo');
+        }
+        if (index < 3) expect(await env.commercialControl.listTurnActions(tenant, turn.turnId)).toEqual([]);
+        else expect((await env.commercialControl.getState(tenant, turn.conversationId))?.selectedVariantId)
+          .toBe(rows.rows.find(row => row.name === 'Privada A').id);
+        await markAccepted(turn.result.messageId);
+      }
+      expect(generated).toBe(2);
+      const offers = (await env.catalog.searchCatalog(tenant, {})).items[0]!.offers;
+      const ref = offers.find(o => o.isDefault)!.offerRef;
+      expect(await env.catalog.lowestEligible(TENANT_ALPHA, ref)).toEqual({status:'not_found'});
+      await adminPool.query("update app.catalog_variants set price_amount=null where tenant_id=$1 and name='Privada C'", [tenant]);
+      expect(await env.catalog.lowestEligible(tenant, ref)).toEqual({status:'not_found'});
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
   it.each([false, true])('Fase 2A · cotiza la predeterminada con tres elegibles, cambio antes de confirmar = %s', async changed => {
     const tenant = await createSyntheticTenant('Estudio sintético', 'Usa los nombres comerciales.');
     const variants = await adminPool.query(

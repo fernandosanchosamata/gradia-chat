@@ -1,4 +1,5 @@
 import { acceptTurnFacts, normalizeForMatch } from './fact-validation.js';
+import { explicitDiscountRequest, minimumQuote } from './discount-response.js';
 import { isRunFenceConflictError } from '@mastra/core/storage';
 import { enqueueSendMessageJobRepository } from '../jobs/job-repository.js';
 import { stageOfferRefs, projectAcceptedOffers } from './accepted-offers.js';
@@ -609,7 +610,38 @@ export function createConversationEngine(
         /\b(?:lo mismo|diferencia\w*|compara\w*|same|compare)\b/.test(normalizedMessage);
       const discountRefusal = english
         ? 'I understand you are looking for a lower price. I cannot offer that discount.'
-        : 'Entiendo que buscas un precio más bajo. No puedo ofrecerte esa rebaja.';
+        : 'Entiendo que buscas una alternativa económica. No puedo ofrecerte esa rebaja.';
+      if (assistant.discountResponse === 'offer_lowest_eligible' &&
+          accepted.intents.includes('discount') && explicitDiscountRequest(normalizedMessage) &&
+          accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price'].includes(intent)) &&
+          !accepted.facts.length && accepted.safetySignal === 'none') {
+        const refused = () => guardAndSave(discountRefusal, makeGuardContext());
+        if (!assistant.canQueryCatalog || !assistant.canRecommend || !assistant.allowPriceInformation ||
+            assistant.handoffOnUnauthorizedDiscount) return refused();
+        const recent = workingMemory.recentOfferRefs;
+        const named = singleCatalogItem && query && namesQuery(normalizedMessage)
+          ? presentationOffers(singleCatalogItem) : [];
+        const focus = resolvedOffers.size === 1 ? [...resolvedOffers.keys()][0] :
+          recent.length === 1 ? recent[0] : undefined;
+        // The reference locates the parent. It never registers a choice.
+        const anchor = query ? named[0]?.offerRef : focus;
+        if (!anchor || accepted.ambiguities.length || (hasAmbiguousReference && !exactMatch) ||
+            resolvedOffers.size > 1 || (resolvedOffers.size && !resolvedOffers.has(anchor)) ||
+            (!query && !recent.includes(anchor))) {
+          return guardAndSave(english ? 'Which option do you mean?' : '¿Para qué opción buscas un mejor precio?',
+            makeGuardContext());
+        }
+        let minimum;
+        try {
+          minimum = await catalogService.lowestEligible(tenantId, anchor);
+        } catch {
+          return failTurn(tenantId, context, 'catalog_unavailable', true);
+        }
+        if (minimum.status !== 'found' || minimum.offer.priceAmount === null) return refused();
+        const offer = minimum.offer;
+        const body = minimumQuote(offer, english, recent.length === 1 && recent[0] === offer.offerRef);
+        return guardAndSave(body, { ...makeGuardContext({ offers: [offer] }), minimumVerified: true }, [offer.offerRef]);
+      }
       const clarifySelection = () => {
         const question = selectionQuestion(singleCatalogItem, english);
         return guardAndSave(question.text, makeGuardContext({ offers: [...offersForTurn.values()] }), question.refs);

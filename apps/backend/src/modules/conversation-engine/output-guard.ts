@@ -12,6 +12,7 @@ export interface OutputGuardContext {
   internalValues: readonly string[];
   protectedTerms?: readonly string[];
   availabilityEvidence?: boolean;
+  minimumVerified?: boolean;
   coverage?: {
     priceRequested: boolean;
     durationRequested: boolean;
@@ -376,6 +377,11 @@ export function guardCandidateResponse(
   }
 
   const normalizedText = normalize(trimmed);
+  // A grounded amount alone cannot establish that no cheaper offer exists.
+  if (!context.minimumVerified &&
+      /\b(?:precio (?:minimo|mas bajo)|lo menos que (?:puedo|podemos) ofrecer|(?:lowest|minimum) price)\b/.test(normalizedText)) {
+    return { ok: false, reasonCode: 'guard_unverified_minimum' };
+  }
   const monetaryText = trimmed.replace(/[*_~\x60]+/g, '').replace(/€/g, ' EUR ');
   for (const phrase of FORBIDDEN_PHRASES) {
     if (normalizedText.includes(normalize(phrase))) {
