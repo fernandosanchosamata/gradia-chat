@@ -1,9 +1,13 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Fase 2B y publicación por propósito.
+- **Agente / sesión:** Codex · BL-A09 · Fase 2C y publicación por propósito.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y último commit de código:** `main`, publicado en `origin/main` hasta `d81e3f3`. Golden 07, dictamen y fases previas publicados por propósito hasta `d8cca1a`. Fase 2B en `5130eba`, `855c604` y `d81e3f3`. Al preparar el cierre solo quedaba documentación para su commit. Los estados sin commit de entradas anteriores son históricos.
+- **Rama y último commit de código:** `main`, base `1ad1261`, Fase 2C hasta `afebc7a`. Al preparar el cierre solo queda la documentación de 2C para su commit. Los estados sin commit de entradas anteriores son históricos.
+
+## Fase 2C · 2026-12-21
+
+[Matriz P5 y evidencia T01–T17](../validation/BL-A09_FASE_2C_LOCAL.md). Pendiente de validación. Autorizada y aplicada solo en local la migración `20261221000003_a09_message_prompt_version.sql`. Versión `a09.v15`. Se verifican privacidad de contexto, precios agrupados y cancelación de pendientes incompatibles. Se aislaron dos pruebas A04 con coincidencias ajenas. 144 unitarias y 120 de integración aprobadas, D05-paid omitida, tipos y build correctos. Modelos y transporte simulados. Sin staging, despliegue ni evaluación pagada. Siguiente paso: revisar la matriz y preparar la decisión de alcance, autorización y presupuesto de Golden 08. Antes de desplegar coordinar migraciones y workers, incluidas versiones de prompt.
 
 ## Fase 2B · 2026-12-21
 

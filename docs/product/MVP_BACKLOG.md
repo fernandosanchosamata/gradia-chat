@@ -186,6 +186,8 @@ La preparación no requiere construir funcionalidades adicionales del PoC ni rep
 
 **BL-A09 · [Fase 2B](../validation/BL-A09_FASE_2B_LOCAL.md) · Pendiente de validación · 2026-12-21.** Política de rebaja por asistente y mínimo por ítem publicados. Migración solo local. Pasaron 131 unitarias y 115 de integración, una omitida, tipos y build. Siguen pendientes P5 y Golden 08.
 
+**BL-A09 · [Fase 2C y matriz P5](../validation/BL-A09_FASE_2C_LOCAL.md) · Pendiente de validación · 2026-12-21.** T01–T17 con evidencia determinista. Se corrigieron filtrado de contexto, precios de listas y despacho de candidatos de otra versión. Migración T15 solo local. 144 unitarias y 120 de integración aprobadas, D05-paid omitida, tipos y build correctos. BL-A09 sigue en curso, pendientes revisión y Golden 08.
+
 **Depende de:** BL-A01 para comenzar; BL-A02 a BL-A08 para el cierre.  
 **Resultado:** evidencia de que la conversación funciona con calidad suficiente para avanzar, no solo que responde.
 
