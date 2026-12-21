@@ -1,9 +1,13 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · GC27 · diagnóstico del contexto comercial.
+- **Agente / sesión:** Codex · BL-A09 · GC27 · paso 2, reproducción local.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en 11a028b. Solo documentación en commit separado.
+- **Rama y base:** main limpia al inicio en 293b256. Pruebas 70d08b6 y documentación en commit separado.
+
+## GC27 · paso 2 · 2026-12-21
+
+[Resultados por escenario](../validation/BL-A09_GC27_REPRODUCCION.md). Windows, Node v24.22.1, PostgreSQL y Mastra locales, modelos simulados. Doce escenarios de caracterización, npm run test:integration 142 aprobadas y una omitida de pago, npm run typecheck correcto. Reproducida la cotización incorrecta. Con objeción intermedia se conserva terapia, pero la rama de descuento rechaza esa referencia anterior. Sin objeción solo queda consulta en las referencias estructuradas. Siguiente acción recomendada: diseñar juntos los pasos 5 y 4, proteger primero la familia antes de calcular el mínimo y verificar después la recuperación desde evidencia aceptada. Convertir las caracterizaciones a expectativas de negocio al corregir. Sin cambios al motor, gasto ni despliegue.
 
 ## GC27 · paso 1 · 2026-12-21
 
