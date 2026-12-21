@@ -1,3 +1,4 @@
 # Preserve the exact bytes recorded by the local migration ledger.
 supabase/migrations/20261219000001_m05_dispatch_revision.sql text eol=lf
 supabase/migrations/20261221000001_m02_catalog_default_variant.sql text eol=lf
+supabase/migrations/20261221000002_a09_discount_response.sql text eol=lf

@@ -52,6 +52,7 @@ function configFromProfile(profile: AssistantProfile): Record<string, unknown> {
     policies: {
       priceInformation: profile.allowPriceInformation,
       authorizedDiscount: profile.allowAuthorizedDiscount,
+      discountResponse: profile.discountResponse,
       knownAvailability: profile.allowKnownAvailability,
       handoffOnPurchaseIntent: profile.handoffOnPurchaseIntent,
       handoffOnUnauthorizedDiscount: profile.handoffOnUnauthorizedDiscount,
@@ -195,6 +196,25 @@ describe('BL-A02 - configuración persistente del asistente, activación y contr
   afterAll(async () => {
     await runtime?.close();
     await adminPool?.end();
+  });
+
+  it('Fase 2B · valida la política por tenant y la conserva con clientes anteriores', async () => {
+    const original = await getAssistant(adminAlpha.accessToken);
+    const beta = await getAssistant(adminBeta.accessToken);
+    const legacy = updatedConfig(original);
+    delete (legacy.policies as Record<string, unknown>).discountResponse;
+    const body = (discountResponse: string) => ({
+      ...legacy, policies: { ...(legacy.policies as object), discountResponse },
+    });
+    try {
+      expect((await putConfig(adminAlpha.accessToken, body('calculate'))).status).toBe(400);
+      expect((await putConfig(adminAlpha.accessToken, body('offer_lowest_eligible'))).status).toBe(200);
+      expect((await putConfig(adminAlpha.accessToken, legacy)).status).toBe(200);
+      expect((await getAssistant(adminAlpha.accessToken)).discountResponse).toBe('offer_lowest_eligible');
+      expect(await getAssistant(adminBeta.accessToken)).toEqual(beta);
+    } finally {
+      await putConfig(adminAlpha.accessToken, configFromProfile(original));
+    }
   });
 
   it('persiste las seis secciones, incrementa config_revision y sobrevive al reinicio', async () => {

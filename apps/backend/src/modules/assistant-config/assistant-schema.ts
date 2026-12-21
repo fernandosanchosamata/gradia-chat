@@ -43,6 +43,7 @@ const capabilitiesSchema = z.strictObject({
 const policiesSchema = z.strictObject({
   priceInformation: z.boolean(),
   authorizedDiscount: z.boolean(),
+  discountResponse: z.enum(['refuse', 'offer_lowest_eligible']).optional(),
   knownAvailability: z.boolean(),
   handoffOnPurchaseIntent: z.boolean(),
   handoffOnUnauthorizedDiscount: z.boolean(),

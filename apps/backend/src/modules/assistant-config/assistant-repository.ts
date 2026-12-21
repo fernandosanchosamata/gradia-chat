@@ -24,6 +24,7 @@ export interface AssistantProfile {
   canRecommend: boolean;
   allowPriceInformation: boolean;
   allowAuthorizedDiscount: boolean;
+  discountResponse?: AssistantConfigUpdate['policies']['discountResponse'];
   allowKnownAvailability: boolean;
   handoffOnPurchaseIntent: boolean;
   handoffOnUnauthorizedDiscount: boolean;
@@ -55,6 +56,7 @@ interface AssistantRow {
   can_recommend: boolean;
   allow_price_information: boolean;
   allow_authorized_discount: boolean;
+  discount_response: NonNullable<AssistantProfile['discountResponse']>;
   allow_known_availability: boolean;
   handoff_on_purchase_intent: boolean;
   handoff_on_unauthorized_discount: boolean;
@@ -67,7 +69,7 @@ const ASSISTANT_COLUMNS = `id, tenant_id, name, language, business_name, busines
   business_activity, business_goal, tone, formality, response_length, use_emojis,
   custom_instructions, enabled, config_revision, activation_epoch, can_query_catalog,
   can_query_knowledge, can_record_preferences, can_recommend, allow_price_information,
-  allow_authorized_discount, allow_known_availability, handoff_on_purchase_intent,
+  allow_authorized_discount, discount_response, allow_known_availability, handoff_on_purchase_intent,
   handoff_on_unauthorized_discount, handoff_on_unknown_information, created_at, updated_at`;
 
 function toIso(value: Date | string): string {
@@ -98,6 +100,7 @@ function mapAssistantRow(row: AssistantRow): AssistantProfile {
     canRecommend: row.can_recommend,
     allowPriceInformation: row.allow_price_information,
     allowAuthorizedDiscount: row.allow_authorized_discount,
+    discountResponse: row.discount_response,
     allowKnownAvailability: row.allow_known_availability,
     handoffOnPurchaseIntent: row.handoff_on_purchase_intent,
     handoffOnUnauthorizedDiscount: row.handoff_on_unauthorized_discount,
@@ -149,6 +152,7 @@ export async function updateAssistantConfigRecord(
             handoff_on_purchase_intent = $20,
             handoff_on_unauthorized_discount = $21,
             handoff_on_unknown_information = $22,
+            discount_response = coalesce($23, discount_response),
             config_revision = config_revision + 1
       where tenant_id = $1::uuid
       returning ${ASSISTANT_COLUMNS}`,
@@ -175,6 +179,7 @@ export async function updateAssistantConfigRecord(
       input.policies.handoffOnPurchaseIntent,
       input.policies.handoffOnUnauthorizedDiscount,
       input.policies.handoffOnUnknownInformation,
+      input.policies.discountResponse ?? null,
     ],
   );
   const row = result.rows[0];
