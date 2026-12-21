@@ -1063,7 +1063,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     const tenant = await createSyntheticTenant(fixture.business,fixture.instructions);
     await seedHorizonte13Catalog(adminPool,tenant,fixture.catalog);
     await adminPool.query(
-      `update app.assistants set discount_response=$2, tone=$3, config_revision=config_revision+1 where tenant_id=$1`,
+      `update app.assistants set language='es', discount_response=$2, tone=$3, config_revision=config_revision+1 where tenant_id=$1`,
       [tenant,profile==='A'?'offer_lowest_eligible':'refuse',profile==='A'?'cercano':'neutral']);
     if (profile==='A') {
       const defaults = await adminPool.query(
@@ -1244,8 +1244,9 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }));
   });
 
-  if (process.env.A09_PAID==='GOLDEN-08' && process.env.npm_command==='exec') {
-    it('A09-paid Golden 08', async () => {
+  const repeat08 = process.env.A09_PAID==='GOLDEN-08-R2';
+  if ((repeat08 || process.env.A09_PAID==='GOLDEN-08') && process.env.npm_command==='exec') {
+    it(repeat08 ? 'A09-paid Golden 08 R2' : 'A09-paid Golden 08', async () => {
       const {model,openBatch,logEval} = await import('../helpers/a09-naturalidad-provider.js');
       const {D05_VECTOR_INDEX} = await import('../../modules/knowledge/knowledge-contracts.js');
       const profiles = ['A','B'] as const;

@@ -17,9 +17,11 @@ const batches = {
   'GOLDEN-06': { cap: 0.10, prior: 0.171214560, embeddings: 0.000442460, prompt: 'a09.v11' },
   'GOLDEN-07': { cap: 0.05, prior: 0.200577980, embeddings: 0.000814580, prompt: 'a09.v12' },
   'GOLDEN-08': { cap: 3, prior: 0.219806780, embeddings: 0.001183860, prompt: 'a09.v16' },
+  'GOLDEN-08-R2': { cap: 3, prior: 0.226959285, embeddings: 0.001551460, prompt: 'a09.v17' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
 if (!Object.hasOwn(batches, BATCH)) throw Error('opt_in');
+const golden08 = BATCH === 'GOLDEN-08' || BATCH === 'GOLDEN-08-R2';
 export const realRag = true;
 const ledger = join(tmpdir(), 'gradia-a09-' + BATCH.toLowerCase() + '.jsonl');
 // Tope total original NATURALIDAD-01/02: USD 0,10. NATURALIDAD-01 consumió USD 0,000568920.
@@ -27,20 +29,20 @@ const { cap: BATCH_CAP, prior: PRIOR_A09, embeddings: PRIOR_EMBEDDINGS, prompt }
 const TOTAL_CAP = 2;
 const EMBEDDING_CAP = 0.10;
 // Reserva conservadora por llamada (32 KB y 1500 tokens máximos) y por embedding.
-const CALL_RESERVE = BATCH === 'GOLDEN-08' ? 0.008 : 0.004;
+const CALL_RESERVE = golden08 ? 0.008 : 0.004;
 const EMBED_RESERVE = 0.001;
 
 export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(row) + '\n');
 
 export function openBatch(round: number) {
-  if (BATCH === 'GOLDEN-08' && (process.env.A09_APPROVED_BATCH !== BATCH ||
+  if (golden08 && (process.env.A09_APPROVED_BATCH !== BATCH ||
       String(prompt) !== PROTECTED_ASSISTANT_PROMPT_VERSION)) throw Error('approval_or_version');
   if (process.env.A09_PAID !== BATCH || process.env.npm_command !== 'exec' || round !== 1) {
     throw Error('opt_in');
   }
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw Error('missing_key');
-  const sha = BATCH==='GOLDEN-08' ? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim() : undefined;
+  const sha = golden08 ? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim() : undefined;
   if (existsSync(ledger) || existsSync(ledger + '.lock')) throw Error('batch_used');
   writeFileSync(ledger + '.lock', '', { flag: 'wx', mode: 0o600 });
   writeFileSync(ledger, '', { flag: 'wx', mode: 0o600 });
@@ -60,7 +62,7 @@ export function openBatch(round: number) {
   let completed = false;
   const attempts = new Map<string,number>();
   const countAttempt = (stage:string, limit:number) => {
-    if (BATCH !== 'GOLDEN-08') return;
+    if (!golden08) return;
     const id = label+'-'+stage;
     const count = (attempts.get(id) ?? 0)+1;
     if (!label || count>limit) {
@@ -200,7 +202,7 @@ export function openBatch(round: number) {
       return request(await req.json() as Record<string, unknown>);
     },
     async grade08(profile:Profile, dialog:string) {
-      if (BATCH !== 'GOLDEN-08' || judged.has(label)) throw Error('invalid_grade');
+      if (!golden08 || judged.has(label)) throw Error('invalid_grade');
       judged.add(label);
       const response = await request({
         response_format: {type:'json_object'},

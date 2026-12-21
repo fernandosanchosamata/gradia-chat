@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { check08, fixture08, judge08, parse08, report08, scripts08, thresholds } from '../helpers/golden-08.js';
 
 describe('Golden 08 offline',()=>{
-  it('el nombre del lote por sí solo no abre el proveedor', async ()=>{
-    vi.stubEnv('A09_PAID','GOLDEN-08');
-    vi.stubEnv('A09_APPROVED_BATCH',undefined);
+  it.each([undefined,'GOLDEN-08'])('R2 rechaza autorización ausente o ajena (%s)', async approval=>{
+    vi.stubEnv('A09_PAID','GOLDEN-08-R2');
+    vi.stubEnv('A09_APPROVED_BATCH',approval);
     vi.stubEnv('OPENROUTER_API_KEY',undefined);
     try {
       const {openBatch} = await import('../helpers/a09-naturalidad-provider.js');
@@ -26,6 +26,7 @@ describe('Golden 08 offline',()=>{
       expect(regular.variants!.every(v=>v.visibility===(profile==='A'?'internal':'public'))).toBe(true);
       expect(regular.variants!.map(v=>Number(v.priceAmount))).toEqual([80,90,90]);
       expect(judge08(profile)).toContain('Retoma temas');
+      expect(judge08(profile)).toContain('Español');
     }
   });
   it('detecta precios cruzados, mínimos anticipados y propuestas aceptadas',()=>{
