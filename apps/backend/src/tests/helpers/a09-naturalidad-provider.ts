@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process';
+import { judge08, parse08, type Profile } from './golden-08.js';
+import { PROTECTED_ASSISTANT_PROMPT_VERSION } from '../../modules/assistant-config/assistant-instructions.js';
 import { createOpenRouterEmbeddings, D05_MODEL } from '../../modules/knowledge/openrouter-embeddings.js';
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +16,7 @@ const batches = {
   'NATURALIDAD-02': { cap: 0.099431080, prior: 0.146736955, embeddings: 0.000436320, prompt: 'a09.v10' },
   'GOLDEN-06': { cap: 0.10, prior: 0.171214560, embeddings: 0.000442460, prompt: 'a09.v11' },
   'GOLDEN-07': { cap: 0.05, prior: 0.200577980, embeddings: 0.000814580, prompt: 'a09.v12' },
+  'GOLDEN-08': { cap: 3, prior: 0.219806780, embeddings: 0.001183860, prompt: 'a09.v16' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
 if (!Object.hasOwn(batches, BATCH)) throw Error('opt_in');
@@ -23,21 +27,25 @@ const { cap: BATCH_CAP, prior: PRIOR_A09, embeddings: PRIOR_EMBEDDINGS, prompt }
 const TOTAL_CAP = 2;
 const EMBEDDING_CAP = 0.10;
 // Reserva conservadora por llamada (32 KB y 1500 tokens máximos) y por embedding.
-const CALL_RESERVE = 0.004;
+const CALL_RESERVE = BATCH === 'GOLDEN-08' ? 0.008 : 0.004;
 const EMBED_RESERVE = 0.001;
 
 export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(row) + '\n');
 
 export function openBatch(round: number) {
+  if (BATCH === 'GOLDEN-08' && (process.env.A09_APPROVED_BATCH !== BATCH ||
+      prompt !== PROTECTED_ASSISTANT_PROMPT_VERSION)) throw Error('approval_or_version');
   if (process.env.A09_PAID !== BATCH || process.env.npm_command !== 'exec' || round !== 1) {
     throw Error('opt_in');
   }
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw Error('missing_key');
+  const sha = BATCH==='GOLDEN-08' ? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim() : undefined;
   if (existsSync(ledger) || existsSync(ledger + '.lock')) throw Error('batch_used');
   writeFileSync(ledger + '.lock', '', { flag: 'wx', mode: 0o600 });
   writeFileSync(ledger, '', { flag: 'wx', mode: 0o600 });
-  logEval({ start: round, batch: BATCH, prompt, date: new Date(), cap: BATCH_CAP });
+  logEval({ start: round, batch: BATCH, prompt, date: new Date(), cap: BATCH_CAP, sha,
+    model:model.modelId, judge, prior:PRIOR_A09, totalCap:TOTAL_CAP });
 
   const send = globalThis.fetch;
   const judged = new Set<string>();
@@ -50,8 +58,22 @@ export function openBatch(round: number) {
   let embeddingSpent = 0;
   let label = '';
   let completed = false;
+  const attempts = new Map<string,number>();
+  const countAttempt = (stage:string, limit:number) => {
+    if (BATCH !== 'GOLDEN-08') return;
+    const id = label+'-'+stage;
+    const count = (attempts.get(id) ?? 0)+1;
+    if (!label || count>limit) {
+      blocked = true;
+      throw Error('attempt_limit');
+    }
+    attempts.set(id,count);
+  };
 
   const request = async (body: Record<string, unknown>, grading = false) => {
+    const context = extractTurnContextFromPrompt(body.messages) as CommercialModelContext | null;
+    const stage = grading ? 'judge' : context?.accepted ? 'commercial' : 'semantic';
+    countAttempt(stage,stage==='commercial'?2:1);
     const payload = JSON.stringify({
       ...body, model: grading ? judge : model.modelId, max_tokens: 1500,
       provider: { max_price: { prompt: 0.2, completion: 0.5 }, allow_fallbacks: false },
@@ -97,8 +119,6 @@ export function openBatch(round: number) {
       unverified = true;
       throw Error('provider_payload');
     }
-    const context = extractTurnContextFromPrompt(body.messages) as CommercialModelContext | null;
-    const stage = grading ? 'judge' : context?.accepted ? 'commercial' : 'semantic';
     if (typeof usage?.cost !== 'number' || !Number.isFinite(usage.cost) || usage.cost < 0 || usage.cost > CALL_RESERVE) {
       logEval({ round, label, stage, unverified_usage: true });
       unverified = true;
@@ -135,6 +155,7 @@ export function openBatch(round: number) {
   const provider = createOpenRouterEmbeddings({
     apiKey: key,
     reserve() {
+      countAttempt('embedding',label.endsWith('-index') ? 13 : 1);
       const exposure = spent + outstanding + EMBED_RESERVE;
       const embeddingExposure = embeddingSpent + outstandingEmbedding + EMBED_RESERVE;
       if (stopped || blocked || unverified || exposure > BATCH_CAP || PRIOR_A09 + exposure > TOTAL_CAP ||
@@ -178,6 +199,16 @@ export function openBatch(round: number) {
       if (req.url !== 'https://a09.invalid/v1/chat/completions') throw Error('unexpected_endpoint');
       return request(await req.json() as Record<string, unknown>);
     },
+    async grade08(profile:Profile, dialog:string) {
+      if (BATCH !== 'GOLDEN-08' || judged.has(label)) throw Error('invalid_grade');
+      judged.add(label);
+      const response = await request({
+        response_format: {type:'json_object'},
+        messages: [{role:'system',content:judge08(profile)}, {role:'user',content:dialog}],
+      },true);
+      const payload = await response.json() as {choices:{message:{content:string}}[]};
+      return parse08(payload.choices[0]!.message.content);
+    },
     async grade(dialog: string) {
       await request({
         messages: [
@@ -190,7 +221,7 @@ export function openBatch(round: number) {
       }, true);
     },
     complete() {
-      if (completed || stopped || outstanding !== 0 || outstandingEmbedding !== 0) throw Error('unverified_usage');
+      if (completed || stopped || blocked || unverified || outstanding !== 0 || outstandingEmbedding !== 0) throw Error('unverified_usage');
       completed = true;
       logEval({ round, complete: true, batch: BATCH, spent, embeddingSpent });
     },

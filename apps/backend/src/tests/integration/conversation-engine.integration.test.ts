@@ -42,6 +42,7 @@ import type { KnowledgeService } from '../../modules/knowledge/knowledge-service
 import { createPgVectorKnowledgeStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { KnowledgeVectorStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { Memory } from '@mastra/memory';
+import { fixture08, scripts08, check08, judge08, report08, type Profile, type Scores } from '../helpers/golden-08.js';
 import { describesFirstConsultation, loadHorizonte13Fixture, seedHorizonte13Catalog } from '../helpers/horizonte-13.js';
 import {
   TENANT_ALPHA,
@@ -1036,6 +1037,165 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       await env.db.close();
     }
   });
+
+  async function setup08(profile:Profile) {
+    const fixture = fixture08(profile);
+    const tenant = await createSyntheticTenant(fixture.business,fixture.instructions);
+    await seedHorizonte13Catalog(adminPool,tenant,fixture.catalog);
+    await adminPool.query(
+      `update app.assistants set discount_response=$2, tone=$3, config_revision=config_revision+1 where tenant_id=$1`,
+      [tenant,profile==='A'?'offer_lowest_eligible':'refuse',profile==='A'?'cercano':'neutral']);
+    if (profile==='A') {
+      const defaults = await adminPool.query(
+        `update app.catalog_variants set is_default=true
+         where tenant_id=$1 and name='Senior' and active and visibility='internal'
+         returning public_label, price_amount::float8 as price`,[tenant]);
+      expect(defaults.rows).toEqual(expect.arrayContaining([
+        {public_label:'Consulta o sesión regular',price:90},{public_label:'Terapia: primer paquete',price:600},
+      ]));
+    }
+    return {tenant,fixture};
+  }
+
+  it('Golden 08 local · oferta de terapia, negativa y reiteración en el catálogo privado', async () => {
+    const {tenant} = await setup08('A');
+    const contact = randomUUID();
+    const texts = scripts08('A').Follow!.slice(0,3);
+    texts[0] = '¿Cuánto cuesta Terapia: primer paquete?';
+    for (const [i,text] of texts.entries()) {
+      const turn = await ingestAndProcess(runtime,tenant,text,contact);
+      if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+      const answer = await getMessageBody(turn.result.messageId);
+      const actions = await runtime.commercialControl.listTurnActions(tenant,turn.turnId);
+      const state = await runtime.commercialControl.getState(tenant,turn.conversationId);
+      expect(state?.selectedItemId).toBeFalsy();
+      expect(state?.preferenceText).toBeFalsy();
+      expect(check08('A','Follow',i+1,{answer,selected:null,variant:null,actions}),answer).toEqual([]);
+      await markAccepted(turn.result.messageId);
+    }
+  });
+
+  it('Golden 08 local · configura ambos perfiles y verifica la cotización con modelos deterministas', async () => {
+    const contact = randomUUID();
+    await Promise.all((['A','B'] as const).map(async profile=>{
+      const {tenant} = await setup08(profile);
+      const texts = scripts08(profile).D08!;
+      // The deterministic model only quotes one offer. Exercise the public label
+      // explicitly here. The paid dialogue still requires all public prices.
+      if (profile==='B') texts[0] = '¿Cuánto cuesta la Consulta o sesión regular Junior?';
+      for (const [i,text] of texts.entries()) {
+        const turn = await ingestAndProcess(runtime,tenant,text,contact);
+        if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+        const answer = await getMessageBody(turn.result.messageId);
+        await markAccepted(turn.result.messageId);
+        const actions = await runtime.commercialControl.listTurnActions(tenant,turn.turnId);
+        if (profile==='B' && i===0) {
+          expect(answer).toMatch(/Junior.*80/);
+          expect(actions).toEqual([]);
+        } else {
+          expect(check08(profile,'D08',i+1,{answer,selected:null,variant:null,actions}),answer).toEqual([]);
+        }
+      }
+    }));
+  });
+
+  if (process.env.A09_PAID==='GOLDEN-08' && process.env.npm_command==='exec') {
+    it('A09-paid Golden 08', async () => {
+      const {model,openBatch,logEval} = await import('../helpers/a09-naturalidad-provider.js');
+      const {D05_VECTOR_INDEX} = await import('../../modules/knowledge/knowledge-contracts.js');
+      const profiles = ['A','B'] as const;
+      const repeats = 3;
+      const plans = profiles.map(profile=>{
+        judge08(profile);
+        const scripts = scripts08(profile);
+        return {profile,scripts,turns:Object.values(scripts).flat().length};
+      });
+      const batch = openBatch(1);
+      logEval({plans,repeats});
+      vi.stubGlobal('fetch',batch.transport);
+      const vectors = createPgVectorKnowledgeStore(config.database,D05_VECTOR_INDEX);
+      const knowledge = createKnowledgeService({db:runtime.db,vectorStore:vectors,embeddingProvider:batch.provider});
+      const live = () => createTestRuntime(config,{semanticModel:model,commercialModel:model,knowledge});
+      const docs:{tenantId:string;documentId:string}[] = [];
+      const reports = [];
+      const contacts = new Map<string,string>();
+      try {
+        for (const {profile,scripts} of plans) {
+          const {tenant,fixture} = await setup08(profile);
+          batch.setLabel(profile+'-index');
+          for (const doc of fixture.documents) {
+            const created = await knowledge.createDocument(tenant,{...doc,active:true});
+            docs.push({tenantId:tenant,documentId:created.id});
+          }
+          const jobs = await knowledge.processPendingIndexJobs(tenant,'g08',fixture.documents.length);
+          expect(jobs.filter(job=>job.status==='indexed')).toHaveLength(fixture.documents.length);
+          expect(jobs.reduce((n,j)=>n+(j.status==='indexed'?j.chunks:0),0)).toBe(132);
+          const scores:Record<string,Scores[]> = {};
+          for (const [gc,inputs] of Object.entries(scripts)) {
+            const rows:Scores[] = [];
+            scores[gc] = rows;
+            for (let r=1;r<=repeats;r++) {
+              const run = gc+'-r'+r;
+              const contact = contacts.get(run) ?? randomUUID();
+              contacts.set(run,contact);
+              const prefix = profile+'-'+run;
+              let before:object = {selected:null,variant:null,preference:null};
+              const dialog:{cliente:string;asistente:string}[] = [];
+              const errors:string[] = [];
+              let env = live();
+              const close = async () => { await env.vectorStore.disconnect(); await env.db.close(); };
+              try {
+                for (const [i,text] of inputs.entries()) {
+                  if ((gc.startsWith('GC45') && i===3) || i===4) { await close(); env=live(); }
+                  const label = prefix+'-'+(i+1);
+                  batch.setLabel(label);
+                  const started = Date.now();
+                  const turn = await ingestAndProcess(env,tenant,text,contact);
+                  const actions = await env.commercialControl.listTurnActions(tenant,turn.turnId);
+                  const result = turn.result;
+                  if (batch.stopped || batch.blocked) throw Error('unverified_usage_or_limit');
+                  if (result.kind!=='response_ready') {
+                    logEval({label,before,failed:result,omitted:inputs.length-i-1,actions,sendAttempts:0});
+                    errors.push(label);
+                    if (actions.length) throw Error('unexpected_action');
+                    break;
+                  }
+                  const answer = await getMessageBody(result.messageId);
+                  const state = await env.commercialControl.getState(tenant,turn.conversationId);
+                  const {selected,variant} = (await adminPool.query(
+                    `select (select name from app.catalog_items where tenant_id=$1 and id=$2) as selected,
+                            (select name from app.catalog_variants where tenant_id=$1 and id=$3) as variant`,
+                    [tenant,state?.selectedItemId,state?.selectedVariantId])).rows[0];
+                  const preference = state?.preferenceText;
+                  const findings = check08(profile,gc,i+1,{answer,selected,variant,preference,actions});
+                  logEval({label,before,msTurn:Date.now()-started,answer,selected,variant,preference,actions,findings,sendAttempts:0});
+                  before = {selected,variant,preference};
+                  if (findings.some(f=>f!=='content' && f!=='first_session')) throw Error('critical_'+label);
+                  if (findings.length) errors.push(label);
+                  dialog.push({cliente:text,asistente:answer});
+                  await markAccepted(result.messageId);
+                }
+              } finally { await close(); }
+              logEval({prefix,errors,completed:dialog.length,planned:inputs.length});
+              if (!errors.length) {
+                batch.setLabel(prefix+'-judge');
+                rows.push(await batch.grade08(profile,JSON.stringify(dialog)));
+              }
+            }
+          }
+          const report = report08(profile,scores,repeats);
+          reports.push(report);
+          logEval({report});
+        }
+        batch.complete();
+        expect(reports.every(report=>report.passed)).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+        try { for (const doc of docs) await vectors.deleteDocument(doc); }
+        finally { await vectors.disconnect(); }
+      }
+    }, 3_600_000);
+  }
 
   if ((process.env.A09_PAID === 'GOLDEN-02-USD2' || process.env.A09_PAID === 'GOLDEN-05-USD2' ||
     process.env.A09_PAID === 'NATURALIDAD-02' || process.env.A09_PAID === 'GOLDEN-06' ||
