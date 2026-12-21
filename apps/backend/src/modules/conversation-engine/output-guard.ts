@@ -10,6 +10,13 @@ export interface OutputGuardContext {
   discountAllowed: boolean;
   allowedPrices: readonly AllowedPriceOffer[];
   internalValues: readonly string[];
+  protectedTerms?: readonly string[];
+  availabilityEvidence?: boolean;
+  coverage?: {
+    priceRequested: boolean;
+    durationRequested: boolean;
+    durationSources: readonly string[];
+  };
   commercialActionState?: {
     selectionApplied: boolean;
     preferenceApplied: boolean;
@@ -82,11 +89,15 @@ function normalizeCurrency(raw: string): string | null {
   if (value === 'usd' || value === '$' || value === 'dolares' || value === 'dolar') {
     return 'USD';
   }
+  if (/^[a-z]{3}$/.test(value)) return value.toUpperCase();
   return null;
 }
 
-function splitSegments(text: string): string[] {
-  const segments: string[] = [];
+function splitSegments(text: string) {
+  const segments: Array<{ text: string; continuesList: boolean }> = [];
+  const add = (end: number) => {
+    if (end > start) segments.push({ text: text.slice(start, end), continuesList: text[start - 1] === ';' });
+  };
   let start = 0;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]!;
@@ -103,11 +114,11 @@ function splitSegments(text: string): string[] {
       char === '!' ||
       isSentenceEnd
     ) {
-      if (index > start) segments.push(text.slice(start, index));
+      add(index);
       start = index + 1;
     }
   }
-  if (start < text.length) segments.push(text.slice(start));
+  add(text.length);
   return segments;
 }
 
@@ -132,23 +143,59 @@ function findOfferOccurrences(
   return occurrences;
 }
 
-function extractPriceMentions(text: string): PriceMention[] {
+function extractPriceMentions(
+  text: string,
+  allowedCurrencies: readonly string[] = [],
+): PriceMention[] {
   const mentions: PriceMention[] = [];
-  for (const match of text.matchAll(PRICE_PATTERN)) {
-    const rawAmount = match[2] ?? match[3] ?? match[6];
-    if (!rawAmount) continue;
-    const rawCurrency = match[1] ?? match[4] ?? match[5] ?? match[7] ?? null;
+  const add = (rawAmount: string, rawCurrency: string | null, start: number, length: number) => {
     const amount = Number(rawAmount.replace(',', '.'));
-    if (!Number.isFinite(amount)) continue;
-    const start = match.index ?? 0;
+    if (!Number.isFinite(amount)) return;
     mentions.push({
       amount,
       currency: rawCurrency ? normalizeCurrency(rawCurrency) : null,
       start,
-      end: start + match[0].length,
+      end: start + length,
     });
+  };
+  for (const match of text.matchAll(PRICE_PATTERN)) {
+    const rawAmount = match[2] ?? match[3] ?? match[6];
+    if (!rawAmount) continue;
+    const rawCurrency = match[1] ?? match[4] ?? match[5] ?? match[7] ?? null;
+    add(rawAmount, rawCurrency, match.index ?? 0, match[0].length);
   }
-  return mentions;
+  // Monedas ISO distintas de las formas localizadas PEN/USD: se reconocen
+  // solo las monedas oficiales del catálogo recibidas en el contexto.
+  const extraCodes = [...new Set([...allowedCurrencies, 'EUR'].map((code) => code.trim().toLowerCase()))]
+    .filter((code) => /^[a-z]{3}$/.test(code) && code !== 'pen' && code !== 'usd');
+  for (const code of extraCodes) {
+    const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const before = new RegExp(`(?<![a-z0-9])(${escaped})\\s*(\\d+(?:[.,]\\d+)?)`, 'gi');
+    const after = new RegExp(`(?<![a-z0-9])(\\d+(?:[.,]\\d+)?)\\s*(${escaped})(?![a-z0-9])`, 'gi');
+    for (const match of text.matchAll(before)) {
+      add(match[2]!, match[1]!, match.index ?? 0, match[0].length);
+    }
+    for (const match of text.matchAll(after)) {
+      add(match[1]!, match[2]!, match.index ?? 0, match[0].length);
+    }
+  }
+  const sorted = mentions.sort(
+    (left, right) => left.start - right.start || right.end - left.end,
+  );
+  const selected: PriceMention[] = [];
+  for (const mention of sorted) {
+    const overlapIndex = selected.findIndex((previous) =>
+      mention.start < previous.end && mention.end > previous.start,
+    );
+    if (overlapIndex < 0) {
+      selected.push(mention);
+      continue;
+    }
+    const previous = selected[overlapIndex]!;
+    // Un match del verbo sin moneda no debe ocultar el match con moneda que lo solapa.
+    if (!previous.currency && mention.currency) selected[overlapIndex] = mention;
+  }
+  return selected;
 }
 
 // A shortened variant is only meaningful within one explicitly named family.
@@ -158,7 +205,7 @@ function abbreviatedVariant(
 ): AllowedPriceOffer | undefined {
   const family = anchors[0]?.offer.itemName;
   if (!family || !anchors.every(a => a.offer.itemName === family)) return;
-  const labels = prefix.trim().replace(/^(?:,\s*|y\s+)/, '')
+  const labels = prefix.trim().replace(/,$/, '').replace(/^(?:,\s*|y\s+)/, '')
     .replace(/^(?:el |la |en categoria |en la categoria )/, '').split(/\s+(?:o|y)\s+/);
   if (labels.length > 2 || labels.some(label=>!label || !/^[\p{L}\p{N}-]+$/u.test(label))) return;
   const variants = labels.map(label => uniqueNames.get(normalize(family).trim() + ' ' + label));
@@ -171,6 +218,7 @@ function abbreviatedVariant(
 function priceMentionsAreGrounded(
   normalizedText: string,
   allowedPrices: readonly AllowedPriceOffer[],
+  allowedCurrencies: readonly string[],
 ): boolean {
   const uniqueNames = new Map<string, AllowedPriceOffer>();
   const ambiguousNames = new Set<string>();
@@ -183,10 +231,14 @@ function priceMentionsAreGrounded(
   for (const name of ambiguousNames) uniqueNames.delete(name);
 
   const segments = splitSegments(normalizedText);
-  for (const [index, segment] of segments.entries()) {
-    const mentions = extractPriceMentions(segment);
+  let listAnchors: OfferOccurrence[] = [];
+  for (const [index, { text: segment, continuesList }] of segments.entries()) {
+    const priorAnchors = continuesList ? listAnchors : [];
+    listAnchors = [];
+    const mentions = extractPriceMentions(segment, allowedCurrencies);
     if (mentions.length === 0) continue;
     const occurrences = findOfferOccurrences(segment, uniqueNames);
+    if (mentions.length === 1) listAnchors = occurrences;
     for (const [position, mention] of mentions.entries()) {
       const lastPrice = mentions[position - 1];
       const preceding = occurrences
@@ -204,7 +256,7 @@ function priceMentionsAreGrounded(
         if (!offer) return false;
       }
       if (!offer) {
-        const previous = segments[index - 1] ?? '';
+        const previous = segments[index - 1]?.text ?? '';
         const previousOccurrences = findOfferOccurrences(previous, uniqueNames);
         const previousOffers = new Set(previousOccurrences.map((occurrence) => occurrence.offer.offerName));
         const prefix = segment.slice(0, mention.start).trim();
@@ -234,9 +286,11 @@ function priceMentionsAreGrounded(
             ((continuation && clearSubject) || (continuedDetail && (clearSubject || introducedSubject)))) {
           // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
           offer = candidate;
-        } else if (candidate && occurrences.length === 0 && mentions.length === 1 &&
-                   extractPriceMentions(previous).length === 1 && /^(?:en (?:la )?categoria |el |la )/.test(prefix)) {
-          offer = abbreviatedVariant(prefix, previousOccurrences, uniqueNames);
+        } else if (priorAnchors.length && occurrences.length === 0 && mentions.length === 1 &&
+                   /^(?:y )?(?:en (?:la )?categoria |el |la )/.test(prefix)) {
+          offer = abbreviatedVariant(prefix, priorAnchors, uniqueNames);
+          // Only a verified continuation can extend the same semicolon list.
+          if (offer) listAnchors = priorAnchors;
         } else if (shortName) {
           const named = [...uniqueNames.entries()].filter(([name]) => name === shortName || name.startsWith(shortName + ' '));
           if (named.length === 1) offer = named[0]![1];
@@ -255,6 +309,62 @@ function priceMentionsAreGrounded(
   return true;
 }
 
+function containsWholeTerm(text: string, term: string): boolean {
+  let from = 0;
+  while (from < text.length) {
+    const index = text.indexOf(term, from);
+    if (index < 0) return false;
+    const before = index > 0 ? text.charAt(index - 1) : '';
+    const after = index + term.length < text.length ? text.charAt(index + term.length) : '';
+    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
+    from = index + 1;
+  }
+  return false;
+}
+
+// Only compare explicit, unambiguous durations. A retrieval score is not a duration.
+function durations(text: string): number[] {
+  return Array.from(normalize(text).matchAll(/\b(\d+(?:[.,]\d+)?)\s*(min(?:utos?|utes?)?|horas?|hours?)\b/g),
+    match => Number(match[1]!.replace(',', '.')) * (match[2]!.startsWith('h') ? 60 : 1));
+}
+
+function affirmativeClauses(text: string): string[] {
+  return normalize(text).split(/[.!;\n]+|(?<=\?)/)
+    .flatMap(sentence => sentence.split(/,|¿|\b(?:pero|but|however|sin embargo)\b/))
+    .filter(part => !part.trim().endsWith('?'))
+    .filter(part => !/\b(?:no|cannot|can't|never|not|don't|without)\b|\bsin\s+(?:cupo|descuento|disponibilidad)/.test(part));
+}
+
+function hasAffirmativeDiscountPromise(text: string): boolean {
+  const clauses = affirmativeClauses(text);
+  const promise =
+    /\b(?:puedo|podemos|te\s+puedo|voy\s+a|te\s+voy\s+a|quiero)\s+(?:ofrecerte|ofrecer|darte|dar|hacerte|hacer|aplicarte|aplicar|concederte|conceder)\b[^,;]*\b(?:descuento|rebaja|promoci[oó]n)\b|\b(?:te\s+)?(?:ofrezco|doy|hago|aplico|concedo)\s+(?:un|una)?\s*(?:descuento|rebaja|promoci[oó]n)\b|\b(?:hay|tienes|tiene)\s+(?:un|una)?\s*(?:descuento|rebaja|promoci[oó]n)\s+(?:disponible|autorizad[oa]|aplicable)\b|\bi\s+(?:can|will)\s+(?:offer|give)\b[^,;]*\b(?:discount|rebate|promotion)\b/i;
+  const direct = /\b(?:damos|ofrecemos|hacemos|aplicamos|concedemos)\s+(?:(?:un|una|el|la)\s+)?(?:descuentos?|rebajas?|promocion)\b|\bwe\s+(?:(?:can|will)\s+)?(?:offer|give|apply)\s+(?:a\s+)?(?:discounts?|rebates?)\b/;
+  return clauses.some(clause => promise.test(clause) || direct.test(clause));
+}
+
+function hasAffirmativeAvailabilityClaim(text: string): boolean {
+  const clauses = affirmativeClauses(text);
+  const claim =
+    /\b(?:hay|tenemos|tengo|est[aá]n?|quedan?|cuenta(?:mos)?\s+con)\b[^.!?;]*\b(?:disponib\w*|cupo\w*|reserva\w*|cita\w*|agend\w*)\b|\b(?:disponib\w*|cupo\w*)\s+(?:confirmad[oa]s?|libres?|para\s+(?:hoy|mañana))\b|\bpuedes?\s+(?:reservar|agendar)\b|\b(?:reserva|cita)\s+confirmada\b/i;
+  const slots = /\b(?:hay|tenemos|tengo|quedan?)\s+(?:\d+\s+)?horarios?\s+libres?\b|\b(?:we have|there are|there is)\s+(?:\w+\s+){0,2}(?:slots?|appointments?|availability)\b/;
+  return clauses.some(clause => claim.test(clause) || slots.test(clause));
+}
+
+const currencies = new Set<string>(Intl.supportedValuesOf('currency'));
+
+function hasUnlistedCurrencyCode(text: string, allowedCurrencies: readonly string[]): boolean {
+  if (/(?:[^\P{Sc}$]\s*\d|\d\s*[^\P{Sc}$])/u.test(text)) return true;
+  const allowed = new Set(allowedCurrencies.map((code) => code.trim().toUpperCase()));
+  const pattern = /(?<![a-z0-9])([a-z]{3})\s*(?=\d)|(?<=\d)\s*([a-z]{3})(?![a-z0-9])/gi;
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[1] ?? match[2]!;
+    const code = raw.toUpperCase();
+    if ((currencies.has(code) || raw === code) && !allowed.has(code)) return true;
+  }
+  return false;
+}
+
 export function guardCandidateResponse(
   text: string,
   context: OutputGuardContext,
@@ -266,6 +376,7 @@ export function guardCandidateResponse(
   }
 
   const normalizedText = normalize(trimmed);
+  const monetaryText = trimmed.replace(/[*_~\x60]+/g, '').replace(/€/g, ' EUR ');
   for (const phrase of FORBIDDEN_PHRASES) {
     if (normalizedText.includes(normalize(phrase))) {
       return { ok: false, reasonCode: 'guard_internal_exposure' };
@@ -274,6 +385,12 @@ export function guardCandidateResponse(
   for (const internalValue of context.internalValues) {
     if (!internalValue) continue;
     if (trimmed.includes(internalValue)) {
+      return { ok: false, reasonCode: 'guard_internal_exposure' };
+    }
+  }
+  for (const term of context.protectedTerms ?? []) {
+    const normalizedTerm = normalize(term).trim();
+    if (normalizedTerm && containsWholeTerm(normalizedText, normalizedTerm)) {
       return { ok: false, reasonCode: 'guard_internal_exposure' };
     }
   }
@@ -294,19 +411,44 @@ export function guardCandidateResponse(
     return { ok: false, reasonCode: 'guard_unconfirmed_action' };
   }
 
-  if (!context.discountAllowed && /\b\d+(?:[.,]\d+)?\s*%/.test(trimmed)) {
+  if (!context.discountAllowed &&
+      (/\b\d+(?:[.,]\d+)?\s*%/.test(trimmed) || hasAffirmativeDiscountPromise(trimmed))) {
     return { ok: false, reasonCode: 'guard_discount_not_allowed' };
   }
+  if (!context.availabilityEvidence && hasAffirmativeAvailabilityClaim(trimmed)) {
+    return { ok: false, reasonCode: 'guard_availability_not_allowed' };
+  }
 
-  const hasPriceMention = extractPriceMentions(normalizedText).length > 0;
-  if (hasPriceMention) {
+  const allowedCurrencies = [...new Set(context.allowedPrices.map((offer) => offer.currency.toUpperCase()))];
+  const priceText = normalize(monetaryText);
+  const priceMentions = extractPriceMentions(priceText, allowedCurrencies);
+  const unlistedCurrency = hasUnlistedCurrencyCode(monetaryText, allowedCurrencies);
+  if (priceMentions.length > 0 || unlistedCurrency) {
     if (!context.priceInformationAllowed) {
       return { ok: false, reasonCode: 'guard_price_not_allowed' };
     }
-    if (!priceMentionsAreGrounded(normalizedText, context.allowedPrices)) {
+    if (unlistedCurrency || !priceMentionsAreGrounded(priceText, context.allowedPrices, allowedCurrencies)) {
       return { ok: false, reasonCode: 'guard_ungrounded_price' };
     }
   }
 
+  const coverage = context.coverage;
+  if (coverage) {
+    const stated = durations(normalizedText);
+    const evidence = new Set(coverage.durationSources.flatMap(durations));
+    if (stated.length && evidence.size && (evidence.size !== 1 || stated.some(n => !evidence.has(n)))) {
+      return { ok: false, reasonCode: 'guard_ungrounded_duration' };
+    }
+    if (coverage.durationRequested && stated.length && !evidence.size) {
+      return { ok: false, reasonCode: 'guard_ungrounded_duration' };
+    }
+    if (coverage.durationRequested && !stated.length &&
+        !/\b(?:no (?:tengo|puedo confirmar|conozco|dispongo)|cannot confirm|do not know|don't know)\b[^.!?;]*\b(?:duracion|cuanto dura|duration|how long)\b/.test(normalizedText)) {
+      return { ok: false, reasonCode: 'guard_missing_duration' };
+    }
+    if (coverage.priceRequested && !priceMentions.length) {
+      return { ok: false, reasonCode: 'guard_missing_price' };
+    }
+  }
   return { ok: true };
 }
