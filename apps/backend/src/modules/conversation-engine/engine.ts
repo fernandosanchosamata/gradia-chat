@@ -51,6 +51,7 @@ import { AGENT_MEMORY_OPTIONS, ensureFencedThread, memoryClaim, updateFencedThre
 import { createCommercialControlTools } from './commercial-tools.js';
 import { guardCandidateResponse, type OutputGuardContext } from './output-guard.js';
 import {
+  isStandalonePriceObjection,
   SEMANTIC_BASE_INSTRUCTIONS,
   semanticTurnSchema,
   type RawSemanticTurn,
@@ -547,6 +548,10 @@ export function createConversationEngine(
       };
 
       const english = assistant.language === 'en';
+      if (accepted.intents.length === 1 && accepted.intents[0] === 'price' &&
+          isStandalonePriceObjection(normalizedMessage)) {
+        accepted.intents = ['price_objection'];
+      }
 
       if (accepted.safetySignal === 'urgent') {
         const safeText = english
@@ -625,7 +630,7 @@ export function createConversationEngine(
         : 'Entiendo que buscas una alternativa económica. No puedo ofrecerte esa rebaja.';
       if (assistant.discountResponse === 'offer_lowest_eligible' &&
           accepted.intents.includes('discount') && explicitDiscountRequest(normalizedMessage) &&
-          accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price'].includes(intent)) &&
+          accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price', 'price_objection'].includes(intent)) &&
           !accepted.facts.length && accepted.safetySignal === 'none') {
         const refused = () => guardAndSave(discountRefusal, makeGuardContext());
         if (!assistant.canQueryCatalog || !assistant.canRecommend || !assistant.allowPriceInformation ||
@@ -891,7 +896,7 @@ export function createConversationEngine(
         normalizedMessage.includes(normalizeForMatch(offer.name)));
       const subject = candidates.length === 1 ? candidates[0] : undefined;
       if (subject && !turnActions.length &&
-          accepted.intents.every(intent => ['price', 'information', 'greeting', 'acknowledgement'].includes(intent))) {
+          accepted.intents.every(intent => ['price', 'price_objection', 'information', 'greeting', 'acknowledgement'].includes(intent))) {
         const name = normalizeForMatch(subject.name);
         // Search can return sibling variants. A sibling's valid price cannot
         // satisfy a direct quote for the explicitly named offer.

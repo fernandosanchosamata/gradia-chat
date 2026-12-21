@@ -5,7 +5,7 @@ import type {
   SemanticModelContext,
 } from './agent-context.js';
 import { extractCurrentMessageFromPrompt, extractTurnContextFromPrompt } from './agent-context.js';
-import type { Intent, RawSemanticTurn } from './semantic-schema.js';
+import { isStandalonePriceObjection, type Intent, type RawSemanticTurn } from './semantic-schema.js';
 
 function normalize(value: string): string {
   return value
@@ -75,6 +75,7 @@ function buildDeterministicSemantic(context: SemanticModelContext, currentMessag
   if (isPurchase) addIntent('purchase_intent');
   if (isAvailability) addIntent('availability');
   if (isPrice) addIntent('price');
+  if (isStandalonePriceObjection(lower)) addIntent('price_objection');
   if (isInformation) addIntent('information');
   if (isOrientation) addIntent('orientation');
   if (isRecommendation) addIntent('recommendation');

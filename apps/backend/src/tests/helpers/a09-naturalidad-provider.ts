@@ -34,7 +34,7 @@ export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(ro
 
 export function openBatch(round: number) {
   if (BATCH === 'GOLDEN-08' && (process.env.A09_APPROVED_BATCH !== BATCH ||
-      prompt !== PROTECTED_ASSISTANT_PROMPT_VERSION)) throw Error('approval_or_version');
+      String(prompt) !== PROTECTED_ASSISTANT_PROMPT_VERSION)) throw Error('approval_or_version');
   if (process.env.A09_PAID !== BATCH || process.env.npm_command !== 'exec' || round !== 1) {
     throw Error('opt_in');
   }

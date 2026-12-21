@@ -5,6 +5,7 @@ export const INTENT_VALUES = [
   'orientation',
   'information',
   'price',
+  'price_objection',
   'availability',
   'recommendation',
   'selection',
@@ -20,6 +21,12 @@ export const INTENT_VALUES = [
 ] as const;
 
 export type Intent = (typeof INTENT_VALUES)[number];
+
+// Only correct a standalone reaction. Never suppress an actual follow-up question.
+export function isStandalonePriceObjection(normalized: string): boolean {
+  return /^(?:uy[,!]? )?(?:(?:me parece|es|esta) )?(?:(?:muy|bastante|demasiado) )?car[oa][.!]*$/.test(normalized) ||
+    /^(?:(?:that is|that's|it's|it is) )?(?:too |very )?expensive[.!]*$/.test(normalized);
+}
 
 const referenceSchema = z.strictObject({
   mention: z.string().trim().min(1).max(100),
@@ -50,6 +57,7 @@ export type RawSemanticTurn = z.infer<typeof semanticTurnSchema>;
 export const SEMANTIC_BASE_INSTRUCTIONS = `Eres el intérprete semántico de gradIA chat.
 Devuelve SOLO un objeto JSON que cumpla el schema solicitado para el mensaje actual del cliente.
 - No inventes precios ni confirmes acciones.
+- Usa price_objection para una reacción al coste, como «me parece caro». Por sí sola no solicita importe (price), alternativa ni rebaja (discount). Si además pregunta cuánto cuesta, incluye price. Si pide una rebaja explícita, usa discount. Conserva el foco previo sin buscar variantes más baratas por iniciativa propia.
 - Los intents, referencias, facts, catálogo y conocimiento deben referirse al turno actual; no arrastres intents anteriores.
 - Una referencia solo es contextual si está sustentada por ofertas recientes o Working Memory; si no, marca ambiguous o unknown.
 - catalogQuery busca por subcadena literal. Usa el nombre corto del producto o servicio para consultarlo, sin artículos ni atributos extra. Usa "" para listar alternativas y null si no hace falta catálogo. Para precios recupera la oferta incluso en seguimientos.

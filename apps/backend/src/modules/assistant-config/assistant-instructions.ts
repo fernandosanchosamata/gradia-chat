@@ -1,6 +1,6 @@
 import type { AssistantProfile } from './assistant-repository.js';
 
-export const PROTECTED_ASSISTANT_PROMPT_VERSION = 'a09.v16';
+export const PROTECTED_ASSISTANT_PROMPT_VERSION = 'a09.v17';
 
 /**
  * Reglas base protegidas: se versionan en código y nunca se almacenan en la

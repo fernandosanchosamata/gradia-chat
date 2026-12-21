@@ -1057,6 +1057,39 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     return {tenant,fixture};
   }
 
+  it('GC27 · una objeción contextual no exige recotizar ni autoriza negociar', async () => {
+    const {tenant} = await setup08('A');
+    const contact = randomUUID();
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test',modelId:'gc27-replay',
+      doGenerate:async()=>mockTextResult(JSON.stringify({
+        intents:['price'],references:[{mention:'precio',resolution:'contextual',offerRef:null}],
+      })),
+    });
+    const intents:string[][] = [];
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test',modelId:'gc27-reply',doGenerate:async({prompt})=>{
+        const ctx = extractTurnContextFromPrompt(prompt) as CommercialModelContext;
+        intents.push([...ctx.accepted.intents]);
+        return mockTextResult('Entiendo, es una inversión importante.');
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      const initial = await ingestAndProcess(runtime,tenant,'¿Cuánto cuesta Terapia: primer paquete?',contact);
+      if (initial.result.kind!=='response_ready') throw Error(JSON.stringify(initial.result));
+      await markAccepted(initial.result.messageId);
+      const turn = await ingestAndProcess(env,tenant,scripts08('A').GC27![1]!,contact);
+      if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+      expect(await getMessageBody(turn.result.messageId)).toBe('Entiendo, es una inversión importante.');
+      expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+      await markAccepted(turn.result.messageId);
+      const question = await ingestAndProcess(env,tenant,'Me parece caro, ¿cuánto cuesta exactamente?',contact);
+      expect(question.result).toMatchObject({kind:'failed',reasonCode:'guard_missing_price'});
+      expect(intents).toEqual([['price_objection'],['price']]);
+    } finally { await env.vectorStore.disconnect(); await env.db.close(); }
+  });
+
   it('GC06 · ocho sesiones desde el padre público, nunca desde la descripción privada', async () => {
     const {tenant} = await setup08('A');
     await adminPool.query("update app.catalog_variants set description='Texto exclusivo del equipo' where tenant_id=$1",[tenant]);
