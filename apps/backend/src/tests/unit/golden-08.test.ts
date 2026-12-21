@@ -11,6 +11,30 @@ describe('Golden 08 offline',()=>{
       expect(()=>openBatch(1)).toThrow('approval_or_version');
     } finally { vi.unstubAllEnvs(); }
   });
+  it.each([undefined,'GOLDEN-08','GOLDEN-08-R2','GOLDEN-08-R3'])(
+    'R4 rechaza autorización ausente o ajena (%s)',
+    async approval=>{
+      vi.resetModules();
+      vi.stubEnv('A09_PAID','GOLDEN-08-R4');
+      vi.stubEnv('A09_APPROVED_BATCH',approval);
+      vi.stubEnv('OPENROUTER_API_KEY',undefined);
+      try {
+        const {openBatch} = await import('../helpers/a09-naturalidad-provider.js');
+        expect(()=>openBatch(1)).toThrow('approval_or_version');
+      } finally { vi.unstubAllEnvs(); }
+    },
+  );
+  it('R4 exige la versión vigente y la credencial antes de crear registro',async()=>{
+    vi.resetModules();
+    vi.stubEnv('A09_PAID','GOLDEN-08-R4');
+    vi.stubEnv('A09_APPROVED_BATCH','GOLDEN-08-R4');
+    vi.stubEnv('OPENROUTER_API_KEY',undefined);
+    vi.stubEnv('npm_command','exec');
+    try {
+      const {openBatch} = await import('../helpers/a09-naturalidad-provider.js');
+      expect(()=>openBatch(1)).toThrow('missing_key');
+    } finally { vi.unstubAllEnvs(); }
+  });
   const output = (answer:string)=>({answer,selected:null,variant:null,actions:[]});
   it('conserva los 27 turnos originales y aísla las variantes y los perfiles',()=>{
     const a = scripts08('A');
@@ -19,6 +43,8 @@ describe('Golden 08 offline',()=>{
     expect(Object.values(scripts08('B')).flat()).toHaveLength(3);
     expect(a.GC45![0]).toContain('Senior');
     expect([...a.GC45P!,...a.L01P!].join(' ')).not.toContain('Senior');
+    expect(3 * (Object.values(scripts08('A')).flat().length +
+      Object.values(scripts08('B')).flat().length)).toBe(147);
     for (const profile of ['A','B'] as const) {
       const fixture = fixture08(profile);
       expect(fixture.documents).toHaveLength(13);

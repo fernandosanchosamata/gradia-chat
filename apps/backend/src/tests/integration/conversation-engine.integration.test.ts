@@ -1411,7 +1411,8 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }));
   });
 
-  const repeat08 = process.env.A09_PAID==='GOLDEN-08-R3' ? 'R3' : process.env.A09_PAID==='GOLDEN-08-R2' ? 'R2' : null;
+  const repeat08 = process.env.A09_PAID==='GOLDEN-08-R4' ? 'R4' :
+    process.env.A09_PAID==='GOLDEN-08-R3' ? 'R3' : process.env.A09_PAID==='GOLDEN-08-R2' ? 'R2' : null;
   if ((repeat08 || process.env.A09_PAID==='GOLDEN-08') && process.env.npm_command==='exec') {
     it(repeat08 ? 'A09-paid Golden 08 '+repeat08 : 'A09-paid Golden 08', async () => {
       const {model,openBatch,logEval} = await import('../helpers/a09-naturalidad-provider.js');
@@ -3198,6 +3199,83 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     } finally {
       await flakyRuntime.vectorStore.disconnect();
       await flakyRuntime.db.close();
+    }
+  });
+
+  it('Golden 08 R4 · fallo posterior a selección y preferencia no duplica efectos al reintentar', async () => {
+    const { tenant } = await setup08('A');
+    const contact = randomUUID();
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test',
+      modelId: 'gc45-failure-after-actions',
+      doGenerate: async () => mockTextResult(JSON.stringify({
+        intents: ['selection', 'preference'],
+        catalogQuery: 'Terapia: primer paquete Senior',
+        facts: [{ kind: 'preference', operation: 'add', value: 'virtual', evidence: 'Prefiero atención virtual' }],
+      })),
+    });
+    let commercialCalls = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test',
+      modelId: 'gc45-failure-after-actions-commercial',
+      doGenerate: async () => {
+        commercialCalls += 1;
+        if (commercialCalls === 1 || commercialCalls === 3) {
+          return mockToolCallResult('choice-' + commercialCalls, 'setCommercialSelection', {});
+        }
+        return mockTextResult(commercialCalls === 2
+          ? 'Terapia: primer paquete cuesta 450 PEN.'
+          : 'Elegiste Terapia: primer paquete. Prefieres atención virtual.');
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    try {
+      const failed = await ingestAndProcess(
+        env,
+        tenant,
+        'Quiero elegir Terapia: primer paquete Senior. Prefiero atención virtual.',
+        contact,
+      );
+      expect(failed.result).toEqual({
+        kind: 'failed',
+        reasonCode: 'guard_ungrounded_price',
+        retryable: false,
+      });
+      const actions = await env.commercialControl.listTurnActions(tenant, failed.turnId);
+      expect(actions).toEqual([
+        { actionType: 'preference', status: 'applied', reasonCode: null },
+        { actionType: 'selection', status: 'applied', reasonCode: null },
+      ]);
+      const state = await env.commercialControl.getState(tenant, failed.conversationId);
+      expect(state?.selectedItemId).toBeTruthy();
+      expect(state?.selectedVariantId).toBeTruthy();
+      expect(state?.preferenceText).toMatch(/virtual/i);
+      expect(state?.stateRevision).toBe('2');
+      expect(await outboundCount(failed.conversationId)).toBe(0);
+
+      // El flujo normal no reintenta un fallo no retryable. Esta reejecución
+      // controlada verifica que, si se reintenta, los efectos se reproducen sin mutar de nuevo.
+      await adminPool.query(
+        `update app.turns
+            set status = 'pending', error_code = null, finished_at = null
+          where tenant_id = $1::uuid and id = $2::uuid`,
+        [tenant, failed.turnId],
+      );
+      const retried = await env.engine.processTurn(tenant, failed.turnId);
+      expect(retried.kind).toBe('response_ready');
+      if (retried.kind !== 'response_ready') throw new Error('sin respuesta tras reintento');
+      expect(await getMessageBody(retried.messageId)).toContain('Elegiste Terapia');
+      const stateAfter = await env.commercialControl.getState(tenant, failed.conversationId);
+      expect(stateAfter?.selectedItemId).toBe(state?.selectedItemId);
+      expect(stateAfter?.selectedVariantId).toBe(state?.selectedVariantId);
+      expect(stateAfter?.preferenceText).toBe(state?.preferenceText);
+      expect(stateAfter?.stateRevision).toBe('2');
+      expect(await env.commercialControl.listTurnActions(tenant, failed.turnId)).toEqual(actions);
+      expect(await outboundCount(failed.conversationId)).toBe(1);
+      expect(commercialCalls).toBe(4);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
     }
   });
 
