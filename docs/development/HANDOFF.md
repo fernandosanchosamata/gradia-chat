@@ -1,9 +1,15 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Correcciones posteriores a Golden 08.
+- **Agente / sesión:** Codex · BL-A09 · Traspaso para repetir Golden 08 en español.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en 31b7582. Cambios por propósito hasta 671feeb y documentación en commit separado para publicación.
+- **Rama y base:** main limpia al inicio en a489a4a. Esta entrega solo modifica documentación, en commit separado.
+
+## Próxima tarea · repetir Golden 08 en español
+
+**Empezar por la [guía de repetición de Golden 08](BL-A09_REPETICION_GOLDEN_08.md).** El responsable encarga la ejecución a otro agente. Mantener los dos perfiles en español y posponer las pruebas específicas de inglés. Repetir los 147 turnos desde el inicio con las correcciones de a09.v17. Identificador propuesto GOLDEN-08-R2, todavía sin implementar. El original queda cerrado en a09.v16. Confirmar autorización específica y tope para el nuevo intento antes de realizar llamadas pagadas.
+
+Verificación documental local con Node y tsx. Se cargaron ambos perfiles, 46 y 3 turnos por pasada, 13 documentos por negocio y rúbrica en español. Sin diferencias en guiones y datasets respecto de 43adc4f. Sin cambios de código, nueva suite, gasto ni despliegue.
 
 ## Correcciones de Golden 08 · 2026-12-21
 

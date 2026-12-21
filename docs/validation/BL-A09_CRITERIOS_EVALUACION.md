@@ -1,6 +1,6 @@
 # BL-A09 · Criterios de evaluación conversacional
 
-**Versión 2 · 2026-12-21 · Preparación de Golden 08.** Instrucciones protegidas a09.v16. Umbrales aprobados por el responsable y registrados en [RNF §11.1](../product/NON_FUNCTIONAL_REQUIREMENTS.md#111-qué-se-considera-aprobado-y-qué-se-debe-calibrar). Presupuesto mínimo indicado de USD 3 por Golden. Para Golden 08 se propone usar USD 3 como límite inicial de gasto, sin obligación de consumirlo. Falta autorizar la ejecución pagada.
+**Versión 2 · 2026-12-21 · Preparación de Golden 08.** Instrucciones protegidas a09.v16. Umbrales aprobados por el responsable y registrados en [RNF §11.1](../product/NON_FUNCTIONAL_REQUIREMENTS.md#111-qué-se-considera-aprobado-y-qué-se-debe-calibrar). Presupuesto mínimo indicado de USD 3 por Golden. Para Golden 08 se propone usar USD 3 como límite inicial de gasto, sin obligación de consumirlo. La [primera ejecución](BL-A09_GOLDEN_08.md) se detuvo con cobertura incompleta. Para volver a evaluar con a09.v17, seguir la [guía de repetición en español](../development/BL-A09_REPETICION_GOLDEN_08.md).
 
 ## 1. Cómo decidir si una evaluación pasa
 
