@@ -1,3 +1,4 @@
+import { rejectedPrefix, rejectedQuote } from './discount-response.js';
 import { protectedText } from '../catalog/catalog-visibility.js';
 
 export interface AllowedPriceOffer {
@@ -15,6 +16,7 @@ export interface OutputGuardContext {
   protectedTerms?: readonly string[];
   availabilityEvidence?: boolean;
   minimumVerified?: boolean;
+  rejectedAmount?: number;
   coverage?: {
     priceRequested: boolean;
     durationRequested: boolean;
@@ -437,7 +439,15 @@ export function guardCandidateResponse(
   }
 
   const allowedCurrencies = [...new Set(context.allowedPrices.map((offer) => offer.currency.toUpperCase()))];
-  const priceText = normalize(monetaryText);
+  // Only the complete server template may mention a rejected bid. Check the minimum as usual.
+  const bid = context.rejectedAmount;
+  const only = context.allowedPrices[0];
+  if (bid !== undefined && !(context.minimumVerified && context.allowedPrices.length === 1 &&
+      only?.currency === 'PEN' && bid > 0 && bid < only.amount &&
+      trimmed === rejectedQuote(bid, only.amount, only.offerName))) {
+    return { ok: false, reasonCode: 'guard_ungrounded_price' };
+  }
+  const priceText = normalize(bid === undefined ? monetaryText : monetaryText.slice(rejectedPrefix(bid).length));
   const priceMentions = extractPriceMentions(priceText, allowedCurrencies);
   const unlistedCurrency = hasUnlistedCurrencyCode(monetaryText, allowedCurrencies);
   if (priceMentions.length > 0 || unlistedCurrency) {

@@ -475,6 +475,25 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       return tenant;
     }
 
+    it.each([['golden','GC27',3], ['long','L02',6]] as const)('GC27-4 / L02-7 · %s %s rechaza el importe sin registrarlo', async (dataset,key,index) => {
+      const tenant = await profile('es');
+      const contact = randomUUID();
+      await adminPool.query("update app.catalog_items set name='Paquete de terapia' where tenant_id=$1 and name='Atlas'", [tenant]);
+      await adminPool.query("update app.catalog_variants set public_label='Paquete de terapia' where tenant_id=$1", [tenant]);
+      const send = async (text: string) => {
+        const turn = await ingestAndProcess(runtime,tenant,text,contact);
+        if (turn.result.kind !== 'response_ready') throw Error(JSON.stringify(turn.result));
+        await markAccepted(turn.result.messageId);
+        expect(await runtime.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+        return getMessageBody(turn.result.messageId);
+      };
+      const original = JSON.parse(readFileSync(new URL(
+        '../../../../../evaluations/datasets/a09-' + dataset + '.json', import.meta.url), 'utf8'))[key][index];
+      expect(await send('¿Cuánto cuesta el paquete de terapia?')).toContain('600');
+      expect(await send(original)).toBe('No podríamos ofrecerlo a S/ 450. Para Paquete de terapia tenemos una opción de S/ 490. Es el precio más bajo que podemos ofrecerte.');
+      expect(await send('¿Y no podría ser menos?')).toContain('S/ 490. Ese ya es el precio mínimo');
+    });
+
     it('T09 T10 T11 · L02 con 450 ajeno, permisos iguales, cambios de elegibilidad y de tema', async () => {
       const [a,b] = await Promise.all([profile('es'),profile('en')]);
       const contact = randomUUID();

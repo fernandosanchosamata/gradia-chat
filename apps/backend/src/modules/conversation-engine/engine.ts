@@ -1,5 +1,5 @@
 import { acceptTurnFacts, normalizeForMatch } from './fact-validation.js';
-import { explicitDiscountRequest, minimumQuote } from './discount-response.js';
+import { explicitDiscountRequest, minimumQuote, negotiatedAmount, rejectedQuote } from './discount-response.js';
 import { isRunFenceConflictError } from '@mastra/core/storage';
 import { enqueueSendMessageJobRepository } from '../jobs/job-repository.js';
 import { stageOfferRefs, projectAcceptedOffers } from './accepted-offers.js';
@@ -651,6 +651,13 @@ export function createConversationEngine(
         }
         if (minimum.status !== 'found' || minimum.offer.priceAmount === null) return refused();
         const offer = minimum.offer;
+        const proposal = negotiatedAmount(normalizedMessage);
+        if (proposal?.soles && offer.currency !== 'PEN') return refused();
+        if (!english && proposal && offer.currency === 'PEN' && proposal.amount < Number(offer.priceAmount)) {
+          return guardAndSave(rejectedQuote(proposal.amount, Number(offer.priceAmount), offer.name), {
+            ...makeGuardContext({ offers: [offer] }), minimumVerified: true, rejectedAmount: proposal.amount,
+          }, [offer.offerRef]);
+        }
         const body = minimumQuote(offer, english, recent.length === 1 && recent[0] === offer.offerRef);
         return guardAndSave(body, { ...makeGuardContext({ offers: [offer] }), minimumVerified: true }, [offer.offerRef]);
       }

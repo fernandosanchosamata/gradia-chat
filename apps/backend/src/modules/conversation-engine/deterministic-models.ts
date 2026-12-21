@@ -1,3 +1,4 @@
+import { negotiatedAmount } from './discount-response.js';
 import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
 import type {
   CommercialModelContext,
@@ -52,7 +53,7 @@ function buildDeterministicSemantic(context: SemanticModelContext, currentMessag
   const isAcknowledgement = /\b(gracias|thanks|thank you|perfecto|entendido|ok)\b/.test(lower);
   const isCorrection = /\b(corrijo|corregir|mejor dicho|perdon|actually|correction|no es)\b/.test(lower);
   const isHuman = /\b(humano|persona|agente|operador|human|operator|speak to)\b/.test(lower);
-  const isDiscount = /\b(descuento|rebaja|discount|promocion|por ciento|percent|podria ser menos)\b/.test(lower);
+  const isDiscount = !!negotiatedAmount(lower) || /\b(descuento|rebaja|discount|promocion|por ciento|percent|podria ser menos)\b/.test(lower);
   const isPurchase = /\b(comprar|contratar|pedido|buy|purchase|order now)\b/.test(lower);
   const isAvailability = /\b(disponib|availability|stock)\b/.test(lower);
   const isPrice = /\b(precio|cuanto cuesta|cuanto vale|how much|price|cost)\b/.test(lower);
