@@ -1,3 +1,4 @@
+import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
 import { createLocalChannelTasks, type ChannelTask, type LocalChannelTasks } from '../../application/channel-tasks.js';
 import { dispatchMessage } from '../../modules/channels/send-gate.js';
 import { createConversationMemory, memoryClaim } from '../../modules/conversation-engine/native-memory.js';
@@ -373,6 +374,64 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
     }
   });
 
+  it('P5 T07 T13 T14 · rechaza texto privado y precios cruzados antes del transporte', async () => {
+    const original = await adminPool.query(
+      'select enabled,can_query_catalog,allow_price_information from app.assistants where tenant_id=$1',[TENANT_ALPHA]);
+    const sent: string[] = [];
+    const conversationId = 'p5-' + randomUUID();
+    conversationKeys.push(conversationId);
+    let candidate = '';
+    const worker = createChannelWorker(config, {
+      embeddingProvider:createDeterministicEmbeddingProvider(),
+      semanticModel:createDeterministicSemanticModel() as never,
+      commercialModel:new MastraLanguageModelV2Mock({
+        provider:'gradia-test',modelId:'p5-send',
+        doGenerate:async () => ({
+          content:[{type:'text',text:candidate}],finishReason:'stop',
+          usage:{inputTokens:1,outputTokens:1,totalTokens:2},warnings:[],
+        }),
+      }) as never,
+    }, {
+      tenantId:TENANT_ALPHA,accountId:testAccountId,conversationId,
+      apiKey:'synthetic',apiBaseUrl:'https://synthetic.invalid',
+      fetchImpl:async (_,init) => {sent.push(String(init?.body));return new Response(null,{status:200});},
+    });
+    try {
+      await adminPool.query(
+        'update app.assistants set enabled=true,can_query_catalog=true,allow_price_information=true where tenant_id=$1',
+        [TENANT_ALPHA]);
+      for (const [answer,reason] of [
+        ['Plan interno especializado','guard_internal_exposure'],
+        ['Plan Básico y Plan Ampliado: 89 PEN.','guard_ungrounded_price'],
+        ['Plan Básico: 49 EUR.','guard_ungrounded_price'],
+        ['Plan Básico: 49 PEN.',null],
+      ] as const) {
+        candidate = answer;
+        const raw = webhookPayload({eventId:randomUUID(),messageId:randomUUID(),text:'¿Qué planes ofrecen?',
+          conversationId,accountId:testAccountId});
+        expect((await postWebhook(raw)).status).toBe(200);
+        const result = await worker.runNext();
+        if (reason) {
+          expect(result).toMatchObject({kind:'failed',reasonCode:reason});
+          expect(await worker.runNext()).toBeNull();
+          expect(sent).toEqual([]);
+        } else {
+          expect(result).toMatchObject({kind:'response_ready'});
+          expect(await worker.runNext()).toBe('accepted');
+          expect(await worker.runNext()).toBeNull();
+          expect(sent).toHaveLength(1);
+          expect(sent[0]).toContain(answer);
+        }
+      }
+    } finally {
+      await worker.close();
+      const row = original.rows[0];
+      await adminPool.query(
+        'update app.assistants set enabled=$2,can_query_catalog=$3,allow_price_information=$4 where tenant_id=$1',
+        [TENANT_ALPHA,row.enabled,row.can_query_catalog,row.allow_price_information]);
+    }
+  },30000);
+
   it('coordina el inicio HTTP con cambios de conexión, negocio y fuentes', async () => {
     const conversationId = 'gate-' + randomUUID();
     conversationKeys.push(conversationId);
@@ -490,6 +549,17 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
         const pending = await prepare();
         await adminPool.query(`update app.assistants set ${counter}=${counter}+1 where tenant_id=$1`, [TENANT_ALPHA]);
         await expectCancelled(pending);
+      }
+      // P5 T16: simulate takeover in the domain, without implementing manual UI.
+      const beforeTakeover = await prepare();
+      const takeover = await adminPool.query(
+        "update app.conversations set mode='manual', attention_epoch=attention_epoch+1 where tenant_id=$1 and id=(select conversation_id from app.messages where tenant_id=$1 and id=$2) returning id",
+        [TENANT_ALPHA,beforeTakeover]);
+      try {
+        await expectCancelled(beforeTakeover);
+      } finally {
+        await adminPool.query("update app.conversations set mode='automatic', attention_epoch=attention_epoch+1 where tenant_id=$1 and id=$2",
+          [TENANT_ALPHA,takeover.rows[0].id]);
       }
       const beforeVisibilityChange = await prepare();
       const hidden = await adminPool.query(
