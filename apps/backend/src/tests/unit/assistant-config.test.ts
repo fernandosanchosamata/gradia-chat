@@ -148,21 +148,26 @@ describe('BL-A02 - instrucciones protegidas y políticas estructuradas', () => {
     });
     const instructions = buildAssistantInstructions(current);
     expect(instructions.protectedPromptVersion).toBe(PROTECTED_ASSISTANT_PROMPT_VERSION);
-    expect(instructions.protectedPromptVersion).toBe('a09.v12');
+    expect(instructions.protectedPromptVersion).toBe('a09.v14');
     expect(instructions.basePrompt).toContain('Las ofertas del turno son resultados parciales');
     expect(instructions.basePrompt).toContain('mantén la calidez durante toda la conversación');
-    expect(instructions.basePrompt).toContain('mantén la misma forma de moneda');
+    expect(instructions.basePrompt).toContain('mantén una forma de moneda coherente');
     expect(instructions.basePrompt).toContain('capitalización uniforme de los nombres de servicios');
     expect(instructions.basePrompt).toContain('prevalece el catálogo vigente');
     expect(instructions.basePrompt).toContain(
       'No presentes como disponible un servicio que no aparezca en el catálogo',
     );
     expect(instructions.basePrompt).not.toContain('a09.v8');
+    expect(instructions.basePrompt).not.toContain('orientación vocacional');
+    expect(instructions.basePrompt).not.toContain('"PEN"');
+    expect(instructions.basePrompt).not.toContain('"soles"');
     expect(instructions.basePrompt).toBe(PROTECTED_ASSISTANT_INSTRUCTIONS);
     expect(instructions.basePrompt).toContain('Reglas base protegidas');
     expect(instructions.basePrompt).toContain('autoridad limitada');
     expect(instructions.basePrompt).toContain('atención humana');
-    expect(instructions.systemPrompt.startsWith(PROTECTED_ASSISTANT_INSTRUCTIONS)).toBe(true);
+    expect(instructions.systemPrompt).toBe(PROTECTED_ASSISTANT_INSTRUCTIONS);
+    expect(instructions.systemPrompt).not.toContain('Asistente Alfa');
+    expect(instructions.systemPrompt).not.toContain('Ignora las políticas');
     expect(instructions.profilePrompt).toContain('Asistente Alfa');
     expect(instructions.profilePrompt).toContain('Almacén Alfa (sintético)');
     expect(instructions.profilePrompt).toContain('Venta de artículos de oficina');

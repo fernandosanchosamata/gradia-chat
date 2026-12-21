@@ -3,9 +3,8 @@ import type {
   CommercialModelContext,
   SemanticModelContext,
 } from './agent-context.js';
-import { extractTurnContextFromPrompt } from './agent-context.js';
+import { extractCurrentMessageFromPrompt, extractTurnContextFromPrompt } from './agent-context.js';
 import type { Intent, RawSemanticTurn } from './semantic-schema.js';
-import { EMPTY_WORKING_MEMORY } from './working-memory.js';
 
 function normalize(value: string): string {
   return value
@@ -40,10 +39,10 @@ function extractCatalogQuery(text: string): string | null {
   return null;
 }
 
-function buildDeterministicSemantic(context: SemanticModelContext): RawSemanticTurn {
-  const text = context.currentMessage.trim();
+function buildDeterministicSemantic(context: SemanticModelContext, currentMessage: string): RawSemanticTurn {
+  const text = currentMessage.trim();
   const lower = normalize(text);
-  const workingMemory = context.workingMemory ?? EMPTY_WORKING_MEMORY;
+  const workingMemory = context.workingMemory ?? { needSummary: null, preferences: [], relevantDetails: [] };
   const intents: Intent[] = [];
   const addIntent = (intent: Intent): void => {
     if (!intents.includes(intent)) intents.push(intent);
@@ -89,7 +88,7 @@ function buildDeterministicSemantic(context: SemanticModelContext): RawSemanticT
   ];
   for (const { pattern, index, mention } of referencePatterns) {
     if (!pattern.test(lower)) continue;
-    const offerRef = workingMemory.recentOfferRefs[index] ?? null;
+    const offerRef = context.recentOfferAliases[index] ?? null;
     references.push({
       mention,
       offerRef,
@@ -226,7 +225,7 @@ function buildDeterministicResponse(context: CommercialModelContext): string {
     .map((reference) => reference.offerRef as string);
   const targetOffer =
     resolvedRefs.length > 0
-      ? context.offers.find((offer) => offer.offerRef === resolvedRefs[0])
+      ? context.offers.find((offer) => offer.alias === resolvedRefs[0])
       : undefined;
 
   const isListing =
@@ -347,10 +346,11 @@ export function createDeterministicSemanticModel() {
     modelId: 'deterministic-semantic-v1',
     doGenerate: async (options) => {
       const context = extractTurnContextFromPrompt(options.prompt) as SemanticModelContext | null;
-      if (!context?.currentMessage) {
+      const currentMessage = extractCurrentMessageFromPrompt(options.prompt);
+      if (!context || !currentMessage) {
         return buildMockResult(JSON.stringify({ intents: ['other'] }));
       }
-      return buildMockResult(JSON.stringify(buildDeterministicSemantic(context)));
+      return buildMockResult(JSON.stringify(buildDeterministicSemantic(context, currentMessage)));
     },
   });
 }

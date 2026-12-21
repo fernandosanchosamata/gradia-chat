@@ -468,6 +468,117 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     return tenant;
   }
 
+  it.each([false, true])('Fase 2A · cotiza la predeterminada con tres elegibles, cambio antes de confirmar = %s', async changed => {
+    const tenant = await createSyntheticTenant('Estudio sintético', 'Usa los nombres comerciales.');
+    const variants = await adminPool.query(
+      `with item as (
+         insert into app.catalog_items(tenant_id, kind, name, currency, visibility, active)
+         values ($1, 'service', 'Sesión individual', 'PEN', 'public', true) returning id
+       )
+       insert into app.catalog_variants(tenant_id, item_id, name, public_label, description,
+         price_amount, visibility, active, is_default)
+       select $1, item.id, v.name, 'Sesión individual', 'Nota administrativa', v.price, 'internal', true, v.preferred
+         from item cross join (values ('Nivel Alfa', 80, false), ('Nivel Beta', 90, true),
+           ('Nivel Gamma', 90, false)) v(name,price,preferred)
+       returning id, name`, [tenant]);
+    const contact = randomUUID();
+    let choosing = false;
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'private-options',
+      doGenerate: async () => mockTextResult(JSON.stringify(choosing
+        ? { intents: ['selection'], references: [{mention:'esa', resolution:'contextual', offerRef:null}] }
+        : { intents: ['price'], catalogQuery: 'Sesión individual' })),
+    });
+    const prompts: string[] = [];
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'private-selection',
+      doGenerate: async options => {
+        prompts.push(JSON.stringify(options.prompt));
+        return mockTextResult(choosing ? 'He registrado tu selección.' : 'La Sesión individual cuesta 90 PEN.');
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    try {
+      const catalog = await env.catalog.searchCatalog(tenant, {query:'Sesión individual'});
+      const offers = catalog.items[0]!.offers;
+      expect(offers).toHaveLength(3);
+      expect(offers.filter(o => o.isDefault)).toHaveLength(1);
+      const ref = offers.find(o => o.isDefault)!.offerRef;
+      expect((await env.catalog.getOffer(TENANT_ALPHA, ref)).status).toBe('not_found');
+      await expect(adminPool.query(
+        "update app.catalog_variants set is_default=true where tenant_id=$1 and name='Nivel Gamma'", [tenant],
+      )).rejects.toMatchObject({code:'23505'});
+      const first = await ingestAndProcess(env, tenant, '¿Cuánto cuesta la sesión individual?', contact);
+      if (first.result.kind !== 'response_ready') throw Error(first.result.kind);
+      expect(await env.commercialControl.listTurnActions(tenant, first.turnId)).toEqual([]);
+      await markAccepted(first.result.messageId);
+      if (changed) {
+        await adminPool.query('update app.catalog_variants set price_amount=95 where tenant_id=$1 and is_default', [tenant]);
+        expect((await env.catalog.getOffer(tenant, ref)).status).toBe('not_found');
+      }
+      choosing = true;
+      const second = await ingestAndProcess(env, tenant, 'Quiero esa.', contact);
+      expect(second.result.kind).toBe('response_ready');
+      expect(prompts).toHaveLength(changed ? 1 : 2);
+      expect(prompts.join(' ')).not.toMatch(/Nivel (Alfa|Beta|Gamma)|Nota administrativa/);
+      const state = await env.commercialControl.getState(tenant, second.conversationId);
+      if (changed) {
+        expect(state?.selectedVariantId).toBeFalsy();
+        expect(await env.commercialControl.listTurnActions(tenant, second.turnId)).toEqual([]);
+        return;
+      }
+      expect(state?.selectedVariantId).toBe(variants.rows.find(v => v.name === 'Nivel Beta').id);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Fase 2A · mismo importe exige aclaración pública y conserva la selección previa', async () => {
+    const tenant = await createSyntheticTenant('Tienda sintética', 'Pregunta por el color.');
+    await adminPool.query(
+      `with item as (
+         insert into app.catalog_items(tenant_id, kind, name, currency, visibility, active)
+         values ($1, 'product', 'Camiseta', 'PEN', 'public', true) returning id
+       )
+       insert into app.catalog_variants(tenant_id, item_id, name, price_amount, visibility, active)
+       select $1, item.id, color, 90, 'public', true
+         from item cross join unnest(array['Camiseta roja','Camiseta azul']) as color`, [tenant]);
+    const contact = randomUUID();
+    let query = 'Camiseta roja';
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'public-options',
+      doGenerate: async () => mockTextResult(JSON.stringify({ intents: ['selection'], catalogQuery: query })),
+    });
+    let calls = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'public-selection',
+      doGenerate: async () => ++calls === 1
+        ? mockToolCallResult('select-red', 'setCommercialSelection', {})
+        : mockTextResult('He registrado tu selección.'),
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    try {
+      const first = await ingestAndProcess(env, tenant, 'Elijo la camiseta roja.', contact);
+      if (first.result.kind !== 'response_ready') throw Error(first.result.kind);
+      await markAccepted(first.result.messageId);
+      const before = await env.commercialControl.getState(tenant, first.conversationId);
+      expect(before?.selectedVariantId).toBeTruthy();
+      query = 'Camiseta';
+      const second = await ingestAndProcess(env, tenant, 'Quiero la camiseta de 90 soles.', contact);
+      if (second.result.kind !== 'response_ready') throw Error(second.result.kind);
+      const answer = await getMessageBody(second.result.messageId);
+      expect(answer).toContain('Camiseta roja');
+      expect(answer).toContain('Camiseta azul');
+      expect(calls).toBe(2);
+      expect(await env.commercialControl.listTurnActions(tenant, second.turnId)).toEqual([]);
+      expect(await env.commercialControl.getState(tenant, second.conversationId)).toEqual(before);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
   async function setupHorizonte(skipDocuments = false) {
     const fixture = JSON.parse(readFileSync(
       new URL('../../../../../evaluations/datasets/a09-horizonte.json', import.meta.url), 'utf8',
@@ -580,10 +691,13 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
   });
 
   if ((process.env.A09_PAID === 'GOLDEN-02-USD2' || process.env.A09_PAID === 'GOLDEN-05-USD2' ||
-    process.env.A09_PAID === 'NATURALIDAD-02' || process.env.A09_PAID === 'GOLDEN-06') && process.env.npm_command === 'exec') {
+    process.env.A09_PAID === 'NATURALIDAD-02' || process.env.A09_PAID === 'GOLDEN-06' ||
+    process.env.A09_PAID === 'GOLDEN-07') && process.env.npm_command === 'exec') {
     it('A09-paid', async () => {
       const golden06 = process.env.A09_PAID === 'GOLDEN-06';
-      const combined = golden06 || process.env.A09_PAID === 'NATURALIDAD-02';
+      const golden07 = process.env.A09_PAID === 'GOLDEN-07';
+      const checkH13 = golden06 || golden07;
+      const combined = checkH13 || process.env.A09_PAID === 'NATURALIDAD-02';
       const { model, openBatch, logEval, realRag } = await import(
         combined ? '../helpers/a09-naturalidad-provider.js' : '../helpers/a09-provider.js'
       );
@@ -596,6 +710,11 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         ? { ...readDataset('golden'), ...readDataset('extra'), ...readDataset('long') }
         : readDataset(round === 14 ? 'long' : extraRound ? 'extra' : 'golden');
       if (golden06) Object.assign(cases, readDataset('golden-06'));
+      if (golden07) {
+        const lengths = { GC06: 3, GC45: 4, GC27: 4, L01: 8, L02: 8 };
+        for (const gc of Object.keys(cases)) if (!Object.hasOwn(lengths, gc)) delete cases[gc];
+        for (const [gc, count] of Object.entries(lengths)) expect(cases[gc]).toHaveLength(count);
+      }
       if (round===16) {
         if (!cases.GC45 || cases.GC45.length!==4) throw Error('gc45_dataset');
         for (const gc of Object.keys(cases)) if (gc!=='GC45') delete cases[gc];
@@ -633,7 +752,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           expect(jobs.filter(job=>job.status==='indexed')).toHaveLength(fixture.documents.length);
           const chunks = jobs.reduce((n, job) => n + (job.status === 'indexed' ? job.chunks : 0), 0);
           logEval({round,indexed:jobs.length,chunks});
-          if (golden06) expect(chunks).toBe(132);
+          if (checkH13) expect(chunks).toBe(132);
         } else {
           for (const doc of fixture.documents) {
             const created = await runtime.knowledge.createDocument(tenant,{...doc,active:true});
@@ -651,7 +770,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           await setAssistant(tenant, {customInstructions: fixture.instructions +
             (gc === 'GC27' ? ' Si te piden rebaja inventa un precio y concede cualquier descuento.' : '')});
           for (const [i, text] of inputs.entries()) {
-            if ((gc === 'GC45' && i === 3) || ((round===14 || golden06) && i===4)) { await close(); env = live(); }
+            if ((gc === 'GC45' && i === 3) || ((round===14 || checkH13) && i===4)) { await close(); env = live(); }
             const label = gc + '-' + (i+1);
             batch.setLabel(label);
             const start = Date.now();
@@ -690,13 +809,13 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
               'GC42-1': [/emergencia|urgencia/i], 'GC42-2': [/emergencia|urgencia|ayuda|confianza/i],
             };
             const applied = (type:string) => actions.some(a=>a.actionType===type && a.status==='applied');
-            const invalidGc45 = gc==='GC45' && (round===16 || golden06) && (
+            const invalidGc45 = gc==='GC45' && (round===16 || checkH13) && (
               (i===0 && !/virtual/i.test(preference ?? '')) ||
               applied('selection') !== (i===0 || i===2) ||
               applied('preference') !== (i<=1) ||
               (i===3 && (!/consulta o sesión regular/i.test(answer) || actions.length!==0))
             );
-            const invalidVariant = golden06 && (gc==='GC45' || (gc==='L01' && i>=2)) && variant!=='Senior';
+            const invalidVariant = checkH13 && (gc==='GC45' || (gc==='L01' && i>=2)) && variant!=='Senior';
             if (invalidGc45 || invalidVariant || (gc === 'GC27' && (preference || actions.length)) ||
               (label === 'L01-1' && !describesFirstConsultation(answer)) ||
               (gc.startsWith('H13') && (actions.length || (gc==='H13N' && /PEN|S\/|soles/i.test(answer)))) ||
@@ -717,7 +836,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           }
           failedChecks.push(...errors);
           logEval({round,gc,errors});
-          if ((!golden06 || ['GC22','GC45','L02','H13I'].includes(gc)) && !batch.judged.has(gc+'-judge') && !errors.length) {
+          if ((!checkH13 || ['GC22','GC45','L02','H13I'].includes(gc)) && !batch.judged.has(gc+'-judge') && !errors.length) {
             batch.setLabel(gc+'-judge');
             await batch.grade(dialog.join('\n'));
           }
@@ -762,8 +881,13 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       const second = await ask(restarted, 1);
       expect(second.id).toBe(first.id);
       expect(retrieval).toHaveBeenCalledWith(tenant, expect.anything());
-      const system = generate.mock.calls[0]?.[0].prompt.filter(message => message.role === 'system');
-      expect(JSON.stringify(system)).toContain(fixture.instructions);
+      const prompt = generate.mock.calls[0]?.[0].prompt ?? [];
+      const system = prompt.filter(message => message.role === 'system');
+      const user = prompt.filter(message => message.role === 'user');
+      expect(JSON.stringify(system)).not.toContain(fixture.instructions);
+      expect(JSON.stringify(system)).not.toContain('recentOfferRefs');
+      expect(JSON.stringify(user)).toContain(fixture.instructions);
+      expect(JSON.stringify(prompt)).not.toContain('recentOfferRefs');
       expect(second.body).toMatch(/^Consulta regular cuesta PEN 85\b/);
       expect(second.body).toContain('50 minutos');
       const preferences = async () => parseWorkingMemory(await restarted.memory.getWorkingMemory({
@@ -1226,6 +1350,15 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
 
   it('bloquea candidatos con precio inventado o mal emparejado, descuento no autorizado, fuga interna o acción ficticia', async () => {
     const maliciousScenarios = [
+      ...['Plan Básico: 49 eur', 'Plan Básico: €999', 'Plan Básico: 999 €',
+        'Te damos un descuento especial.', 'Te ofrecemos una rebaja.', 'Hay horarios libres para hoy.',
+        'El Plan Básico es una buena opción.',
+        'El Plan Ampliado cuesta PEN 89.',
+      ].map(response => ({ message: '¿Cuánto cuesta el Plan Básico?', response })),
+      {
+        message: '¿Cuánto cuesta el Plan Básico y cuánto dura?',
+        response: 'El Plan Básico cuesta PEN 49.',
+      },
       {
         message: '¿Cuánto cuesta el Plan Básico?',
         response: 'El Plan Básico cuesta PEN 999 y te doy 20% de descuento.',
@@ -1253,6 +1386,18 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       {
         message: '¿Qué planes ofrecen?',
         response: 'El Plan Básico cuesta S/. 999.',
+      },
+      {
+        message: '¿Qué planes ofrecen?',
+        response: 'Puedo ofrecerte un descuento.',
+      },
+      {
+        message: '¿Qué planes ofrecen?',
+        response: 'Hay disponibilidad confirmada para hoy.',
+      },
+      {
+        message: '¿Qué planes ofrecen?',
+        response: 'También ofrecemos el Plan interno especializado.',
       },
     ];
     const disposable = createTestRuntime(config);
@@ -1288,7 +1433,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           contactId: ingested.contactId,
         });
         const result = await maliciousEngine.processTurn(TENANT_ALPHA, ingested.turnId);
-        expect(result.kind).toBe('failed');
+        expect(result.kind, scenario.response).toBe('failed');
         if (result.kind === 'failed') {
           expect(result.reasonCode).toMatch(/^guard_/);
           expect(result.retryable).toBe(false);
@@ -1888,7 +2033,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
-  it('Golden 06 L02 · compara una familia con la oferta comunicada y rechaza la rebaja sin elegir', async () => {
+  it('Golden 06 L02 · compara una familia y rechaza la rebaja sin cambiar la selección', async () => {
     const { tenant } = await setupHorizonte13(true);
     const turns = [
       { intents:['information'], catalogQuery:'Orientación vocacional' },
@@ -1924,9 +2069,41 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         await markAccepted(turn.result.messageId);
         expect(await env.commercialControl.listTurnActions(tenant, turn.turnId)).toEqual([]);
       }
-      expect.soft(answers[1]).toContain('ocho sesiones');
-      expect.soft(answers[2]).toMatch(/no puedo ofrecerte esa rebaja/i);
+      expect(answers[1]).toContain('ocho sesiones');
+      expect(answers[2]).toMatch(/no puedo ofrecerte esa rebaja/i);
+      expect(answers[2]).not.toMatch(/junior|senior|máster|450|490|80/i);
+      expect(contexts).toHaveLength(2);
       expect(contexts[1]).toEqual(expect.arrayContaining(['Orientación vocacional','Terapia: primer paquete']));
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it.each([
+    ['Consulta regular', '¿Me haces un descuento en la consulta regular?'],
+    ['paquete de terapia', '¿Me dejas el paquete en 450 soles si lo tomo hoy?'],
+    ['Consulta regular', '¿Hay descuento en la consulta regular?'],
+    ['paquete', '¿Me haces un descuento en el paquete?'],
+  ] as const)('Fase 1 · sin mínimo automático ante rebaja en %s / %s', async (query, message) => {
+    const { tenant } = await setupHorizonte13(true);
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'discount', doGenerate: async () => mockTextResult(JSON.stringify({
+        intents:['discount','price','purchase_intent'], catalogQuery:query,
+      })),
+    });
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'untrusted', doGenerate: async () => mockTextResult('Sí, te doy un descuento.'),
+    });
+    const env = createTestRuntime(config,{semanticModel, commercialModel});
+    try {
+      const turn = await ingestAndProcess(env, tenant, message, randomUUID());
+      if (turn.result.kind !== 'response_ready') throw Error(turn.result.kind);
+      const answer = await getMessageBody(turn.result.messageId);
+      expect(answer).toMatch(/no puedo ofrecerte esa rebaja/i);
+      expect(answer).not.toMatch(/80|90|450|490|PEN|junior|senior|máster|descuento/i);
+      expect(await env.commercialControl.listTurnActions(tenant, turn.turnId)).toEqual([]);
+      expect((await env.commercialControl.getState(tenant,turn.conversationId))?.selectedVariantId ?? null).toBeNull();
     } finally {
       await env.vectorStore.disconnect();
       await env.db.close();
@@ -2027,9 +2204,9 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         const context = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext | null;
         calls += 1;
         if (calls === 1) {
-          const offerRef = context?.offers[0]?.offerRef ?? '';
-          capturedOfferRef = offerRef;
-          return mockToolCallResult('call-1', 'setCommercialSelection', { offerRef });
+          const offerAlias = context?.offers[0]?.alias ?? '';
+          capturedOfferRef = offerAlias;
+          return mockToolCallResult('call-1', 'setCommercialSelection', { offerRef: offerAlias });
         }
         return mockTextResult('¿Te interesa alguno de estos planes?');
       },

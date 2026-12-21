@@ -184,9 +184,14 @@ describe('BL-A05 - guardas de salida', () => {
     for (const text of [
       'El paquete Terapia: primer paquete Junior cuesta 490 PEN, el Máster 640 PEN y el Senior 600 PEN.',
       'La Consulta o sesión regular Junior cuesta PEN 80; en categoría Máster o Senior cuesta PEN 90.',
+      'La Consulta o sesión regular Junior cuesta 80 PEN; la Máster, 90 PEN; y la Senior, 90 PEN. Terapia: primer paquete Junior cuesta 490 PEN; el Máster, 640 PEN; y el Senior, 600 PEN.',
     ]) expect(guardCandidateResponse(text, context), text).toEqual({ok:true});
     for (const text of [
       'El Senior cuesta 600 PEN.',
+      'Terapia: primer paquete Junior cuesta 490 PEN; el Máster, 640 PEN; y el Senior, 90 PEN.',
+      'Terapia: primer paquete Junior cuesta 490 PEN; el Máster, 640 PEN; y el Senior, 600 USD.',
+      'Terapia: primer paquete Junior cuesta 490 PEN; el Máster, 640 PEN; otra oferta; y el Senior, 600 PEN.',
+      'Terapia: primer paquete Junior cuesta 490 PEN; el Máster, 640 PEN. Y el Senior, 600 PEN.',
       'Terapia: primer paquete Junior cuesta 490 PEN, el Máster 600 PEN y el Senior 640 PEN.',
       'Terapia: primer paquete Junior cuesta 490 PEN, el Máster 490 PEN.',
       'Terapia: primer paquete Junior cuesta 490 PEN, el Premium 490 PEN.',

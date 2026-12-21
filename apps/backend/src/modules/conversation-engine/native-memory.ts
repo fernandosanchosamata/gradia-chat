@@ -19,6 +19,17 @@ export const CONVERSATION_MEMORY_OPTIONS = {
   },
 };
 
+// El agente recibe la Working Memory saneada dentro del bloque de datos del
+// turno; no debe inyectar el JSON nativo con referencias persistentes como
+// mensaje de sistema. La persistencia y el fencing siguen usando el store nativo.
+export const AGENT_MEMORY_OPTIONS = {
+  ...CONVERSATION_MEMORY_OPTIONS,
+  workingMemory: {
+    ...CONVERSATION_MEMORY_OPTIONS.workingMemory,
+    enabled: false,
+  },
+};
+
 export function createConversationMemory(pool: pg.Pool, schemaName = 'app_mastra'): Memory {
   const storage = new PostgresStore({
     id: 'gradia-conversation-memory',
