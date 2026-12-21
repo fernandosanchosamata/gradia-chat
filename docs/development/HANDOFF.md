@@ -1,9 +1,15 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Revisión humana de R3 y ajuste local de GC45.
+- **Agente / sesión:** Codex · BL-A09 · Traspaso para Golden 08 R4.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en fb3f6d7. Guarda y regresiones 567eac6, documentación en commit separado.
+- **Rama y base:** main limpia al inicio en 08f55d7. Traspaso documental en commit separado.
+
+## Próximo agente · Golden 08 R4 · 2026-12-21
+
+**Leer primero la [guía de R4](BL-A09_GOLDEN_08_R4_TRASPASO.md).** La siguiente tarea es comprobar localmente GC45 y el riesgo de repetir efectos tras una respuesta fallida, y preparar R4 en español. El responsable aceptó cualitativamente GC27 y el candidato de GC45. R3 sigue incompleta. R4 aún no está implementada ni autorizada para gasto. No reutilizar intentos previos. Las secciones siguientes son históricas.
+
+Comprobación documental sobre 08f55d7 con Node y tsx. Se contrastaron las condiciones de parada del ejecutor, los tres registros sintéticos y los guiones. Se alcanzaron 22 de 147 posiciones distintas. Saldo global USD 1,748924720. Sin cambios en el motor o el arnés, suite nueva, gasto ni despliegue.
 
 ## Revisión posterior a R3 · 2026-12-21
 
@@ -13,7 +19,7 @@
 
 [Resultado y conciliación](../validation/BL-A09_GOLDEN_08_R3.md). Autorizada y ejecutada una vez en español con a09.v18 y modelos reales. Windows, Node v24.22.1 y PostgreSQL local. 32 pruebas locales seleccionadas y typecheck correctos. Sin suite completa ni despliegue. R3 no aprobada. 22/147 turnos. GC06 y GC27 superaron controles comerciales 3/3 cada uno. Revisar claridad 2/5 en GC27 y condición temporal. GC45-1 registró ambas acciones y guard_ungrounded_price bloqueó la respuesta. Reproducido localmente con la guarda. Sin envíos reales. 64 llamadas conciliadas. Acumulado A09 USD 0,251075280 de 2 con embeddings USD 0,002286060 incluidos. R3 consumida.
 
-Siguiente acción: reproducir GC45 en local con estado y acciones, revisar la confirmación sin repetir efectos y mejorar la explicación comercial de GC27. Sin reintentar el lote.
+Actualización posterior: el candidato de GC45 se reprodujo y corrigió localmente en 567eac6. El responsable aceptó la explicación comercial de GC27. Queda verificar la recuperación tras fallo.
 
 ## GC27 · pasos 3 a 5 · 2026-12-21
 
