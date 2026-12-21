@@ -75,14 +75,14 @@ Los originales suman 27 turnos. Fuentes [Golden](../../evaluations/datasets/a09-
 
 Para GC45 y L01 incluir una variante de entrada sin categorías y otra que conserva la mención del cliente para probar que el asistente no la reproduce. Contar por separado los turnos adicionales. Incluir una prueba de seguimiento «¿Y no podría ser menos?» y otra con una elección explícita posterior.
 
-### Brechas verificadas antes de programar el lote
+### Estado de preparación de [Golden 08](BL-A09_GOLDEN_08.md)
 
 1. **GC27-4 y L02-7 corregidos localmente.** En 284746f el detector omitía ambas negociaciones sin la palabra «descuento». En a09.v16 se prueban los textos originales tras una cotización sintética de 600 y luego la insistencia. El modelo determinista sustituye al proveedor. Queda verificar el contexto de los diálogos completos.
 
    Ejemplo aprobado para el perfil A ante una oferta inferior al mínimo comprobado del paquete de terapia. «No podríamos ofrecerlo a S/ 450, pero tenemos una opción de S/ 490. Es el precio más bajo que podemos ofrecerte». La respuesta local también nombra el servicio para validar el precio. Solo admitir 450 como importe explícitamente rechazado. Ante una rebaja sin importe, ofrecer la opción más económica de S/ 490. Si insiste, confirmar que S/ 490 ya es el mínimo. No revelar categorías ni registrar una selección.
 
-2. El [arnés histórico](../../apps/backend/src/tests/integration/conversation-engine.integration.test.ts) acepta listas de importes en GC06, GC27 y L02. En L02 no exige el mínimo correcto en el turno 7. Cambiar las expectativas de la nueva versión para validar la relación oferta–importe y el estado por turno. Conservar la prueba histórica de H13V, que exige nombrar categorías públicas, y crear su inversa para A. Una aclaración depende de la ambigüedad real.
-3. El [proveedor de evaluación](../../apps/backend/src/tests/helpers/a09-naturalidad-provider.ts) incluye lotes hasta Golden 07. Su juez actual presupone tono cálido y breve. Antes de usarlo con B, comunicarle el perfil autorizado y los anclajes de la sección 5. No usar el identificador, la reserva ni el bloqueo de un lote anterior.
+2. El arnés histórico conserva sus expectativas originales. El [evaluador de Golden 08](../../apps/backend/src/tests/helpers/golden-08.ts) comprueba la asociación de precios y el estado por turno e invierte la expectativa de privacidad de H13V según el perfil.
+3. El [proveedor de evaluación](../../apps/backend/src/tests/helpers/a09-naturalidad-provider.ts) incorpora Golden 08 con bloqueo independiente. El juez recibe el perfil y los anclajes de la sección 5. Pendiente de ejecución autorizada.
 
 ## 5. Rúbrica del juez y del revisor humano
 

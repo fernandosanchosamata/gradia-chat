@@ -1,11 +1,15 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Criterios de evaluación para Golden 08.
+- **Agente / sesión:** Codex · BL-A09 · Preparación de Golden 08.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en dc01924. Motor aabc34f. Documentación en commit separado para publicación por propósito.
+- **Rama y base:** main limpia al inicio en 8fb070e. Pruebas c7b0362 y documentación en commit separado para publicación.
 
-## Criterios de evaluación · 2026-12-21
+## Golden 08 · 2026-12-21
+
+[Plan y evidencia local](../validation/BL-A09_GOLDEN_08.md). Dos perfiles, tres repeticiones, 36 diálogos y 147 turnos previstos. Windows, Node v24.22.1, PostgreSQL local y modelos deterministas. npm test 156 aprobadas, npm run test:integration 124 aprobadas y 1 omitida, npm run typecheck y npm run build correctos. Sin ejecución pagada, cambios al motor ni despliegues. Siguiente paso: confirmar autorización específica del lote y su tope. Se propone USD 3 por lote con el límite acumulado de A09 intacto (saldo USD 1,780193220). No se abrió el registro.
+
+## Criterios de evaluación · sesión anterior del 2026-12-21
 
 [Guía de BL-A09](../validation/BL-A09_CRITERIOS_EVALUACION.md). Umbrales aprobados por negocio, revisión de notas 1–2 y cero bloqueantes. a09.v16 reconoce las propuestas originales GC27-4 y L02-7. La guarda permite el importe inferior solo en la negativa exacta del servidor con mínimo comprobado. Pruebas con cotización previa sintética, insistencia y cero acciones comerciales, sin reproducir los diálogos completos.
 
