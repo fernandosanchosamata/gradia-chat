@@ -265,6 +265,7 @@ Registro oficial de mensajes de canal y salidas pendientes, no de razonamiento n
 | provider_message_id | text ? | ID estable comunicado por proveedor |
 | source_turn_id | uuid ? | Turno origen de salida IA; misma conversación |
 | send_key | text ? | Clave idempotente para salida, estable en reintentos |
+| assistant_prompt_version | text ? | Versión de instrucciones protegidas registrada al generar la salida. T15 cancela pendientes de otra versión o sin versión antes de enviar. |
 | delivery_status | text NN | Estados definidos abajo |
 | provider_occurred_at | timestamptz ? | Tiempo del evento, si verificable |
 | accepted_at | timestamptz ? | Aceptación informada de envío |

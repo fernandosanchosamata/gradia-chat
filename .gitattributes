@@ -2,3 +2,4 @@
 supabase/migrations/20261219000001_m05_dispatch_revision.sql text eol=lf
 supabase/migrations/20261221000001_m02_catalog_default_variant.sql text eol=lf
 supabase/migrations/20261221000002_a09_discount_response.sql text eol=lf
+supabase/migrations/20261221000003_a09_message_prompt_version.sql text eol=lf

@@ -663,6 +663,7 @@ export async function insertPendingAssistantMessageRepository(
     turnId: string;
     body: string;
     sendKey: string;
+    promptVersion: string;
     expectedAttentionEpoch: string;
     expectedActivationEpoch: string;
     expectedConnectionRevision: string;
@@ -677,11 +678,11 @@ export async function insertPendingAssistantMessageRepository(
   const result = await client.query<{ id: string }>(
     `insert into app.messages (
        tenant_id, conversation_id, connection_id, seq, direction, origin, kind,
-       body, source_turn_id, send_key, delivery_status,
+       body, source_turn_id, send_key, delivery_status, assistant_prompt_version,
        expected_attention_epoch, expected_activation_epoch, expected_connection_revision
      ) values (
        $1::uuid, $2::uuid, $3::uuid, $4::bigint, 'outbound', 'assistant', 'text',
-       $5, $6::uuid, $7, 'pending',
+       $5, $6::uuid, $7, 'pending', $11,
        $8::bigint, $9::bigint, $10::bigint
      )
      returning id`,
@@ -696,6 +697,7 @@ export async function insertPendingAssistantMessageRepository(
       input.expectedAttentionEpoch,
       input.expectedActivationEpoch,
       input.expectedConnectionRevision,
+      input.promptVersion,
     ],
   );
   const row = result.rows[0];

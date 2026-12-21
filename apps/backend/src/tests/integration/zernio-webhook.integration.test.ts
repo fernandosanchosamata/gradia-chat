@@ -477,6 +477,32 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
         writer.release(true);
       }
 
+      // P5 T15: no business revision changes between generation and dispatch.
+      for (const oldVersion of [null, 'a09.v13']) {
+        const pending = await prepare();
+        await adminPool.query(
+          'update app.messages set assistant_prompt_version=$3 where tenant_id=$1 and id=$2',
+          [TENANT_ALPHA, pending, oldVersion],
+        );
+        await expectCancelled(pending);
+      }
+      for (const counter of ['activation_epoch', 'config_revision']) {
+        const pending = await prepare();
+        await adminPool.query(`update app.assistants set ${counter}=${counter}+1 where tenant_id=$1`, [TENANT_ALPHA]);
+        await expectCancelled(pending);
+      }
+      const beforeVisibilityChange = await prepare();
+      const hidden = await adminPool.query(
+        `update app.catalog_variants set visibility='internal' where tenant_id=$1 and id=(
+           select id from app.catalog_variants where tenant_id=$1 and active and visibility='public' limit 1)
+           returning id`, [TENANT_ALPHA]);
+      expect(hidden.rowCount).toBe(1);
+      try {
+        await expectCancelled(beforeVisibilityChange);
+      } finally {
+        await adminPool.query("update app.catalog_variants set visibility='public' where tenant_id=$1 and id=$2",
+          [TENANT_ALPHA, hidden.rows[0].id]);
+      }
       const legacy = await prepare();
       await adminPool.query(
         `update app.turns set expected_dispatch_revision=null where tenant_id=$1

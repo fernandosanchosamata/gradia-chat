@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { PROTECTED_ASSISTANT_PROMPT_VERSION } from '../assistant-config/assistant-instructions.js';
 import type { PostgresDatabase } from '../../infrastructure/postgres/database.js';
 import { checkpoint, ownsJob, type ChannelJob } from '../jobs/channel-job-repository.js';
 import { sendZernioTextMessage, type ZernioSendInput } from './zernio-adapter.js';
@@ -75,8 +76,9 @@ export async function dispatchMessage(db: PostgresDatabase, job: Dispatch, targe
          and m.expected_connection_revision=ch.config_revision and t.config_revision=a.config_revision
          and t.status='awaiting_dispatch' and t.fence=c.processing_fence and c.active_turn_id is null
          and t.expected_dispatch_revision=a.dispatch_revision
+         and m.assistant_prompt_version=$5
        for update of c,m,t`,
-      [tenantId,messageId,target.accountId,target.conversationId],
+      [tenantId,messageId,target.accountId,target.conversationId,PROTECTED_ASSISTANT_PROMPT_VERSION],
     );
     const row = eligible.rows[0];
     if (!await ownsJob(client, job)) return 'stale';

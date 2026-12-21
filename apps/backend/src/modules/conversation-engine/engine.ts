@@ -12,6 +12,7 @@ import type { PostgresDatabase } from '../../infrastructure/postgres/database.js
 import {
   buildAssistantInstructions,
   buildAssistantPolicySnapshot,
+  PROTECTED_ASSISTANT_PROMPT_VERSION,
 } from '../assistant-config/assistant-instructions.js';
 import { getAssistantForTenant } from '../assistant-config/assistant-repository.js';
 import type { AssistantProfile } from '../assistant-config/assistant-repository.js';
@@ -266,6 +267,7 @@ export function createConversationEngine(
           turnId: context.turnId,
           body,
           sendKey: `turn:${context.turnId}:response`,
+          promptVersion: PROTECTED_ASSISTANT_PROMPT_VERSION,
           expectedAttentionEpoch: context.attentionEpoch,
           expectedActivationEpoch: context.assistantActivationEpoch,
           expectedConnectionRevision: context.connectionRevision,
