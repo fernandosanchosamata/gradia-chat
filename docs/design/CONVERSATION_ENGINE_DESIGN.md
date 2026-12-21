@@ -216,7 +216,7 @@ La salida del intérprete debe describir el mensaje actual en su contexto, no im
 ```ts
 // Ejemplo conceptual; concretar Zod y compatibilidad strict en OpenCode.
 type Intent =
-  | 'greeting' | 'orientation' | 'information' | 'price'
+  | 'greeting' | 'orientation' | 'information' | 'price' | 'price_objection'
   | 'availability' | 'recommendation' | 'selection' | 'preference'
   | 'discount' | 'purchase_intent' | 'payment_question'
   | 'human_request' | 'existing_service' | 'correction'
@@ -256,6 +256,8 @@ Propuesta de categorías y campos, no schema definitivo ni lista exhaustiva de r
 | Seguridad | Aplicar controles protegidos adicionales y procedimiento del negocio cuando corresponda; no permitir que `none` suprima una señal crítica detectada. |
 
 Un objeto que pasa Zod puede seguir siendo incorrecto. La validación de dominio produce un `AcceptedTurnInterpretation`: intenciones aceptadas, referencias resueltas/ambiguas, cambios de hechos permitidos y señales de decisión. Los campos originales no aceptados no se pasan como verdades al agente comercial. El objeto aceptado se usa explícitamente en la construcción de contexto y en las decisiones del Control Plane.
+
+Una objeción aislada al coste (`price_objection`) permite reconocer la preocupación. Por sí sola no pide una cotización, una rebaja ni una acción comercial. Si también se solicita el importe, `price` mantiene la comprobación de cobertura. Una rebaja explícita (`discount`) se evalúa con los permisos y la política del asistente. Ver [regresiones posteriores a Golden 08](../validation/BL-A09_POST_GOLDEN_08.md).
 
 El intérprete recibe mensaje actual, referencias públicas recientes y contexto mínimo necesario para resolverlo (p. ej., selección y hechos relevantes de WM). No recibe secretos, textos de todos los documentos ni historial completo por defecto. No usa tools de mutación. No duplicar automáticamente una llamada de interpretación tras cada tool. No persistir intenciones como WM, pues son efímeras. Diagnóstico de intenciones aceptadas solo de forma saneada y con retención aprobada.
 
