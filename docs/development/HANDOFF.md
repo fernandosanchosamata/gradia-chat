@@ -1,15 +1,15 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-21
-- **Agente / sesión:** Codex · BL-A09 · Traspaso para repetir Golden 08 en español.
+- **Agente / sesión:** Codex · BL-A09 · Golden 08 R2 ejecutada en español.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia al inicio en a489a4a. Esta entrega solo modifica documentación, en commit separado.
+- **Rama y base:** main limpia al inicio en 6e8e7f7. Arnés 9ca30ad y documentación en commit separado.
 
-## Próxima tarea · repetir Golden 08 en español
+## Golden 08 R2 · 2026-12-21
 
-**Empezar por la [guía de repetición de Golden 08](BL-A09_REPETICION_GOLDEN_08.md).** El responsable encarga la ejecución a otro agente. Mantener los dos perfiles en español y posponer las pruebas específicas de inglés. Repetir los 147 turnos desde el inicio con las correcciones de a09.v17. Identificador propuesto GOLDEN-08-R2, todavía sin implementar. El original queda cerrado en a09.v16. Confirmar autorización específica y tope para el nuevo intento antes de realizar llamadas pagadas.
+[Resultado y conciliación](../validation/BL-A09_GOLDEN_08_R2.md). Lote autorizado ejecutado una vez en español con a09.v17, datos sintéticos y modelos reales. Pasaron 15 pruebas locales seleccionadas y typecheck. Sin suite completa ni despliegue. R2 no aprobada. GC06 pasó 3/3 y GC27-2 dejó de bloquear en la primera repetición. Parada en GC27-4 por ofrecer el mínimo de consulta en lugar del paquete. 13/147 turnos, sin GC45 ni perfil B. 44 llamadas conciliadas. Acumulado USD 0,235318950 de 2 con embeddings USD 0,001918800 incluidos. R2 consumida.
 
-Verificación documental local con Node y tsx. Se cargaron ambos perfiles, 46 y 3 turnos por pasada, 13 documentos por negocio y rúbrica en español. Sin diferencias en guiones y datasets respecto de 43adc4f. Sin cambios de código, nueva suite, gasto ni despliegue.
+Siguiente acción: reproducir localmente los cuatro turnos GC27 con la alternativa del tercero y verificar la familia de la oferta antes de calcular el mínimo. Revisar también la negativa anticipada en la objeción. Mantener el español. Sin reintentar pagos.
 
 ## Correcciones de Golden 08 · 2026-12-21
 

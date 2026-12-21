@@ -1,6 +1,8 @@
 # Repetir Golden 08 en español · Guía para el siguiente agente
 
-**2026-12-21 · BL-A09 en curso.** La siguiente tarea es repetir Golden 08 completa con las correcciones publicadas en main hasta `a489a4a`. El responsable prioriza exclusivamente el español para esta evaluación. Mantener dos negocios y las diferencias comerciales entre ellos. Posponer las pruebas específicas de inglés. La repetición aún no está implementada ni ejecutada.
+**Guía histórica · R2 consumida.** Ver [resultado y saldo actualizado](../validation/BL-A09_GOLDEN_08_R2.md). Conservar ambos registros y bloqueos. No reutilizar estas instrucciones para abrir el mismo lote.
+
+**2026-12-21 · Plan previo.** La siguiente tarea es repetir Golden 08 completa con las correcciones publicadas en main hasta `a489a4a`. El responsable prioriza exclusivamente el español para esta evaluación. Mantener dos negocios y las diferencias comerciales entre ellos. Posponer las pruebas específicas de inglés. La repetición aún no está implementada ni ejecutada.
 
 ## Qué se conserva y qué cambia
 
