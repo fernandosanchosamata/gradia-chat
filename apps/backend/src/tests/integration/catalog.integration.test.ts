@@ -271,7 +271,10 @@ describe('BL-A03 - catálogo relacional, oferta pública y aislamiento', () => {
     const alpha = await catalog.searchCatalog(TENANT_ALPHA, { query: 'especializado' });
     const projected = findOffer(alpha, 'Plan Especializado');
     expect(projected).toBeDefined();
-    expect(projected?.description).toBe('');
+    expect(projected?.description).toBe(findItem(alpha, 'Plan de suministros de oficina')?.description);
+    expect(await catalog.getOffer(TENANT_ALPHA,projected!.offerRef)).toMatchObject({
+      status:'found', offer:{description:projected!.description},
+    });
     expect(JSON.stringify(projected)).not.toContain('Proyección pública');
     expect(await catalog.searchCatalog(TENANT_ALPHA, { query: 'Proyección pública' })).toMatchObject({
       items: [],

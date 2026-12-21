@@ -1057,6 +1057,22 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     return {tenant,fixture};
   }
 
+  it('GC06 · ocho sesiones desde el padre público, nunca desde la descripción privada', async () => {
+    const {tenant} = await setup08('A');
+    await adminPool.query("update app.catalog_variants set description='Texto exclusivo del equipo' where tenant_id=$1",[tenant]);
+    const item = (await runtime.catalog.searchCatalog(tenant,{query:'Terapia: primer paquete'})).items[0]!;
+    const offer = item.offers.find(o=>o.isDefault)!;
+    expect(offer.description).toMatch(/ocho sesiones/i);
+    expect(JSON.stringify(item)).not.toContain('Texto exclusivo');
+    for (const result of [await runtime.catalog.getOffer(tenant,offer.offerRef),
+      await runtime.catalog.lowestEligible(tenant,offer.offerRef)]) {
+      expect(result).toMatchObject({status:'found',offer:{description:item.description}});
+    }
+    await adminPool.query("update app.catalog_items set description='Solo Senior' where tenant_id=$1",[tenant]);
+    const filtered = await runtime.catalog.searchCatalog(tenant,{query:'Terapia: primer paquete'});
+    expect(filtered.items[0]!.offers.every(o=>o.description==='')).toBe(true);
+  });
+
   it('Golden 08 local · oferta de terapia, negativa y reiteración en el catálogo privado', async () => {
     const {tenant} = await setup08('A');
     const contact = randomUUID();

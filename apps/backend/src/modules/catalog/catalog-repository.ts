@@ -82,6 +82,7 @@ function variantOffer(
   item: {
     kind: CatalogKind;
     name: string;
+    description: string;
     currency: string;
     commercial_conditions: string;
     updated_at: Date | string;
@@ -109,9 +110,9 @@ function variantOffer(
     kind: item.kind,
     name: publicVariantName(variant),
     itemName: item.name,
-    // La descripción de una variante interna no está autorizada como texto
-    // público mientras no exista un campo específico o revisión de datos.
-    description: variant.visibility === 'internal' ? '' : variant.description,
+    // Only the public parent can describe an internal variant. The service
+    // applies the same tenant-specific visibility filter to both read paths.
+    description: variant.visibility === 'internal' ? item.description : variant.description,
     currency: item.currency,
     priceAmount: variant.price_amount,
     commercialConditions: item.commercial_conditions,
@@ -281,6 +282,7 @@ export async function getEligibleSelectionRepository(
 
   const offer = variantOffer({
     kind: variant.kind, name: variant.item_name, currency: variant.currency,
+    description: variant.item_description,
     commercial_conditions: variant.commercial_conditions, updated_at: variant.item_updated_at,
   }, { ...variant, id: variant.variant_id }, variant.is_default || Boolean(ref.revision));
   if (offer.offerRef !== encodeCatalogOfferRef(ref)) return null;
@@ -300,7 +302,7 @@ export async function lowestEligibleRepository(
   const result = await client.query<VariantOfferRow>(
     `select v.id, v.name, v.public_label, v.description, v.price_amount::text,
             v.active, v.visibility, v.updated_at, v.is_default, i.kind,
-            i.name as item_name, i.currency, i.commercial_conditions, i.updated_at as item_updated_at
+            i.name as item_name, i.description as item_description, i.currency, i.commercial_conditions, i.updated_at as item_updated_at
        from app.catalog_variants anchor
        join app.catalog_items i on i.tenant_id = anchor.tenant_id and i.id = anchor.item_id
        join app.catalog_variants v on v.tenant_id = i.tenant_id and v.item_id = i.id
@@ -313,6 +315,7 @@ export async function lowestEligibleRepository(
   if (!anchor) return null;
   const item = {
     kind: anchor.kind, name: anchor.item_name, currency: anchor.currency,
+    description: anchor.item_description,
     commercial_conditions: anchor.commercial_conditions, updated_at: anchor.item_updated_at,
   };
   if (variantOffer(item, anchor, anchor.is_default || Boolean(ref.revision)).offerRef !== encodeCatalogOfferRef(ref)) {
