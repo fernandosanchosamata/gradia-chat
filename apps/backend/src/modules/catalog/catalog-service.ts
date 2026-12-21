@@ -1,5 +1,8 @@
 import type { PostgresDatabase } from '../../infrastructure/postgres/database.js';
 import { isUuid } from '../../infrastructure/postgres/database.js';
+import { protectedText, publicFields } from './catalog-visibility.js';
+import type { CatalogOffer } from './catalog-contracts.js';
+import type pg from 'pg';
 import {
   decodeCatalogOfferRef,
   parseCatalogSearchQuery,
@@ -12,6 +15,13 @@ import {
   listProtectedTermsRepository,
   searchCatalogRepository,
 } from './catalog-repository.js';
+
+async function publicOffer(client: pg.PoolClient, tenantId: string, offer: CatalogOffer | null): Promise<CatalogOfferResult> {
+  if (!offer) return {status:'not_found'};
+  const hidden = protectedText(await listProtectedTermsRepository(client,tenantId));
+  if (hidden(offer.name) || hidden(offer.itemName)) return {status:'not_found'};
+  return {status:'found', offer:publicFields(offer,hidden)};
+}
 
 export interface CatalogService {
   lowestEligible(tenantId: string, offerRef: string): Promise<CatalogOfferResult>;
@@ -31,7 +41,7 @@ export function createCatalogService(db: PostgresDatabase): CatalogService {
       if (!isUuid(tenantId) || !ref) return { status: 'not_found' };
       return db.withTenant(tenantId, async client => {
         const offer = await lowestEligibleRepository(client, tenantId, ref);
-        return offer ? { status: 'found' as const, offer } : { status: 'not_found' as const };
+        return publicOffer(client,tenantId,offer);
       });
     },
     async searchCatalog(tenantId: string, input?: unknown): Promise<CatalogSearchResult> {
@@ -39,10 +49,15 @@ export function createCatalogService(db: PostgresDatabase): CatalogService {
         throw new Error('tenant_id inválido para consultar el catálogo');
       }
       const query = parseCatalogSearchQuery(input);
-      return db.withTenant(tenantId, async (client) => ({
-        status: 'found' as const,
-        items: await searchCatalogRepository(client, tenantId, query),
-      }));
+      return db.withTenant(tenantId, async client => {
+        const hidden = protectedText(await listProtectedTermsRepository(client,tenantId));
+        const rows = await searchCatalogRepository(client,tenantId,query);
+        const items = rows.filter(item => !hidden(item.name)).flatMap(item => {
+          const offers = item.offers.filter(o => !hidden(o.name)).map(o => publicFields(o,hidden));
+          return offers.length ? [{...publicFields(item,hidden), offers}] : [];
+        });
+        return {status:'found' as const, items};
+      });
     },
 
     async getOffer(tenantId: string, offerRef: string): Promise<CatalogOfferResult> {
@@ -53,7 +68,7 @@ export function createCatalogService(db: PostgresDatabase): CatalogService {
       if (!ref) return { status: 'not_found' };
       return db.withTenant(tenantId, async (client) => {
         const offer = await getEligibleOfferRepository(client, tenantId, ref);
-        return offer ? { status: 'found' as const, offer } : { status: 'not_found' as const };
+        return publicOffer(client,tenantId,offer);
       });
     },
 

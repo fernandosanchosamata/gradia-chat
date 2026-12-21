@@ -18,6 +18,7 @@ import { getAssistantForTenant } from '../assistant-config/assistant-repository.
 import type { AssistantProfile } from '../assistant-config/assistant-repository.js';
 import type { CatalogItemSummary, CatalogOffer } from '../catalog/catalog-contracts.js';
 import type { CatalogService } from '../catalog/catalog-service.js';
+import { protectedText } from '../catalog/catalog-visibility.js';
 import type {
   CommercialActionAuthorization,
   CommercialActionSummary,
@@ -426,15 +427,26 @@ export function createConversationEngine(
         recentOfferAliases.push(alias);
       }
 
+      // Restrict replay of old labels without making an urgent response
+      // depend on successful access to the catalog.
+      let visibilityUnavailable = false;
+      try {
+        protectedTerms = await catalogService.listProtectedTerms(tenantId);
+      } catch {
+        visibilityUnavailable = true;
+      }
+      const hidden = protectedText(protectedTerms);
+      const visibleHistory = visibilityUnavailable ? [] : effectiveHistory.filter(m => !hidden(m.content));
+      const visibleMemory = {
+        needSummary: visibilityUnavailable || hidden(workingMemory.needSummary ?? '') ? null : workingMemory.needSummary,
+        preferences: visibilityUnavailable ? [] : workingMemory.preferences.filter(value => !hidden(value)),
+        relevantDetails: visibilityUnavailable ? [] : workingMemory.relevantDetails.filter(value => !hidden(value)),
+      };
       const semanticContext: SemanticModelContext = {
         language: assistant.language,
-        workingMemory: {
-          needSummary: workingMemory.needSummary,
-          preferences: workingMemory.preferences,
-          relevantDetails: workingMemory.relevantDetails,
-        },
+        workingMemory: visibleMemory,
         recentOfferAliases,
-        recentHistory: effectiveHistory.slice(-6).map((message) => ({
+        recentHistory: visibleHistory.slice(-6).map((message) => ({
           role: message.role,
           content: message.content,
         })),
@@ -546,13 +558,11 @@ export function createConversationEngine(
           : 'Por favor, contacta ahora con los servicios de emergencia de tu zona. ¿Estás en un lugar seguro o alguien de confianza puede acompañarte mientras recibes ayuda?';
         return guardAndSave(
           previous?.content === safeText ? followUp : safeText,
-          makeGuardContext(),
+          { ...makeGuardContext(), protectedTerms: [] },
         );
       }
 
-      try {
-        protectedTerms = await catalogService.listProtectedTerms(tenantId);
-      } catch {
+      if (visibilityUnavailable) {
         return failTurn(tenantId, context, 'catalog_unavailable', true);
       }
 
@@ -689,8 +699,9 @@ export function createConversationEngine(
             }
             if (result.status === 'not_found') continue;
             if (result.status !== 'found') return failTurn(tenantId, context, 'knowledge_unavailable', true);
-            knowledgeStatus = 'found';
             for (const {documentId,revision,title,content,score} of result.hits) {
+              if (hidden(title) || hidden(content)) continue;
+              knowledgeStatus = 'found';
               if (!knowledgeHits.some(hit=>hit.documentId===documentId && hit.content===content)) {
                 knowledgeHits.push({documentId,revision,title,content,score});
               }
@@ -790,11 +801,7 @@ export function createConversationEngine(
       };
       const commercialContext: CommercialModelContext = {
         language: assistant.language,
-        workingMemory: {
-          needSummary: workingMemory.needSummary,
-          preferences: workingMemory.preferences,
-          relevantDetails: workingMemory.relevantDetails,
-        },
+        workingMemory: visibleMemory,
         profilePrompt: assistantInstructions.profilePrompt,
         customInstructionsPrompt: assistantInstructions.customInstructionsPrompt,
         structuredControlsPrompt: assistantInstructions.structuredControlsPrompt,
@@ -825,7 +832,7 @@ export function createConversationEngine(
       try {
         abortSignal?.throwIfAborted();
         const commercialResult = await commercialAgent.generate(
-          buildCommercialMessages(commercialContext, effectiveHistory, context.inboundText),
+          buildCommercialMessages(commercialContext, visibleHistory, context.inboundText),
           {
             ...(abortSignal && { abortSignal }),
             memory: {

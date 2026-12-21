@@ -147,7 +147,7 @@ function commercialContext(profile: AssistantProfile): CommercialModelContext {
 describe('Fase 1 · autoridad del contexto y base protegida', () => {
   it('elimina ejemplos particulares de Senses y separa el system prompt de los datos del negocio', () => {
     const instructions = buildAssistantInstructions(baseProfile);
-    expect(PROTECTED_ASSISTANT_PROMPT_VERSION).toBe('a09.v14');
+    expect(PROTECTED_ASSISTANT_PROMPT_VERSION).toBe('a09.v15');
     expect(instructions.basePrompt).not.toContain('orientación vocacional');
     expect(instructions.basePrompt).not.toContain('"PEN"');
     expect(instructions.basePrompt).not.toContain('"soles"');

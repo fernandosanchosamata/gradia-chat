@@ -1,3 +1,5 @@
+import { protectedText } from '../catalog/catalog-visibility.js';
+
 export interface AllowedPriceOffer {
   offerName: string;
   itemName?: string;
@@ -216,6 +218,30 @@ function abbreviatedVariant(
   return first;
 }
 
+// Build only adjacent lists. Never use the amount to guess which variant a
+// shortened name denotes. A price or a sentence boundary ends the list.
+function sharedPricesAgree(
+  segment: string, occurrences: OfferOccurrence[], names: Map<string, AllowedPriceOffer>,
+): boolean {
+  const list = [...occurrences].sort((a,b) => a.start - b.start || b.end - a.end);
+  for (const first of list) {
+    let end = first.end;
+    const family = first.offer.itemName;
+    while (end < segment.length) {
+      const join = /^\s*(?:(?:,\s*)?(?:y|o|and|or|&)\s+|,\s*)/.exec(segment.slice(end));
+      if (!join) break;
+      const start = end + join[0].length;
+      const full = list.find(o => o.start === start);
+      const label = /^[\p{L}\p{N}-]+/u.exec(segment.slice(start))?.[0];
+      const next = full?.offer ?? (family && label ? names.get(normalize(family).trim() + ' ' + label) : undefined);
+      if (!next) break;
+      if (next.amount !== first.offer.amount || next.currency !== first.offer.currency) return false;
+      end = full?.end ?? start + label!.length;
+    }
+  }
+  return true;
+}
+
 function priceMentionsAreGrounded(
   normalizedText: string,
   allowedPrices: readonly AllowedPriceOffer[],
@@ -239,6 +265,7 @@ function priceMentionsAreGrounded(
     const mentions = extractPriceMentions(segment, allowedCurrencies);
     if (mentions.length === 0) continue;
     const occurrences = findOfferOccurrences(segment, uniqueNames);
+    if (!sharedPricesAgree(segment, occurrences, uniqueNames)) return false;
     if (mentions.length === 1) listAnchors = occurrences;
     for (const [position, mention] of mentions.entries()) {
       const lastPrice = mentions[position - 1];
@@ -308,19 +335,6 @@ function priceMentionsAreGrounded(
     }
   }
   return true;
-}
-
-function containsWholeTerm(text: string, term: string): boolean {
-  let from = 0;
-  while (from < text.length) {
-    const index = text.indexOf(term, from);
-    if (index < 0) return false;
-    const before = index > 0 ? text.charAt(index - 1) : '';
-    const after = index + term.length < text.length ? text.charAt(index + term.length) : '';
-    if (!/[\p{L}\p{N}]/u.test(before) && !/[\p{L}\p{N}]/u.test(after)) return true;
-    from = index + 1;
-  }
-  return false;
 }
 
 // Only compare explicit, unambiguous durations. A retrieval score is not a duration.
@@ -394,11 +408,8 @@ export function guardCandidateResponse(
       return { ok: false, reasonCode: 'guard_internal_exposure' };
     }
   }
-  for (const term of context.protectedTerms ?? []) {
-    const normalizedTerm = normalize(term).trim();
-    if (normalizedTerm && containsWholeTerm(normalizedText, normalizedTerm)) {
-      return { ok: false, reasonCode: 'guard_internal_exposure' };
-    }
+  if (protectedText(context.protectedTerms ?? [])(trimmed)) {
+    return { ok: false, reasonCode: 'guard_internal_exposure' };
   }
 
   if (ACTION_CONFIRMATION_PATTERN.test(trimmed)) {
