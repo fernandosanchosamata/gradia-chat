@@ -3,11 +3,13 @@
 - **Actualizado:** 2026-12-21
 - **Agente / sesión:** Codex · BL-A09 · Criterios de evaluación para Golden 08.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` limpia al inicio en `284746f` (Fase 2C, código hasta `afebc7a`). Esta sesión solo modifica documentación, preparada para publicación por propósito.
+- **Rama y base:** main limpia al inicio en dc01924. Motor aabc34f. Documentación en commit separado para publicación por propósito.
 
 ## Criterios de evaluación · 2026-12-21
 
-[Guía de BL-A09](../validation/BL-A09_CRITERIOS_EVALUACION.md). Naturalidad ≥ 3/5 aprobada. El desglose por perfil y los demás umbrales de calidad siguen propuestos. Se contrastaron los cinco diálogos de Golden 07 y la rúbrica con los archivos locales. Prueba directa con Node y tsx de `explicitDiscountRequest(normalizeForMatch(texto))`: GC27-4 y L02-7 originales devuelven false. Es una comprobación aislada del detector. Próximo paso: reproducir ambos turnos en el motor y adaptar las expectativas de Golden 08 sin alterar las líneas base. Sin cambios al motor, suite completa, Evals pagadas ni despliegue. Lote y presupuesto pendientes de autorización.
+[Guía de BL-A09](../validation/BL-A09_CRITERIOS_EVALUACION.md). Umbrales aprobados por negocio, revisión de notas 1–2 y cero bloqueantes. a09.v16 reconoce las propuestas originales GC27-4 y L02-7. La guarda permite el importe inferior solo en la negativa exacta del servidor con mínimo comprobado. Pruebas con cotización previa sintética, insistencia y cero acciones comerciales, sin reproducir los diálogos completos.
+
+Local Windows, Node v24.22.1, modelos deterministas. npm test 151 aprobadas, npm run test:integration 122 aprobadas y 1 omitida de pago, npm run typecheck y npm run build correctos. Sin despliegue ni gasto. Siguiente paso para Golden 08: adaptar perfiles, juez y comprobaciones por turno sin alterar lotes históricos. Presupuesto mínimo indicado USD 3. Pendiente autorización específica para ejecutar el lote pagado.
 
 ## Fase 2C · 2026-12-21
 

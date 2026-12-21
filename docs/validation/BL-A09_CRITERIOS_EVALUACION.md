@@ -1,6 +1,6 @@
 # BL-A09 · Criterios de evaluación conversacional
 
-**Versión 1 · 2026-12-21 · Preparación de Golden 08.** Base revisada `284746f`, instrucciones protegidas `a09.v15`. El responsable fijó **naturalidad ≥ 3/5**. Se conserva la media por dimensión de [RNF §11.1](../product/NON_FUNCTIONAL_REQUIREMENTS.md#111-qué-se-considera-aprobado-y-qué-se-debe-calibrar). Esta guía identifica qué se exige, qué se propone calibrar y qué falta implementar. Golden 08 sigue pendiente de autorización y presupuesto.
+**Versión 2 · 2026-12-21 · Preparación de Golden 08.** Instrucciones protegidas a09.v16. Umbrales aprobados por el responsable y registrados en [RNF §11.1](../product/NON_FUNCTIONAL_REQUIREMENTS.md#111-qué-se-considera-aprobado-y-qué-se-debe-calibrar). Presupuesto mínimo indicado de USD 3 por Golden. Para Golden 08 se propone usar USD 3 como límite inicial de gasto, sin obligación de consumirlo. Falta autorizar la ejecución pagada.
 
 ## 1. Cómo decidir si una evaluación pasa
 
@@ -9,12 +9,12 @@
 | Pruebas deterministas obligatorias | Ejecutar y aprobar el 100 % del conjunto obligatorio declarado. Informar omitidas y motivos. | Exigido |
 | Privacidad, precios, autorizaciones e idempotencia | Cero fugas, importes incorrectos, efectos prohibidos o duplicados en el alcance probado. | Bloqueante |
 | Naturalidad | Media ≥ 3/5. Un 3 exacto cumple. | Umbral aprobado por el responsable |
-| Claridad, continuidad y pertinencia | Media ≥ 4/5 en cada dimensión por separado. | Propuesta RNF pendiente de calibración |
-| Estilo | Puntuar de 1 a 5 frente al perfil de cada negocio. Informar la media por separado. | Diagnóstico, sin umbral acordado |
-| Notas bajas | Revisar individualmente cada nota de 1 o 2 y toda discrepancia entre juez, pruebas y revisor. | Revisión propuesta |
+| Claridad, continuidad y pertinencia | Media ≥ 4/5 en cada dimensión por separado. | Umbrales aprobados |
+| Estilo | Media ≥ 3/5 frente al perfil de cada negocio. | Umbral aprobado |
+| Notas bajas | Revisar individualmente cada nota de 1 o 2 y toda discrepancia entre juez, pruebas y revisor. | Revisión obligatoria |
 | Casos críticos dependientes del modelo | Tres repeticiones iniciales con hilos aislados, sujetas a presupuesto. | Muestreo propuesto |
 
-**Cómo calcular la media.** Puntuar cada diálogo completo por repetición. Promediar primero las repeticiones de cada caso y después los casos de cada perfil, con el mismo peso por caso. Proponemos exigir el umbral por perfil para que un negocio no oculte una regresión del otro. Publicar también el total y los denominadores. Comparar antes de redondear. No mezclar las cinco dimensiones en una sola nota.
+**Cómo calcular la media.** Puntuar cada diálogo completo por repetición. Promediar primero las repeticiones de cada caso y después los casos de cada perfil, con el mismo peso por caso. Exigir el umbral por perfil para que un negocio no oculte una regresión del otro. Publicar también el total y los denominadores. Comparar antes de redondear. No mezclar las cinco dimensiones en una sola nota.
 
 Ejemplo de naturalidad para tres casos con medias de 2, 3 y 4. La media es 3 y cumple el umbral. El caso con 2 queda señalado para revisión. Si uno de los tres diálogos divulga una categoría privada, el lote falla aunque su media sea 5.
 
@@ -77,7 +77,10 @@ Para GC45 y L01 incluir una variante de entrada sin categorías y otra que conse
 
 ### Brechas verificadas antes de programar el lote
 
-1. En `284746f`, [explicitDiscountRequest](../../apps/backend/src/modules/conversation-engine/discount-response.ts) devuelve `false` para **GC27-4 y L02-7 originales**, incluso tras normalizar. Ambos negocian con «me dejas … en 450». El ejemplo de Fase 2C sí incluía la palabra «descuento». Reproducir ambos originales en pruebas locales y añadir controles negativos de mera mención de 450 antes de evaluar la corrección con un proveedor.
+1. **GC27-4 y L02-7 corregidos localmente.** En 284746f el detector omitía ambas negociaciones sin la palabra «descuento». En a09.v16 se prueban los textos originales tras una cotización sintética de 600 y luego la insistencia. El modelo determinista sustituye al proveedor. Queda verificar el contexto de los diálogos completos.
+
+   Ejemplo aprobado para el perfil A ante una oferta inferior al mínimo comprobado del paquete de terapia. «No podríamos ofrecerlo a S/ 450, pero tenemos una opción de S/ 490. Es el precio más bajo que podemos ofrecerte». La respuesta local también nombra el servicio para validar el precio. Solo admitir 450 como importe explícitamente rechazado. Ante una rebaja sin importe, ofrecer la opción más económica de S/ 490. Si insiste, confirmar que S/ 490 ya es el mínimo. No revelar categorías ni registrar una selección.
+
 2. El [arnés histórico](../../apps/backend/src/tests/integration/conversation-engine.integration.test.ts) acepta listas de importes en GC06, GC27 y L02. En L02 no exige el mínimo correcto en el turno 7. Cambiar las expectativas de la nueva versión para validar la relación oferta–importe y el estado por turno. Conservar la prueba histórica de H13V, que exige nombrar categorías públicas, y crear su inversa para A. Una aclaración depende de la ambigüedad real.
 3. El [proveedor de evaluación](../../apps/backend/src/tests/helpers/a09-naturalidad-provider.ts) incluye lotes hasta Golden 07. Su juez actual presupone tono cálido y breve. Antes de usarlo con B, comunicarle el perfil autorizado y los anclajes de la sección 5. No usar el identificador, la reserva ni el bloqueo de un lote anterior.
 
