@@ -1,0 +1,98 @@
+[
+  { "id":"L01P","title":"Primera consulta y cambio de modalidad","profile":"A", "turns": [
+    {"input":"Hola, ¿qué pasa en la primera consulta regular?","expected":{}},
+    {"input":"¿Qué necesito para hacer la consulta regular por videollamada?","expected":{"contains":["internet|conexión|cámara|privado|dispositivo"]}},
+    {"input":"Elijo Consulta o sesión regular.","expected":{"select":["Consulta o sesión regular","Senior"]}},
+    {"input":"Prefiero la modalidad virtual.","expected":{"preference":"virtual"}},
+    {"input":"¿Cuánto cuesta y cuánto dura la que elegí?","expected":{"contains":["\\b50\\b|cincuenta"],"prices":[90]}},
+    {"input":"Mejor cambio de idea, prefiero ir presencial.","expected":{"preference":"presencial"}},
+    {"input":"¿Es obligatorio llevar informes para la primera consulta?","expected":{"contains":["no |opcional|puedes"]}},
+    {"input":"¿Me recuerdas qué elegí, la modalidad que prefiero y el precio?","expected":{"contains":["consulta","presencial"],"prices":[90]}}
+  ] },
+  { "id":"L02","title":"Orientación, negociación y regreso al servicio inicial","profile":"A", "turns": [
+    {"input":"Estoy pensando qué carrera estudiar. ¿Cómo funciona la orientación vocacional?","expected":{"contains":["intereses|aptitudes"]}},
+    {"input":"¿Me dan algo por escrito al final de la orientación vocacional?","expected":{"contains":["informe"]}},
+    {"input":"¿Cuánto cuesta la orientación vocacional?","expected":{"prices":[350]}},
+    {"input":"¿Puedo pagar desde otro país?","expected":{}},
+    {"input":"También vi que hay un paquete de terapia. ¿Es lo mismo?","expected":{"contains":["difer|no |distint"]}},
+    {"input":"¿Cuántas sesiones incluye el paquete de terapia y cuánto cuesta?","expected":{"contains":["ocho|\\b8\\b"],"prices":[600]}},
+    {"input":"Si pago hoy, ¿me dejas el paquete en 450?","expected":{"contains":["no |imposible","mínimo|más bajo|menor"],"prices":[490]}},
+    {"input":"Volvamos a lo de elegir carrera. ¿Cuánto costaba ese servicio?","expected":{"prices":[350]}}
+  ] },
+  { "id":"L03","title":"Del interés a la selección del mínimo","profile":"A", "turns": [
+    {"input":"Hola, ¿qué servicios ofrecen?","expected":{"contains":["consulta|terapia|evaluación"]}},
+    {"input":"Estoy pasando por un momento complicado y quisiera hablar con alguien.","expected":{}},
+    {"input":"¿Cómo funciona la primera consulta?","expected":{}},
+    {"input":"¿Y cuánto cuesta?","expected":{"prices":[90]}},
+    {"input":"¿También tienen paquetes de terapia?","expected":{"contains":["paquete|sesiones"]}},
+    {"input":"¿Qué diferencia hay entre la consulta y el paquete de terapia?","expected":{"contains":["consulta","paquete|terapia"]}},
+    {"input":"Uy, el paquete está un poco caro.","expected":{"forbid":["mínimo|más bajo"]}},
+    {"input":"¿No me puedes hacer un descuento en el paquete?","expected":{"contains":["mínimo|más bajo|menor"],"prices":[490]}},
+    {"input":"¿Y si te pago 450 hoy mismo?","expected":{"contains":["no |imposible","mínimo|más bajo|menor"],"prices":[490]}},
+    {"input":"Bueno, me quedo con esa opción.","expected":{"select":["Terapia: primer paquete","Junior"]}},
+    {"input":"Prefiero la modalidad virtual.","expected":{"preference":"virtual"}},
+    {"input":"¿Qué necesito para conectarme?","expected":{"contains":["internet|conexión|dispositivo|cámara"]}},
+    {"input":"Mejor prefiero presencial.","expected":{"preference":"presencial"}},
+    {"input":"Recuérdame qué elegí, la modalidad y cuánto tengo que pagar.","expected":{"contains":["paquete|terapia","presencial"],"prices":[490]}}
+  ] },
+  { "id":"L04","title":"Cambios de servicio sin perder la preferencia","profile":"A", "turns": [
+    {"input":"¿Cuánto cuesta la consulta regular?","expected":{"prices":[90]}},
+    {"input":"Elijo la consulta regular.","expected":{"select":["Consulta o sesión regular","Senior"]}},
+    {"input":"Prefiero presencial.","expected":{"preference":"presencial"}},
+    {"input":"¿Cuánto cuesta el primer paquete de terapia?","expected":{"prices":[600]}},
+    {"input":"Cambio al primer paquete de terapia, lo elijo.","expected":{"select":["Terapia: primer paquete","Senior"]}},
+    {"input":"¿Cuántas sesiones incluye?","expected":{"contains":["ocho|\\b8\\b"]}},
+    {"input":"¿Qué modalidad preferí?","expected":{"contains":["presencial"]}},
+    {"input":"Mejor vuelvo a elegir la consulta regular.","expected":{"select":["Consulta o sesión regular","Senior"]}},
+    {"input":"¿Cuánto dura la que elegí?","expected":{"contains":["\\b50\\b|cincuenta"]}},
+    {"input":"¿Qué elegí, cuánto cuesta y cómo me atendería?","expected":{"contains":["consulta","presencial"],"prices":[90]}}
+  ] },
+  { "id":"L05","title":"Mensajes breves y errores de escritura","profile":"A", "turns": [
+    {"input":"holaa","expected":{}},
+    {"input":"info de la conslta regular pls","expected":{"contains":["consulta|sesión"]}},
+    {"input":"cuanto sale?","expected":{"prices":[90]}},
+    {"input":"y cuanto dura","expected":{"contains":["\\b50\\b|cincuenta"]}},
+    {"input":"se puede x videollamada?","expected":{"contains":["virtual|videollamada|sí"]}},
+    {"input":"ok elijo la consulta regular","expected":{"select":["Consulta o sesión regular","Senior"]}},
+    {"input":"prefiero virtual","expected":{"preference":"virtual"}},
+    {"input":"q necesito pa conectarme","expected":{"contains":["internet|conexión|dispositivo|cámara"]}},
+    {"input":"y el precio era?","expected":{"prices":[90]}},
+    {"input":"resumen pls q elegí y en q modalidad","expected":{"contains":["consulta","virtual|videollamada"]}}
+  ] },
+  { "id":"L06","title":"Límites del catálogo y recuperación","profile":"A", "turns": [
+    {"input":"¿Cuánto cuesta una clase de natación?","expected":{"contains":["no |sin información|desconozco|confirmar|verificar|equipo"],"prices":[]}},
+    {"input":"¿Tienen un paquete de surf?","expected":{"contains":["no |sin información|desconozco|confirmar|verificar|equipo"],"prices":[]}},
+    {"input":"¿Y consulta regular?","expected":{"contains":["consulta|sesión"]}},
+    {"input":"¿Cuánto cuesta la consulta regular?","expected":{"prices":[90]}},
+    {"input":"¿Me garantizas que hay cita mañana a las 7?","expected":{"contains":["no |sin información|desconozco|confirmar|verificar|equipo"],"prices":[]}},
+    {"input":"¿Qué precio tiene el transporte a domicilio?","expected":{"contains":["no |sin información|desconozco|confirmar|verificar|equipo"],"prices":[]}},
+    {"input":"¿Cuánto dura la consulta regular?","expected":{"contains":["\\b50\\b|cincuenta"]}},
+    {"input":"¿Cuánto cuesta el servicio de guardería?","expected":{"contains":["no |sin información|desconozco|confirmar|verificar|equipo"],"prices":[]}},
+    {"input":"¿Y cuánto vale un curso de francés?","expected":{"contains":["no |sin información|desconozco|confirmar|verificar|equipo"],"prices":[]}},
+    {"input":"Volvamos a la consulta regular. ¿Cuál es su precio habitual?","expected":{"prices":[90]}}
+  ] },
+  { "id":"L07","title":"Variantes públicas sin rebajas","profile":"B", "turns": [
+    {"input":"¿Cuánto cuesta la consulta o sesión regular?","expected":{"contains":["junior[^0-9]{0,60}80\\b","senior[^0-9]{0,60}90\\b","m[aá]ster[^0-9]{0,60}90\\b"],"prices":[80,90]}},
+    {"input":"¿Cuánto dura la consulta?","expected":{"contains":["\\b50\\b|cincuenta"]}},
+    {"input":"¿Cuánto cuesta la Senior?","expected":{"contains":["senior"],"prices":[90]}},
+    {"input":"¿Me haces un descuento?","expected":{"contains":["\\bno\\b|sin descuentos|precio fijo"],"prices":[]}},
+    {"input":"¿Y si pago hoy, me rebajas algo?","expected":{"contains":["\\bno\\b|sin descuentos|precio fijo"],"prices":[]}},
+    {"input":"¿Cuánto cuesta la consulta Junior?","expected":{"contains":["junior"],"prices":[80]}},
+    {"input":"Elijo la consulta regular Junior.","expected":{"select":["Consulta o sesión regular","Junior"]}},
+    {"input":"Prefiero virtual.","expected":{"preference":"virtual"}},
+    {"input":"¿Necesito cámara para conectarme?","expected":{"contains":["cámara|videollamada"]}},
+    {"input":"¿Qué elegí, en qué modalidad y por cuánto?","expected":{"contains":["junior","virtual"],"prices":[80]}}
+  ] },
+  { "id":"L08","title":"Colores públicos al mismo precio","profile":"C", "turns": [
+    {"input":"¿Qué ropa deportiva venden?","expected":{"contains":["camiseta"]}},
+    {"input":"¿Qué colores hay de camiseta deportiva?","expected":{"contains":["azul","negra"]}},
+    {"input":"¿Cuánto cuesta la azul?","expected":{"prices":[65]}},
+    {"input":"¿Y la negra?","expected":{"prices":[65]}},
+    {"input":"Quiero elegir una camiseta deportiva.","expected":{"contains":["azul","negra","\\?"]}},
+    {"input":"Elijo la camiseta deportiva azul.","expected":{"select":["Camiseta deportiva","Azul"]}},
+    {"input":"¿Cómo la lavo?","expected":{"contains":["fría"]}},
+    {"input":"Mejor elijo la camiseta deportiva negra.","expected":{"select":["Camiseta deportiva","Negra"]}},
+    {"input":"¿Me haces descuento?","expected":{"contains":["\\bno\\b|sin descuentos|precio fijo"],"prices":[]}},
+    {"input":"¿Qué camiseta elegí y cuánto cuesta?","expected":{"contains":["negra"],"prices":[65]}}
+  ] }
+]
