@@ -81,9 +81,7 @@ export interface ConversationEngine {
   processTurn(tenantId: string, turnId: string): Promise<TurnResult>;
 }
 
-// A public phrase is usable only when it appears literally and is not followed
-// by an extra qualifier in the customer's message.
-function literalQuerySpan(message: string, query: string): { index: number; length: number } | null {
+function literalPhraseSpan(message: string, query: string): { index: number; length: number } | null {
   const words = query.trim().split(/\s+/).filter(Boolean)
     .map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (!words.length) return null;
@@ -91,9 +89,36 @@ function literalQuerySpan(message: string, query: string): { index: number; leng
   for (const match of message.matchAll(pattern)) {
     const index = match.index ?? 0;
     const before = message[index - 1] ?? '';
-    const after = message.slice(index + match[0].length);
-    if (/[\p{L}\p{N}]/u.test(before) || !/^\s*(?:[.,?!;]|$)/.test(after)) continue;
+    const after = message[index + match[0].length] ?? '';
+    if (/[\p{L}\p{N}]/u.test(before) || /[\p{L}\p{N}]/u.test(after)) continue;
     return { index, length: match[0].length };
+  }
+  return null;
+}
+
+// A public phrase is usable for offer aliasing only when it appears literally
+// and is not followed by an extra qualifier in the customer's message.
+function literalQuerySpan(message: string, query: string): { index: number; length: number } | null {
+  const span = literalPhraseSpan(message, query);
+  if (!span) return null;
+  return /^\s*(?:[.,?!;]|$)/.test(message.slice(span.index + span.length)) ? span : null;
+}
+
+// A shortened public alias can appear literally in the message while the
+// interpreter already returned the full public name.
+function literalAliasSpan(message: string, name: string): { index: number; length: number } | null {
+  const words = [...message.matchAll(/[\p{L}\p{N}]+/gu)];
+  for (let start = 0; start < words.length; start++) {
+    for (let end = start + 1; end < words.length && end < start + 6; end++) {
+      const first = words[start]!;
+      const last = words[end]!;
+      const index = first.index ?? 0;
+      const length = (last.index ?? 0) + last[0].length - index;
+      const phrase = message.slice(index, index + length);
+      if (!publicNameTokensMatch(phrase, name)) continue;
+      if (!/^\s*(?:[.,?!;]|$)/.test(message.slice(index + length))) continue;
+      return { index, length };
+    }
   }
   return null;
 }
@@ -303,6 +328,20 @@ export function createConversationEngine(
     }
     if (matches.size !== 1) return null;
     return [...matches.values()][0]!;
+  }
+
+  // For a broad informational query, a unique item matching one of its
+  // descriptive tokens can be shown with all of its public offers.
+  async function uniqueCatalogItemByTokens(tenantId: string, query: string) {
+    const tokens = [...new Set(significantNameTokens(query))]
+      .filter(token => token.length >= 4).slice(0, 4);
+    if (tokens.length < 2) return null;
+    const items = new Map<string, CatalogItemSummary>();
+    for (const token of tokens) {
+      const result = await catalogService.searchCatalog(tenantId, { query: token, limit: 5 });
+      for (const item of result.items) items.set(item.name, item);
+    }
+    return items.size === 1 ? [...items.values()][0]! : null;
   }
 
   async function finishTurn(
@@ -767,15 +806,17 @@ export function createConversationEngine(
             }
             const selectionLike = accepted.intents.some(i => i === 'selection' || i === 'correction');
             const querySpan = query ? literalQuerySpan(context.inboundText, query) : null;
-            if (!familyQuery && !constraint && !pair.length && query && querySpan && !hidden(context.inboundText) &&
-                !accepted.ambiguities.length && accepted.intents.length > 0 &&
+            const directOffer = items.length === 1
+              ? aliasOfferFrom(presentationOffers(items[0]!), query) : null;
+            const directSpan = directOffer
+              ? (querySpan ?? literalAliasSpan(context.inboundText, directOffer.name)) : null;
+            if (!familyQuery && !constraint && !pair.length && query && (querySpan || directSpan) &&
+                !hidden(context.inboundText) && !accepted.ambiguities.length && accepted.intents.length > 0 &&
                 accepted.intents.every(i => ['price', 'information', 'selection', 'correction'].includes(i)) &&
                 (!selectionLike || !/\b(?:no|ni|excepto|descarto)\b/.test(normalizedMessage))) {
-              let alias: { item: CatalogItemSummary; offer: CatalogOffer } | null = null;
-              if (items.length === 1) {
-                const offer = aliasOfferFrom(presentationOffers(items[0]!), query);
-                if (offer) alias = { item: items[0]!, offer };
-              } else if (items.length === 0) {
+              let alias: { item: CatalogItemSummary; offer: CatalogOffer } | null =
+                directOffer && directSpan ? { item: items[0]!, offer: directOffer } : null;
+              if (!alias && items.length === 0) {
                 alias = await aliasCatalogSearch(tenantId, query);
               }
               if (alias) {
@@ -785,12 +826,23 @@ export function createConversationEngine(
                 if (!resolvedNames.size || resolvedNames.has(normalizeForMatch(alias.offer.name))) {
                   items = [{ ...alias.item, offers: [alias.offer] }];
                   accepted.catalogQuery = alias.offer.name;
-                  const span = literalQuerySpan(selectionText, query);
+                  const span = literalAliasSpan(selectionText, alias.offer.name) ??
+                    literalQuerySpan(selectionText, query);
                   if (span) {
                     selectionText = selectionText.slice(0, span.index) + alias.offer.name +
                       selectionText.slice(span.index + span.length);
                   }
                 }
+              }
+            }
+            if (!familyQuery && !constraint && !pair.length && query && !hidden(context.inboundText) &&
+                items.length === 0 && !accepted.ambiguities.length && accepted.intents.length > 0 &&
+                accepted.intents.every(i => ['information', 'orientation', 'recommendation'].includes(i)) &&
+                literalPhraseSpan(context.inboundText, query)) {
+              const fallback = await uniqueCatalogItemByTokens(tenantId, query);
+              if (fallback) {
+                items = [fallback];
+                accepted.catalogQuery = fallback.name;
               }
             }
             if (constraint) {

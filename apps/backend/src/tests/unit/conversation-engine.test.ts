@@ -152,6 +152,42 @@ describe('BL-A05 - guardas de salida', () => {
     ]) expect(guardCandidateResponse(invalid,context).ok,invalid).toBe(false);
   });
 
+  it('Golden 09 R4 · acepta resumen con condición intermedia y listas con precio separado',()=>{
+    const single = {
+      ...base,
+      allowedPrices:[{offerName:'Consulta o sesión regular',currency:'PEN',amount:90}],
+      coverage:{priceRequested:true,durationRequested:false,durationSources:[]},
+    };
+    const summary = 'Elegiste la Consulta o sesión regular y prefieres la modalidad presencial; la disponibilidad se confirma al coordinar la cita. Cuesta S/ 90.';
+    expect(guardCandidateResponse(summary,single)).toEqual({ok:true});
+    for (const invalid of [
+      summary.replace('90','80'),
+      summary.replace('Cuesta S/ 90.','Cuesta S/ 90 y el paquete cuesta S/ 90.'),
+      summary.replace('la disponibilidad se confirma al coordinar la cita.','El paquete especial incluye envío.'),
+      summary.replace('la disponibilidad se confirma al coordinar la cita.','También ofrecemos otra opción.'),
+    ]) expect(guardCandidateResponse(invalid,single).ok,invalid).toBe(false);
+    const listing = {
+      ...base,
+      allowedPrices:[
+        {offerName:'Atención familiar y de pareja',currency:'PEN',amount:150},
+        {offerName:'Consulta o sesión regular',currency:'PEN',amount:90},
+        {offerName:'Evaluación para certificado en especie valorada',currency:'PEN',amount:150},
+        {offerName:'Evaluación psicopedagógica para colegios',currency:'PEN',amount:380},
+        {offerName:'Informe psicológico terapéutico',currency:'PEN',amount:60},
+      ],
+    };
+    const list = '¡Hola! En Centro Horizonte ofrecemos:\n\n'+
+      '- Atención familiar y de pareja: atención psicológica familiar o de pareja; S/ 150.\n'+
+      '- Consulta o sesión regular: una sesión individual de 50 minutos; S/ 90.\n'+
+      '- Evaluación para certificado en especie valorada: incluye dos sesiones; S/ 150.\n'+
+      '- Evaluación psicopedagógica para colegios: incluye seis sesiones de 60 minutos; S/ 380.\n'+
+      '- Informe psicológico terapéutico: se elabora según los registros; S/ 60.\n\n'+
+      'La modalidad y disponibilidad se confirman al coordinar la cita.';
+    expect(guardCandidateResponse(list,listing)).toEqual({ok:true});
+    expect(guardCandidateResponse(list.replace('S/ 90.','S/ 999.'),listing).ok).toBe(false);
+    expect(guardCandidateResponse(list.replace('Consulta o sesión regular: una sesión individual de 50 minutos; S/ 90.','S/ 90.'),listing).ok).toBe(false);
+  });
+
   it('L03 · una cotización espontánea puede retomar el único sujeto del párrafo',()=>{
     const answer = 'Como buscas hablar de lo que estás viviendo, la Consulta o sesión regular es un espacio individual de 50 minutos. El profesional escucha tu motivo de consulta, identifica tus necesidades y te ofrece orientación inicial sobre posibles pasos siguientes, sin apresurarse a dar un diagnóstico. No tienes que contratar otro servicio después. Cuesta PEN 90; la modalidad y disponibilidad se confirman al coordinar la cita.';
     const offer = {offerName:'Consulta o sesión regular',currency:'PEN',amount:90};

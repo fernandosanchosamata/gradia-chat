@@ -326,8 +326,11 @@ function priceMentionsAreGrounded(
         const introducedSubject = candidate && afterIntro &&
           afterIntro.startsWith(normalize(candidate.offerName).trim() + ' ') &&
           !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(afterIntro);
+        const barePrice = /^(?:(?:s\/\.?|pen|usd|\$)\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:pen|usd|soles|dolares))$/i
+          .test(segment.trim());
         if (candidate && previousOffers.size === 1 && occurrences.length === 0 &&
-            (confirmedDetail || (continuation && clearSubject) || (continuedDetail && (clearSubject || introducedSubject)))) {
+            (barePrice || confirmedDetail || (continuation && clearSubject) ||
+              (continuedDetail && (clearSubject || introducedSubject)))) {
           // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
           offer = candidate;
         } else if (paragraph && continuation && !occurrences.length && index>=2 && index<=3) {
@@ -335,11 +338,22 @@ function priceMentionsAreGrounded(
           const subjectOffer = allowedPrices[0]!;
           const label = normalize(subjectOffer.offerName).trim();
           const details = segments.slice(1,index).map(part=>part.text.trim());
-          if (label && intro.startsWith(label+' ') &&
-              /^(?:es|son|incluye|dura|ofrece|permite|consiste)\b/.test(intro.slice(label.length).trim()) &&
+          const confirmationRoot = intro.replace(
+            /^(?:(?:puedo confirmar|confirmo) la seleccion de|elegiste|seleccionaste|he seleccionado)\s+(?:el |la |los |las )?/,
+            '',
+          );
+          const confirmedIntro = confirmationRoot !== intro &&
+            (confirmationRoot === label || confirmationRoot.startsWith(label + ' '));
+          const normalIntro = intro.startsWith(label + ' ') &&
+            /^(?:es|son|incluye|dura|ofrece|permite|consiste)\b/.test(intro.slice(label.length).trim());
+          const conditionDetail = (line: string) =>
+            /^(?:(?:la|el)\s+)?(?:modalidad|disponibilidad|condiciones?|cita|horarios?|forma de atencion|atencion)\b/.test(line) &&
+            !/\b(?:otro|otra|tambien|ademas|alternativa|en cambio)\b/.test(line);
+          if (label && (normalIntro || confirmedIntro) &&
               !/\b(?:tambien ofrecemos|otra opcion|en cambio|alternativa|ademas ofrecemos)\b/.test(intro) &&
               details.every(line=>/^(?:no )?(?:[a-z]+[ae]s|te|tu|tus)\b/.test(line) ||
-                (/^(?:el|la) \w+ \w+ (?:tu|tus|te)\b/.test(line) && !/\b(?:otro|otra)\b/.test(line))) &&
+                (/^(?:el|la) \w+ \w+ (?:tu|tus|te)\b/.test(line) && !/\b(?:otro|otra)\b/.test(line)) ||
+                conditionDetail(line)) &&
               !details.some(line=>/\b(?:ademas|tambien|en cambio|alternativa|otra opcion)\b/.test(line))) {
             offer = subjectOffer;
           }

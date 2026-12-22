@@ -1606,6 +1606,76 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
+  it('Golden 09 R4 · L04 selecciona con nombre público exacto y mensaje abreviado',async()=>{
+    const { tenant } = await setup08('A');
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r4-l04',
+      doGenerate:async()=>mockTextResult(JSON.stringify({
+        intents:['correction','selection'], catalogQuery:'Consulta o sesión regular',
+      })),
+    });
+    let toolCalled = false;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r4-l04-c', doGenerate:async()=>{
+        if (!toolCalled) {
+          toolCalled = true;
+          return mockToolCallResult('r4-selection','setCommercialSelection',{});
+        }
+        return mockTextResult('Elegiste Consulta o sesión regular.');
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      const turn = await ingestAndProcess(env,tenant,'Mejor vuelvo a elegir la consulta regular.',randomUUID());
+      if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+      const answer = await getMessageBody(turn.result.messageId);
+      expect(answer).toContain('Consulta o sesión regular');
+      expect(answer).not.toContain('¿Qué opción quieres elegir?');
+      const state = await env.commercialControl.getState(tenant,turn.conversationId);
+      const row = (await adminPool.query<{selected:string|null;variant:string|null}>(
+        `select (select name from app.catalog_items where tenant_id=$1 and id=$2) as selected,
+                (select name from app.catalog_variants where tenant_id=$1 and id=$3) as variant`,
+        [tenant,state?.selectedItemId,state?.selectedVariantId])).rows[0];
+      expect(row).toEqual({selected:'Consulta o sesión regular',variant:'Senior'});
+      const actions = (await env.commercialControl.listTurnActions(tenant,turn.turnId))
+        .map(({actionType,status})=>({actionType,status}));
+      expect(actions).toEqual([{actionType:'selection',status:'applied'}]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Golden 09 R4 · L08 recupera la prenda para una consulta amplia de ropa deportiva',async()=>{
+    const { tenant } = await setup08('C');
+    const contexts: CommercialModelContext[] = [];
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r4-l08',
+      doGenerate:async()=>mockTextResult(JSON.stringify({
+        intents:['information'], catalogQuery:'ropa deportiva',
+      })),
+    });
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r4-l08-c', doGenerate:async options=>{
+        contexts.push(extractTurnContextFromPrompt(options.prompt) as CommercialModelContext);
+        return mockTextResult('Vendemos camisetas deportivas en Azul y Negra.');
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      const turn = await ingestAndProcess(env,tenant,'¿Qué ropa deportiva venden?',randomUUID());
+      if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+      const answer = await getMessageBody(turn.result.messageId);
+      expect(answer).toMatch(/camiseta/i);
+      expect(contexts[0]?.offers.map(offer=>offer.name).sort())
+        .toEqual(['Camiseta deportiva Azul','Camiseta deportiva Negra']);
+      expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
   it.each(['GC45','GC45P'])('%s · elección privada, preferencia, corrección y recuperación tras reinicio',async gc=>{
     const {tenant} = await setup08('A');
     const contact = randomUUID();
