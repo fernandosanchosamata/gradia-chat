@@ -1,6 +1,6 @@
 # Golden 09 · R2 · Resultado del 22 de diciembre de 2026
 
-**BL-A09 en curso · Ejecución única autorizada, sin aprobación.** [Conversaciones y dictámenes](BL-A09_GOLDEN_09_R2_CONVERSACIONES.md) · [Seguimiento](BL-A09_GOLDEN_09_SEGUIMIENTO.md) · [Criterios](BL-A09_CRITERIOS_EVALUACION.md).
+**BL-A09 en curso · Ejecución única autorizada, sin aprobación.** [Conversaciones y dictámenes](BL-A09_GOLDEN_09_R2_CONVERSACIONES.md) · [Correcciones locales posteriores](BL-A09_GOLDEN_09_R2_CORRECCIONES.md) · [Seguimiento](BL-A09_GOLDEN_09_SEGUIMIENTO.md) · [Criterios](BL-A09_CRITERIOS_EVALUACION.md).
 
 Una pasada autorizada en Windows sobre `main` en `fc16751` (publicado en `origin/main`), Node v24.22.1, Vitest 5.1.2, PostgreSQL/Supabase local, datos sintéticos y prompt `a09.v18`. Modelos reales: `openai/gpt-6-luna` para interpretación y generación, `openai/text-embedding-3-small` para recuperación y `anthropic/claude-haiku-5.5` como juez. Aceptación de salidas simulada en base local; sin envíos de WhatsApp.
 
@@ -56,7 +56,6 @@ Presupuesto A09 resultante: **USD 0,337839750** acumulados de un tope de USD 3, 
 
 ## Siguiente paso propuesto
 
-1. Reproducir localmente los hallazgos de L04-8, L03-8/9/10, L07-5/6/7/10, L08-2 y L06-5 con modelos simulados, catálogo local y pruebas deterministas; revisar también la expectativa L03 de variante Junior frente a la selección Senior observada.
-2. Corregir de forma acotada sin relajar guardas ni introducir reglas particulares de Senses; añadir pruebas de regresión y documentar límites.
-3. Revisar la calificación inválida de L02, L03 y L08 y el criterio de evaluación del juez antes de otra pasada pagada.
-4. Solo con autorización específica nueva, proponer otra pasada con lote, registro y bloqueo propios; no reutilizar R2. `GOLDEN-08-R4` sigue sin iniciar y conserva sus criterios de parada y su autorización pendiente. BL-A09 y la Puerta A continúan abiertos.
+1. **Realizado en local:** reproducir y corregir los hallazgos con modelos simulados, catálogo local y pruebas deterministas; ver [correcciones locales posteriores](BL-A09_GOLDEN_09_R2_CORRECCIONES.md). Queda pendiente la validación con modelos reales en una pasada nueva.
+2. Revisar la calificación inválida de L02, L03 y L08 y el criterio de evaluación del juez antes de otra pasada pagada.
+3. Solo con autorización específica nueva, proponer otra pasada con lote, registro y bloqueo propios; no reutilizar R2. `GOLDEN-08-R4` sigue sin iniciar y conserva sus criterios de parada y su autorización pendiente. BL-A09 y la Puerta A continúan abiertos.
