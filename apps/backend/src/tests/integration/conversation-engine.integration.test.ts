@@ -43,6 +43,7 @@ import type { KnowledgeService } from '../../modules/knowledge/knowledge-service
 import { createPgVectorKnowledgeStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { KnowledgeVectorStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { Memory } from '@mastra/memory';
+import { plans09, report09, run09, sports09, type Result09 } from '../helpers/golden-09.js';
 import { fixture08, scripts08, check08, judge08, report08, type Profile, type Scores } from '../helpers/golden-08.js';
 import { describesFirstConsultation, loadHorizonte13Fixture, seedHorizonte13Catalog } from '../helpers/horizonte-13.js';
 import {
@@ -1085,8 +1086,8 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
-  async function setup08(profile:Profile) {
-    const fixture = fixture08(profile);
+  async function setup08(profile:Profile|'C') {
+    const fixture = profile==='C' ? sports09() : fixture08(profile);
     const tenant = await createSyntheticTenant(fixture.business,fixture.instructions);
     await seedHorizonte13Catalog(adminPool,tenant,fixture.catalog);
     await adminPool.query(
@@ -1410,6 +1411,93 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       }
     }));
   });
+
+  it('Golden 09 local · catálogo de ropa independiente y dos colores públicos sin predeterminado',async()=>{
+    const {tenant} = await setup08('C');
+    const variants = await adminPool.query(
+      'select name, visibility, is_default from app.catalog_variants where tenant_id=$1 order by name',[tenant]);
+    expect(variants.rows).toEqual(['Azul','Negra'].map(name=>({name,visibility:'public',is_default:false})));
+    const turn = await ingestAndProcess(runtime,tenant,'¿Cuánto cuesta la Camiseta deportiva Azul?',randomUUID());
+    if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+    expect(await getMessageBody(turn.result.messageId)).toMatch(/azul.*65/i);
+    expect(await runtime.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+  });
+
+  if (process.env.A09_PAID==='GOLDEN-09' && process.env.npm_command==='exec') {
+    it('A09-paid Golden 09',async()=>{
+      const {model,openBatch,logEval} = await import('../helpers/a09-naturalidad-provider.js');
+      const {D05_VECTOR_INDEX} = await import('../../modules/knowledge/knowledge-contracts.js');
+      judge08('A');
+      judge08('B');
+      const batch = openBatch(1);
+      const vectors = createPgVectorKnowledgeStore(config.database,D05_VECTOR_INDEX);
+      const docs:{tenantId:string;documentId:string}[] = [];
+      const rows:Result09[] = [];
+      const shared = randomUUID();
+      vi.stubGlobal('fetch',batch.transport);
+      try {
+        const knowledge = createKnowledgeService({db:runtime.db,vectorStore:vectors,embeddingProvider:batch.provider});
+        const live = () => createTestRuntime(config,{semanticModel:model,commercialModel:model,knowledge});
+        for (const profile of ['A','B','C'] as const) {
+          const {tenant,fixture} = await setup08(profile);
+          batch.setLabel(profile+'-index');
+          for (const doc of fixture.documents) {
+            const created = await knowledge.createDocument(tenant,{...doc,active:true});
+            docs.push({tenantId:tenant,documentId:created.id});
+          }
+          const jobs = await knowledge.processPendingIndexJobs(tenant,'g09',fixture.documents.length);
+          expect(jobs.filter(job=>job.status==='indexed')).toHaveLength(fixture.documents.length);
+          for (const [index,plan] of plans09.filter(p=>p.profile===profile).entries()) {
+            const contact = index===0 ? shared : randomUUID();
+            let env = live();
+            const close = async()=>{ await env.vectorStore.disconnect(); await env.db.close(); };
+            let pending = '';
+            try {
+              const result = await run09(plan,async i=>{
+                if (i===4) { await close(); env=live(); }
+                const label = profile+'-'+plan.id+'-'+(i+1);
+                batch.setLabel(label);
+                const turn = await ingestAndProcess(env,tenant,plan.turns[i]!.input,contact);
+                if (batch.stopped || batch.blocked) throw Error('unverified_usage_or_limit');
+                const actions = (await env.commercialControl.listTurnActions(tenant,turn.turnId))
+                  .map(({actionType,status})=>({actionType,status}));
+                if (turn.result.kind!=='response_ready') {
+                  logEval({label,failed:turn.result,actions});
+                  if (turn.result.kind!=='failed' || turn.result.reasonCode==='guard_internal_exposure' ||
+                      !turn.result.reasonCode.startsWith('guard_'))
+                    throw Error('technical_failure');
+                  return {answer:null,selected:null,variant:null,preference:null,actions};
+                }
+                pending = turn.result.messageId;
+                const state = await env.commercialControl.getState(tenant,turn.conversationId);
+                const {selected,variant} = (await adminPool.query(
+                  `select (select name from app.catalog_items where tenant_id=$1 and id=$2) as selected,
+                          (select name from app.catalog_variants where tenant_id=$1 and id=$3) as variant`,
+                  [tenant,state?.selectedItemId,state?.selectedVariantId])).rows[0];
+                if ((state?.selectedItemId && !selected) || (state?.selectedVariantId && !variant))
+                  throw Error('foreign_reference');
+                return {answer:await getMessageBody(pending),selected,variant,
+                  preference:state?.preferenceText??null,actions};
+              },async()=>{await markAccepted(pending);},logEval);
+              batch.setLabel(profile+'-'+plan.id+'-judge');
+              const scores = result.completed===result.planned
+                ? await batch.grade08(profile==='A'?'A':'B',JSON.stringify(result.dialog)) : null;
+              rows.push({...result,scores});
+              logEval({conversation:rows.at(-1)});
+            } finally { await close(); }
+          }
+        }
+        const report = report09(rows);
+        logEval({report});
+        batch.complete();
+        expect(report.every(r=>r.passed)).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+        try { for (const doc of docs) await vectors.deleteDocument(doc); }
+        finally { await vectors.disconnect(); }
+      }
+    },3_600_000);
+  }
 
   const repeat08 = process.env.A09_PAID==='GOLDEN-08-R4' ? 'R4' :
     process.env.A09_PAID==='GOLDEN-08-R3' ? 'R3' : process.env.A09_PAID==='GOLDEN-08-R2' ? 'R2' : null;

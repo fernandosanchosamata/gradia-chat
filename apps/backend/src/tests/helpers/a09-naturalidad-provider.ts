@@ -20,11 +20,12 @@ const batches = {
   'GOLDEN-08-R2': { cap: 3, prior: 0.226959285, embeddings: 0.001551460, prompt: 'a09.v17' },
   'GOLDEN-08-R3': { cap: 3, prior: 0.235318950, embeddings: 0.001918800, prompt: 'a09.v18' },
   'GOLDEN-08-R4': { cap: 3, prior: 0.251075280, embeddings: 0.002286060, prompt: 'a09.v18' },
+  'GOLDEN-09': { cap: 3, prior: 0.251075280, embeddings: 0.002286060, prompt: 'a09.v18' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
 if (!Object.hasOwn(batches, BATCH)) throw Error('opt_in');
 const golden08 = BATCH === 'GOLDEN-08' || BATCH === 'GOLDEN-08-R2' ||
-  BATCH === 'GOLDEN-08-R3' || BATCH === 'GOLDEN-08-R4';
+  BATCH === 'GOLDEN-08-R3' || BATCH === 'GOLDEN-08-R4' || BATCH === 'GOLDEN-09';
 export const realRag = true;
 const ledger = join(tmpdir(), 'gradia-a09-' + BATCH.toLowerCase() + '.jsonl');
 // Tope total original NATURALIDAD-01/02: USD 0,10. NATURALIDAD-01 consumió USD 0,000568920.
@@ -45,6 +46,12 @@ export function openBatch(round: number) {
   }
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw Error('missing_key');
+  // Both plans start from the same balance. Reconcile before running the second.
+  if (BATCH==='GOLDEN-09' || BATCH==='GOLDEN-08-R4') {
+    const other = BATCH==='GOLDEN-09' ? '08-r4' : '09';
+    const path = join(tmpdir(),'gradia-a09-golden-'+other+'.jsonl');
+    if (existsSync(path) || existsSync(path+'.lock')) throw Error('reconcile_prior');
+  }
   const sha = golden08 ? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim() : undefined;
   if (existsSync(ledger) || existsSync(ledger + '.lock')) throw Error('batch_used');
   writeFileSync(ledger + '.lock', '', { flag: 'wx', mode: 0o600 });
