@@ -328,8 +328,11 @@ function priceMentionsAreGrounded(
           !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(afterIntro);
         const barePrice = /^(?:(?:s\/\.?|pen|usd|\$)\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*(?:pen|usd|soles|dolares))$/i
           .test(segment.trim());
+        const pricedBy = /,\s*por$/.test(prefix) &&
+          !/\b(?:otro|otra|otros|otras|especial|diferente|distinto|adicional|extra|tambien|ademas|alternativa|en cambio)\b/
+            .test(segment);
         if (candidate && previousOffers.size === 1 && occurrences.length === 0 &&
-            (barePrice || confirmedDetail || (continuation && clearSubject) ||
+            (barePrice || confirmedDetail || (pricedBy && clearSubject) || (continuation && clearSubject) ||
               (continuedDetail && (clearSubject || introducedSubject)))) {
           // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
           offer = candidate;
@@ -404,7 +407,7 @@ function hasAffirmativeDiscountPromise(text: string): boolean {
 function hasAffirmativeAvailabilityClaim(text: string): boolean {
   const clauses = affirmativeClauses(text);
   const claim =
-    /\b(?:hay|tenemos|tengo|est[aá]n?|quedan?|cuenta(?:mos)?\s+con)\b[^.!?;]*\b(?:disponib\w*|cupo\w*|reserva\w*|cita\w*|agend\w*)\b|\b(?:disponib\w*|cupo\w*)\s+(?:confirmad[oa]s?|libres?|para\s+(?:hoy|mañana))\b|\bpuedes?\s+(?:reservar|agendar)\b|\b(?:reserva|cita)\s+confirmada\b/i;
+    /\b(?:hay|tenemos|tengo|quedan?|cuenta(?:mos)?\s+con)\b[^.!?;]*\b(?:disponib\w*|cupo\w*|reserva\w*|cita\w*|agend\w*)\b|\best[aá]n?\s+(?:disponib\w*|libres?|confirmad[oa]s?|reservad[oa]s?|agendad[oa]s?)\b|\b(?:disponib\w*|cupo\w*)\s+(?:confirmad[oa]s?|libres?|para\s+(?:hoy|mañana))\b|\bpuedes?\s+(?:reservar|agendar)\b|\b(?:reserva|cita)\s+confirmada\b/i;
   const slots = /\b(?:hay|tenemos|tengo|quedan?)\s+(?:\d+\s+)?horarios?\s+libres?\b|\b(?:we have|there are|there is)\s+(?:\w+\s+){0,2}(?:slots?|appointments?|availability)\b/;
   return clauses.some(clause => claim.test(clause) || slots.test(clause));
 }

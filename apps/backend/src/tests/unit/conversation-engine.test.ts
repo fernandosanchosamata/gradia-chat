@@ -188,6 +188,40 @@ describe('BL-A05 - guardas de salida', () => {
     expect(guardCandidateResponse(list.replace('Consulta o sesión regular: una sesión individual de 50 minutos; S/ 90.','S/ 90.'),listing).ok).toBe(false);
   });
 
+  it('Golden 09 R5 · permite modalidad que se confirma y precio con ", por" tras sujeto único',()=>{
+    const therapy = {
+      ...base,
+      allowedPrices:[{offerName:'Terapia: primer paquete',currency:'PEN',amount:600}],
+      commercialActionState:{selectionApplied:true,preferenceApplied:true},
+    };
+    const change = 'Cambiaste la consulta regular por Terapia: primer paquete, que incluye ocho sesiones individuales de 50 minutos. Mantengo presente tu preferencia por la modalidad presencial; esta se confirma al coordinar la cita.';
+    expect(guardCandidateResponse(change,therapy)).toEqual({ok:true});
+    expect(guardCandidateResponse(
+      change.replace('esta se confirma al coordinar la cita','la cita está confirmada'),therapy,
+    )).toEqual({ok:false,reasonCode:'guard_availability_not_allowed'});
+    const listing = {
+      ...base,
+      allowedPrices:[
+        {offerName:'Atención familiar y de pareja',currency:'PEN',amount:150},
+        {offerName:'Consulta o sesión regular',currency:'PEN',amount:90},
+        {offerName:'Evaluación para certificado en especie valorada',currency:'PEN',amount:150},
+        {offerName:'Evaluación psicopedagógica para colegios',currency:'PEN',amount:380},
+        {offerName:'Informe psicológico terapéutico',currency:'PEN',amount:60},
+      ],
+    };
+    const answer = 'Atención familiar y de pareja: atención psicológica para familias y parejas, por S/ 150.\n\n'+
+      'Consulta o sesión regular: una sesión individual de 50 minutos, por S/ 90.\n\n'+
+      'Evaluación para certificado en especie valorada: evaluación de dos sesiones según el caso, por S/ 150. La emisión requiere valoración previa.\n\n'+
+      'Evaluación psicopedagógica para colegios: incluye seis sesiones de 60 minutos; los instrumentos y condiciones se determinan según el caso, por S/ 380.\n\n'+
+      'Informe psicológico terapéutico: se elabora según los registros de atención y requiere atención previa, por S/ 60.';
+    expect(guardCandidateResponse(answer,listing)).toEqual({ok:true});
+    expect(guardCandidateResponse(answer.replace('por S/ 380','por S/ 999'),listing).ok).toBe(false);
+    expect(guardCandidateResponse(
+      answer.replace('los instrumentos y condiciones se determinan según el caso, por S/ 380','el paquete especial incluye envío, por S/ 380'),
+      listing,
+    ).ok).toBe(false);
+  });
+
   it('L03 · una cotización espontánea puede retomar el único sujeto del párrafo',()=>{
     const answer = 'Como buscas hablar de lo que estás viviendo, la Consulta o sesión regular es un espacio individual de 50 minutos. El profesional escucha tu motivo de consulta, identifica tus necesidades y te ofrece orientación inicial sobre posibles pasos siguientes, sin apresurarse a dar un diagnóstico. No tienes que contratar otro servicio después. Cuesta PEN 90; la modalidad y disponibilidad se confirman al coordinar la cita.';
     const offer = {offerName:'Consulta o sesión regular',currency:'PEN',amount:90};
