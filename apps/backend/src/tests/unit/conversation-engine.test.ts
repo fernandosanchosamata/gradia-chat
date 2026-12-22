@@ -135,6 +135,24 @@ describe('BL-A05 - guardas de salida', () => {
     }).ok).toBe(false);
   });
 
+  it('L03 · una cotización espontánea puede retomar el único sujeto del párrafo',()=>{
+    const answer = 'Como buscas hablar de lo que estás viviendo, la Consulta o sesión regular es un espacio individual de 50 minutos. El profesional escucha tu motivo de consulta, identifica tus necesidades y te ofrece orientación inicial sobre posibles pasos siguientes, sin apresurarse a dar un diagnóstico. No tienes que contratar otro servicio después. Cuesta PEN 90; la modalidad y disponibilidad se confirman al coordinar la cita.';
+    const offer = {offerName:'Consulta o sesión regular',currency:'PEN',amount:90};
+    const context = {...base,allowedPrices:[offer],coverage:{priceRequested:false,durationRequested:false,durationSources:[]}};
+    expect(guardCandidateResponse(answer,context)).toEqual({ok:true});
+    for (const invalid of [
+      answer.replace('90','80'),answer.replace('PEN','USD'),answer.replace(offer.offerName,'Otra opción'),
+      answer.replace('Cuesta','También ofrecemos otra opción. Cuesta'),
+      answer.replace('Cuesta','El paquete especial incluye envío. Cuesta'),
+      answer.replace('Cuesta','\nCuesta'),answer.replace('Cuesta','Cuesta PEN 90. Cuesta'),
+    ]) expect(guardCandidateResponse(invalid,context).ok,invalid).toBe(false);
+    expect(guardCandidateResponse(answer,{...context,priceInformationAllowed:false}).ok).toBe(false);
+    expect(guardCandidateResponse(answer,{...context,allowedPrices:[offer,{...offer,offerName:'Otro'}]}).ok).toBe(false);
+    const audio = 'El Curso de audio incluye dos módulos. Aprendes a mezclar. Puedes practicar a diario. Cuesta 120 EUR.';
+    expect(guardCandidateResponse(audio,{...context,allowedPrices:[
+      {offerName:'Curso de audio',currency:'EUR',amount:120}]})).toEqual({ok:true});
+  });
+
   it('GC45 · vincula la inclusión literal solo a la selección y tarifa de ese negocio', () => {
     const name = 'Plan de sonido';
     const detail = 'Incluye dos altavoces y un micrófono';

@@ -250,6 +250,7 @@ function priceMentionsAreGrounded(
   normalizedText: string,
   allowedPrices: readonly AllowedPriceOffer[],
   allowedCurrencies: readonly string[],
+  singleSubject: boolean,
 ): boolean {
   const uniqueNames = new Map<string, AllowedPriceOffer>();
   const ambiguousNames = new Set<string>();
@@ -262,6 +263,10 @@ function priceMentionsAreGrounded(
   for (const name of ambiguousNames) uniqueNames.delete(name);
 
   const segments = splitSegments(normalizedText);
+  // An explanatory paragraph may introduce its one authorized subject before
+  // giving the price. The amount itself must never decide which offer it is.
+  const paragraph = singleSubject && allowedPrices.length===1 && !/[\r\n?!]/.test(normalizedText) &&
+    extractPriceMentions(normalizedText,allowedCurrencies).length===1;
   let listAnchors: OfferOccurrence[] = [];
   for (const [index, { text: segment, continuesList }] of segments.entries()) {
     const priorAnchors = continuesList ? listAnchors : [];
@@ -325,6 +330,19 @@ function priceMentionsAreGrounded(
             (confirmedDetail || (continuation && clearSubject) || (continuedDetail && (clearSubject || introducedSubject)))) {
           // The previous sentence/clause names exactly one clear subject, so "cuesta" refers to it.
           offer = candidate;
+        } else if (paragraph && continuation && !occurrences.length && index>=2 && index<=3) {
+          const intro = segments[0]!.text.trim().replace(/^(?:como [^,]+,\s*)?(?:el |la |los |las )?/, '');
+          const subjectOffer = allowedPrices[0]!;
+          const label = normalize(subjectOffer.offerName).trim();
+          const details = segments.slice(1,index).map(part=>part.text.trim());
+          if (label && intro.startsWith(label+' ') &&
+              /^(?:es|son|incluye|dura|ofrece|permite|consiste)\b/.test(intro.slice(label.length).trim()) &&
+              !/\b(?:tambien ofrecemos|otra opcion|en cambio|alternativa|ademas ofrecemos)\b/.test(intro) &&
+              details.every(line=>/^(?:no )?(?:[a-z]+[ae]s|te|tu|tus)\b/.test(line) ||
+                (/^(?:el|la) \w+ \w+ (?:tu|tus|te)\b/.test(line) && !/\b(?:otro|otra)\b/.test(line))) &&
+              !details.some(line=>/\b(?:ademas|tambien|en cambio|alternativa|otra opcion)\b/.test(line))) {
+            offer = subjectOffer;
+          }
         } else if (priorAnchors.length && occurrences.length === 0 && mentions.length === 1 &&
                    /^(?:y )?(?:en (?:la )?categoria |el |la )/.test(prefix)) {
           offer = abbreviatedVariant(prefix, priorAnchors, uniqueNames);
@@ -463,7 +481,8 @@ export function guardCandidateResponse(
     if (!context.priceInformationAllowed) {
       return { ok: false, reasonCode: 'guard_price_not_allowed' };
     }
-    if (unlistedCurrency || !priceMentionsAreGrounded(priceText, context.allowedPrices, allowedCurrencies)) {
+    if (unlistedCurrency || !priceMentionsAreGrounded(priceText, context.allowedPrices, allowedCurrencies,
+      context.coverage!==undefined)) {
       return { ok: false, reasonCode: 'guard_ungrounded_price' };
     }
   }
