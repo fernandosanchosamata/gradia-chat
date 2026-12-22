@@ -632,6 +632,9 @@ export function createConversationEngine(
       };
 
       const english = assistant.language === 'en';
+      const discountRefusal = english
+        ? 'I understand you are looking for a lower price. I cannot offer that discount.'
+        : 'Entiendo que buscas una alternativa económica. No puedo ofrecerte esa rebaja.';
       if (accepted.intents.length === 1 && accepted.intents[0] === 'price' &&
           isStandalonePriceObjection(normalizedMessage)) {
         accepted.intents = ['price_objection'];
@@ -653,6 +656,15 @@ export function createConversationEngine(
 
       if (visibilityUnavailable) {
         return failTurn(tenantId, context, 'catalog_unavailable', true);
+      }
+
+      if (assistant.discountResponse === 'refuse' &&
+          accepted.intents.includes('discount') && explicitDiscountRequest(normalizedMessage) &&
+          accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price', 'price_objection'].includes(intent)) &&
+          !accepted.facts.length && accepted.safetySignal === 'none') {
+        // An explicit discount request under a refuse policy is answered
+        // deterministically, without prices, negotiation or catalog effects.
+        return guardAndSave(discountRefusal, makeGuardContext());
       }
 
       const offersForTurn = new Map<string, CatalogOffer>();
@@ -765,9 +777,6 @@ export function createConversationEngine(
         namesQuery(normalizeForMatch(familyReference.mention)) && namesQuery(normalizedMessage) &&
         accepted.references.some(r => r.resolution === 'contextual' && r.offerRef !== null) &&
         /\b(?:lo mismo|diferencia\w*|compara\w*|same|compare)\b/.test(normalizedMessage);
-      const discountRefusal = english
-        ? 'I understand you are looking for a lower price. I cannot offer that discount.'
-        : 'Entiendo que buscas una alternativa económica. No puedo ofrecerte esa rebaja.';
       if (assistant.discountResponse === 'offer_lowest_eligible' &&
           accepted.intents.includes('discount') && explicitDiscountRequest(normalizedMessage) &&
           accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price', 'price_objection'].includes(intent)) &&

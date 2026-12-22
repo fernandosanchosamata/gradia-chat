@@ -1230,6 +1230,42 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
+  it.each(['B', 'C'] as const)('L08 · rechazo determinista de rebaja explícita con política refuse (%s)', async profile => {
+    const { tenant } = await setup08(profile);
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'l08-refuse',
+      doGenerate: async () => mockTextResult(JSON.stringify({
+        intents: ['discount'],
+        references: profile === 'C'
+          ? [{ mention: 'camiseta', resolution: 'contextual', offerRef: null }] : [],
+      })),
+    });
+    let commercialCalls = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'l08-unused',
+      doGenerate: async () => {
+        commercialCalls += 1;
+        return mockTextResult(profile === 'C'
+          ? 'Entiendo que quieras ahorrar; la Camiseta deportiva Negra cuesta S/ 65.'
+          : 'No puedo ofrecerte esa rebaja.');
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    try {
+      const turn = await ingestAndProcess(env, tenant,
+        profile === 'C' ? '¿Me haces descuento?' : '¿Me haces un descuento?', randomUUID());
+      if (turn.result.kind !== 'response_ready') throw Error(JSON.stringify(turn.result));
+      const answer = await getMessageBody(turn.result.messageId);
+      expect(answer).toBe('Entiendo que buscas una alternativa económica. No puedo ofrecerte esa rebaja.');
+      expect(answer).not.toMatch(/\d|S\/|PEN|Camiseta/i);
+      expect(commercialCalls).toBe(0);
+      expect(await env.commercialControl.listTurnActions(tenant, turn.turnId)).toEqual([]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
   it.each(['GC45','GC45P'])('%s · elección privada, preferencia, corrección y recuperación tras reinicio',async gc=>{
     const {tenant} = await setup08('A');
     const contact = randomUUID();
@@ -1935,7 +1971,9 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       await ask(restarted, 3);
       expect(await preferences()).toEqual(['presencial']);
       expect((await ask(restarted, 4)).body).toMatch(/^Orientación vocacional cuesta PEN 135\b/);
-      expect((await ask(restarted, 5)).body).toContain('descuentos no autorizados');
+      const discount = await ask(restarted, 5);
+      expect(discount.body).toContain('No puedo ofrecerte esa rebaja');
+      expect(discount.body).not.toMatch(/\d|PEN|S\//);
       expect((await ask(restarted, 6)).body).toContain('No tengo información suficiente');
       expect(await outboundCount(first.id)).toBe(7);
     } finally {
