@@ -43,7 +43,7 @@ import type { KnowledgeService } from '../../modules/knowledge/knowledge-service
 import { createPgVectorKnowledgeStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { KnowledgeVectorStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { Memory } from '@mastra/memory';
-import { plans09, report09, run09, sports09, type Result09 } from '../helpers/golden-09.js';
+import { grade09, plans09, report09, run09, sports09, type Result09 } from '../helpers/golden-09.js';
 import { fixture08, scripts08, check08, judge08, report08, type Profile, type Scores } from '../helpers/golden-08.js';
 import { describesFirstConsultation, loadHorizonte13Fixture, seedHorizonte13Catalog } from '../helpers/horizonte-13.js';
 import {
@@ -1423,8 +1423,10 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     expect(await runtime.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
   });
 
-  if (process.env.A09_PAID==='GOLDEN-09' && process.env.npm_command==='exec') {
-    it('A09-paid Golden 09',async()=>{
+  const tail09 = process.env.A09_PAID==='GOLDEN-09-TAIL';
+  if ((tail09 || process.env.A09_PAID==='GOLDEN-09-R2') && process.env.npm_command==='exec') {
+    it('A09-paid Golden 09 '+(tail09?'TAIL':'R2'),async()=>{
+      const plans = tail09 ? plans09.filter(p=>['L05','L06','L07','L08'].includes(p.id)) : plans09;
       const {model,openBatch,logEval} = await import('../helpers/a09-naturalidad-provider.js');
       const {D05_VECTOR_INDEX} = await import('../../modules/knowledge/knowledge-contracts.js');
       judge08('A');
@@ -1447,7 +1449,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           }
           const jobs = await knowledge.processPendingIndexJobs(tenant,'g09',fixture.documents.length);
           expect(jobs.filter(job=>job.status==='indexed')).toHaveLength(fixture.documents.length);
-          for (const [index,plan] of plans09.filter(p=>p.profile===profile).entries()) {
+          for (const [index,plan] of plans.filter(p=>p.profile===profile).entries()) {
             const contact = index===0 ? shared : randomUUID();
             let env = live();
             const close = async()=>{ await env.vectorStore.disconnect(); await env.db.close(); };
@@ -1479,15 +1481,16 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
                 return {answer:await getMessageBody(pending),selected,variant,
                   preference:state?.preferenceText??null,actions};
               },async()=>{await markAccepted(pending);},logEval);
-              batch.setLabel(profile+'-'+plan.id+'-judge');
-              const scores = result.completed===result.planned
-                ? await batch.grade08(profile==='A'?'A':'B',JSON.stringify(result.dialog)) : null;
-              rows.push({...result,scores});
+              rows.push({...result,scores:null});
               logEval({conversation:rows.at(-1)});
             } finally { await close(); }
           }
         }
-        const report = report09(rows);
+        await grade09(rows,row=>{
+          batch.setLabel(row.profile+'-'+row.id+'-judge');
+          return batch.grade08(row.profile==='A'?'A':'B',JSON.stringify(row.dialog));
+        },logEval);
+        const report = report09(rows,plans);
         logEval({report});
         batch.complete();
         expect(report.every(r=>r.passed)).toBe(true);

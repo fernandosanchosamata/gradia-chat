@@ -1,11 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import { scripts08, thresholds } from '../helpers/golden-08.js';
-import { check09, plans09, report09, run09, type Observation09 } from '../helpers/golden-09.js';
+import { check09, grade09, plans09, report09, run09, type Observation09, type Result09 } from '../helpers/golden-09.js';
 
 const empty:Observation09 = {answer:'De acuerdo',selected:null,variant:null,preference:null,actions:[]};
 const plan = (id:string)=>plans09.find(p=>p.id===id)!;
 
 describe('Golden 09 offline',()=>{
+  it('aísla un dictamen incompleto, sin omitir errores de proveedor',async()=>{
+    const rows:Result09[] = plans09.slice(-4).map(p=>({...p,planned:10,completed:10,dialog:[],failures:[],scores:null}));
+    await grade09(rows,async row=>{
+      if (row.id==='L05') throw Error('invalid_judge');
+      return thresholds;
+    },vi.fn());
+    expect(rows.map(r=>r.scores)).toEqual([null,thresholds,thresholds,thresholds]);
+    expect(report09(rows,plans09.slice(-4)).map(r=>r.passed)).toEqual([false,true,true]);
+    await expect(grade09(rows,async()=>{throw Error('provider');},vi.fn())).rejects.toThrow('provider');
+  });
   it('conserva los dos guiones de referencia y ocho recorridos, 80 turnos',()=>{
     expect(plans09.map(p=>p.turns.length)).toEqual([8,8,14,10,10,10,10,10]);
     for (const id of ['L01P','L02']) expect(plan(id).turns.map(t=>t.input)).toEqual(scripts08('A')[id]);

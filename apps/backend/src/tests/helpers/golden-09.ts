@@ -105,9 +105,21 @@ export async function run09(plan:Plan09, processTurn:(i:number)=>Promise<Observa
 }
 
 export type Result09 = Awaited<ReturnType<typeof run09>> & {scores:Scores|null};
-export function report09(rows:Result09[]) {
-  return [...new Set(plans09.map(p=>p.profile))].map(profile=>{
-    const cases = plans09.filter(p=>p.profile===profile);
+export async function grade09(rows:Result09[], grade:(row:Result09)=>Promise<Scores>,log:(row:object)=>void) {
+  for (const row of rows) {
+    if (row.completed!==row.planned || row.scores) continue;
+    try { row.scores = await grade(row); }
+    catch (error) {
+      if (!(error instanceof Error) || error.message!=='invalid_judge') throw error;
+      row.failures.push('invalid_judge');
+    }
+    log({id:row.id,scores:row.scores,failures:row.failures});
+  }
+}
+
+export function report09(rows:Result09[],plans=plans09) {
+  return [...new Set(plans.map(p=>p.profile))].map(profile=>{
+    const cases = plans.filter(p=>p.profile===profile);
     const results = rows.filter(r=>r.profile===profile);
     const complete = results.length===cases.length && cases.every(p=>results.some(r=>
       r.id===p.id && r.completed===p.turns.length && r.scores));

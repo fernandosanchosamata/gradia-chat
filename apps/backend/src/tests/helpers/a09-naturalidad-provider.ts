@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { judge08, parse08, type Profile } from './golden-08.js';
 import { PROTECTED_ASSISTANT_PROMPT_VERSION } from '../../modules/assistant-config/assistant-instructions.js';
 import { createOpenRouterEmbeddings, D05_MODEL } from '../../modules/knowledge/openrouter-embeddings.js';
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { extractTurnContextFromPrompt, type CommercialModelContext } from '../../modules/conversation-engine/agent-context.js';
@@ -19,17 +19,19 @@ const batches = {
   'GOLDEN-08': { cap: 3, prior: 0.219806780, embeddings: 0.001183860, prompt: 'a09.v16' },
   'GOLDEN-08-R2': { cap: 3, prior: 0.226959285, embeddings: 0.001551460, prompt: 'a09.v17' },
   'GOLDEN-08-R3': { cap: 3, prior: 0.235318950, embeddings: 0.001918800, prompt: 'a09.v18' },
-  'GOLDEN-08-R4': { cap: 3, prior: 0.251075280, embeddings: 0.002286060, prompt: 'a09.v18' },
+  'GOLDEN-08-R4': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
+  'GOLDEN-09-TAIL': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
+  'GOLDEN-09-R2': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09': { cap: 3, prior: 0.251075280, embeddings: 0.002286060, prompt: 'a09.v18' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
 if (!Object.hasOwn(batches, BATCH)) throw Error('opt_in');
 const golden08 = BATCH === 'GOLDEN-08' || BATCH === 'GOLDEN-08-R2' ||
-  BATCH === 'GOLDEN-08-R3' || BATCH === 'GOLDEN-08-R4' || BATCH === 'GOLDEN-09';
+  BATCH === 'GOLDEN-08-R3' || BATCH === 'GOLDEN-08-R4' || BATCH.startsWith('GOLDEN-09');
 export const realRag = true;
 const ledger = join(tmpdir(), 'gradia-a09-' + BATCH.toLowerCase() + '.jsonl');
 // Tope total original NATURALIDAD-01/02: USD 0,10. NATURALIDAD-01 consumió USD 0,000568920.
-const { cap: BATCH_CAP, prior: PRIOR_A09, embeddings: PRIOR_EMBEDDINGS, prompt } = batches[BATCH];
+const { cap: BATCH_CAP, prompt } = batches[BATCH];
 const TOTAL_CAP = 3;
 const EMBEDDING_CAP = 0.10;
 // Reserva conservadora por llamada (32 KB y 1500 tokens máximos) y por embedding.
@@ -46,11 +48,22 @@ export function openBatch(round: number) {
   }
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw Error('missing_key');
-  // Both plans start from the same balance. Reconcile before running the second.
-  if (BATCH==='GOLDEN-09' || BATCH==='GOLDEN-08-R4') {
-    const other = BATCH==='GOLDEN-09' ? '08-r4' : '09';
-    const path = join(tmpdir(),'gradia-a09-golden-'+other+'.jsonl');
-    if (existsSync(path) || existsSync(path+'.lock')) throw Error('reconcile_prior');
+  // The first G09 was reconciled manually. Only closed subsequent lots can
+  // advance this sequence. A failed test can still have fully verified costs.
+  let PRIOR_A09:number = batches[BATCH].prior;
+  let PRIOR_EMBEDDINGS:number = batches[BATCH].embeddings;
+  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-08-R4'];
+  for (const prior of sequence.slice(0,Math.max(0,sequence.indexOf(BATCH)))) {
+    const path = join(tmpdir(),'gradia-a09-'+prior.toLowerCase()+'.jsonl');
+    if (!existsSync(path)) throw Error('reconcile_prior');
+    const lines = readFileSync(path,'utf8').trim().split('\n');
+    const start = JSON.parse(lines[0]!);
+    const end = JSON.parse(lines.at(-1)!);
+    if (start.batch!==prior || start.prior!==PRIOR_A09 || end.batch!==prior || end.complete!==true ||
+        !Number.isFinite(end.spent) || !Number.isFinite(end.embeddingSpent) ||
+        end.spent<0 || end.embeddingSpent<0 || end.embeddingSpent>end.spent) throw Error('reconcile_prior');
+    PRIOR_A09 += end.spent;
+    PRIOR_EMBEDDINGS += end.embeddingSpent;
   }
   const sha = golden08 ? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim() : undefined;
   if (existsSync(ledger) || existsSync(ledger + '.lock')) throw Error('batch_used');
@@ -219,7 +232,9 @@ export function openBatch(round: number) {
         messages: [{role:'system',content:judge08(profile)}, {role:'user',content:dialog}],
       },true);
       const payload = await response.json() as {choices:{message:{content:string}}[]};
-      return parse08(payload.choices[0]!.message.content);
+      const content = payload.choices?.[0]?.message?.content;
+      try { return parse08(content ?? ''); }
+      catch { throw Error('invalid_judge'); }
     },
     async grade(dialog: string) {
       await request({
