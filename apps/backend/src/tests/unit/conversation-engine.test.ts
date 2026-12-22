@@ -242,6 +242,26 @@ describe('BL-A05 - guardas de salida', () => {
     ]) expect(guardCandidateResponse(text, context), text).toEqual({ok:false,reasonCode:'guard_ungrounded_price'});
   });
 
+  it('L07 · la cotización de cada variante pública exige su propia etiqueta', () => {
+    const itemName = 'Consulta o sesión regular';
+    const context = {
+      ...base,
+      allowedPrices: ['Junior', 'Senior', 'Máster'].map((label, index) => ({
+        offerName: itemName + ' ' + label, itemName, currency: 'PEN', amount: [80, 90, 90][index]!,
+      })),
+    };
+    const lines = context.allowedPrices.map(offer => offer.offerName + ' cuesta S/ ' + offer.amount + '.');
+    expect(guardCandidateResponse(lines.join(' '), context)).toEqual({ok:true});
+    expect(guardCandidateResponse(
+      'La Consulta o sesión regular individual de 50 minutos figura a 80 PEN o 90 PEN, según la opción.',
+      context,
+    )).toEqual({ok:false, reasonCode:'guard_ungrounded_price'});
+    expect(guardCandidateResponse(
+      lines[0] + ' ' + context.allowedPrices[1]!.offerName + ' cuesta S/ 80.',
+      context,
+    )).toEqual({ok:false, reasonCode:'guard_ungrounded_price'});
+  });
+
   it('permite precios oficiales autorizados y bloquea importes sin evidencia', () => {
     expect(guardCandidateResponse('El Plan Básico cuesta PEN 49.', base)).toEqual({ ok: true });
     expect(guardCandidateResponse('El Diseño Integral cuesta USD 750.', base)).toEqual({ ok: true });

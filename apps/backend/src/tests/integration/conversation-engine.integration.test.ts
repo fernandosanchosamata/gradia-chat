@@ -43,7 +43,7 @@ import type { KnowledgeService } from '../../modules/knowledge/knowledge-service
 import { createPgVectorKnowledgeStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { KnowledgeVectorStore } from '../../modules/knowledge/knowledge-vector-store.js';
 import type { Memory } from '@mastra/memory';
-import { grade09, plans09, report09, run09, sports09, type Result09 } from '../helpers/golden-09.js';
+import { check09, grade09, plans09, report09, run09, sports09, type Result09 } from '../helpers/golden-09.js';
 import { fixture08, scripts08, check08, judge08, report08, type Profile, type Scores } from '../helpers/golden-08.js';
 import { describesFirstConsultation, loadHorizonte13Fixture, seedHorizonte13Catalog } from '../helpers/horizonte-13.js';
 import {
@@ -1175,6 +1175,58 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toHaveLength(i===1?0:1);
         await markAccepted(turn.result.messageId);
       } finally {await env.vectorStore.disconnect(); await env.db.close();}
+    }
+  });
+
+  it('L07 · cotiza cada variante pública de la familia recuperada y no fuerza alternativas', async () => {
+    const family = await setup08('B');
+    const shop = await setup08('C');
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'l07-family',
+      doGenerate: async () => mockTextResult(JSON.stringify({ intents: ['price'], catalogQuery: '' })),
+    });
+    let commercialCalls = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'l07-unused',
+      doGenerate: async () => {
+        commercialCalls += 1;
+        return mockTextResult('Puedo ayudarte a revisar opciones.');
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    try {
+      const turn = await ingestAndProcess(env, family.tenant,
+        '¿Cuánto cuesta la consulta o sesión regular?', randomUUID());
+      if (turn.result.kind !== 'response_ready') throw Error(JSON.stringify(turn.result));
+      const answer = await getMessageBody(turn.result.messageId);
+      expect(check09(plans09.find(plan => plan.id === 'L07')!, 0, {
+        answer, selected: null, variant: null, preference: null, actions: [],
+      })).toEqual([]);
+      expect(answer).toMatch(/^Consulta o sesión regular (?:Junior|Senior|Máster) cuesta S\/ \d+\./);
+      expect(answer.split(/(?<=\.)\s+/).sort()).toEqual([
+        'Consulta o sesión regular Junior cuesta S/ 80.',
+        'Consulta o sesión regular Senior cuesta S/ 90.',
+        'Consulta o sesión regular Máster cuesta S/ 90.',
+      ].sort());
+      expect(commercialCalls).toBe(0);
+      expect(await env.commercialControl.listTurnActions(family.tenant, turn.turnId)).toEqual([]);
+      await markAccepted(turn.result.messageId);
+
+      const clothes = await ingestAndProcess(env, shop.tenant,
+        '¿Cuánto cuesta la camiseta deportiva?', randomUUID());
+      if (clothes.result.kind !== 'response_ready') throw Error(JSON.stringify(clothes.result));
+      expect(await getMessageBody(clothes.result.messageId)).toBe(
+        'Camiseta deportiva Azul cuesta S/ 65. Camiseta deportiva Negra cuesta S/ 65.');
+      expect(commercialCalls).toBe(0);
+
+      const alternatives = await ingestAndProcess(env, shop.tenant,
+        '¿Cuánto cuesta algo más barato?', randomUUID());
+      if (alternatives.result.kind !== 'response_ready') throw Error(JSON.stringify(alternatives.result));
+      expect(await getMessageBody(alternatives.result.messageId)).toBe('Puedo ayudarte a revisar opciones.');
+      expect(commercialCalls).toBe(1);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
     }
   });
 

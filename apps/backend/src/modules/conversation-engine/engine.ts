@@ -131,6 +131,39 @@ function publicInversion(item: CatalogItemSummary, query:string, message:string,
   return {phrase,offer};
 }
 
+// A direct price question may name a whole public family. Recover only the
+// literal phrase; the catalog lookup still verifies the exact item name.
+function familyPriceQuery(message: string): string | null {
+  const match = /^(?:hola[, ]*)?¿?\s*(?:cu[aá]nto (?:cuesta|vale|sale)|cu[aá]l es el precio de|qu[eé] precio tiene)\s+(?:(?:el|la|los|las)\s+)?([^?!.,;]{2,200}?)\s*\??$/iu.exec(
+    message.normalize('NFC').trim(),
+  );
+  const subject = match?.[1]?.trim();
+  if (!subject) return null;
+  return /\b(?:opciones|alternativas|algo m[aá]s barato|otra opci[oó]n|menos costoso|planes disponibles)\b/i.test(subject)
+    ? null : subject;
+}
+
+// Quote every public variant of the one recovered family. The guard verifies
+// each public label against its own official amount and currency.
+function familyPriceQuote(item: CatalogItemSummary, english: boolean): string | null {
+  const offers = presentationOffers(item);
+  if (offers.length < 2 || offers.length > 5) return null;
+  if (new Set(offers.map(offer => normalizeForMatch(offer.name))).size !== offers.length) return null;
+  const lines: string[] = [];
+  for (const offer of offers) {
+    if (!offer.name.trim() || offer.priceAmount === null) return null;
+    const amount = Number(offer.priceAmount);
+    if (!Number.isFinite(amount)) return null;
+    const price = offer.currency === 'PEN'
+      ? 'S/ ' + amount.toString()
+      : amount.toString() + ' ' + offer.currency;
+    lines.push(english
+      ? offer.name + ' costs ' + price + '.'
+      : offer.name + ' cuesta ' + price + '.');
+  }
+  return lines.join(' ');
+}
+
 function selectionQuestion(item: CatalogItemSummary | undefined, english: boolean) {
   const fallback = {
     text: english ? 'Which option would you like to choose?' : '¿Qué opción quieres elegir?',
@@ -637,6 +670,7 @@ export function createConversationEngine(
         .queryCatalog
         ? 'ok'
         : 'disabled';
+      let familyItem: CatalogItemSummary | undefined;
       if (policySnapshot.capabilities.queryCatalog && accepted.catalogQuery !== null) {
         try {
           let query = literalCatalogQuery(accepted.catalogQuery, context.inboundText);
@@ -645,9 +679,23 @@ export function createConversationEngine(
           if (constraint) query = constraint.label;
           const pair = !query && accepted.intents.every(i => i === 'information' || i === 'price' || i === 'orientation')
             ? comparisonQueries(context.inboundText, previousQuestion) : [];
-          for (const term of pair.length ? pair : [query]) {
+          const familyQuery = !constraint && !pair.length && query === '' && accepted.catalogQuery === '' &&
+            !hidden(context.inboundText) && accepted.references.length === 0 &&
+            accepted.facts.length === 0 && accepted.ambiguities.length === 0 &&
+            accepted.safetySignal === 'none' && accepted.intents.length === 1 && accepted.intents[0] === 'price' &&
+            offersForTurn.size === 0 ? familyPriceQuery(context.inboundText) : null;
+          for (const term of pair.length ? pair : [query || familyQuery || '']) {
             let { items } = await catalogService.searchCatalog(tenantId, { query: term, limit: pair.length ? 2 : 5 });
-            if (!constraint && !pair.length && !hidden(context.inboundText) && !accepted.ambiguities.length &&
+            if (familyQuery && !pair.length && query === '') {
+              if (items.length === 1 && items[0]!.offers.length > 1 &&
+                  normalizeForMatch(items[0]!.name) === normalizeForMatch(familyQuery)) {
+                familyItem = items[0];
+                accepted.catalogQuery = familyItem!.name;
+              } else if (term !== query) {
+                ({ items } = await catalogService.searchCatalog(tenantId, { query, limit: 5 }));
+              }
+            }
+            if (!familyQuery && !constraint && !pair.length && !hidden(context.inboundText) && !accepted.ambiguities.length &&
                 !/\b(?:no|ni|excepto|descarto)\b/.test(normalizedMessage) &&
                 accepted.intents.some(i=>i==='price'||i==='selection') &&
                 accepted.intents.every(i=>['price','information','selection','correction'].includes(i)) &&
@@ -790,6 +838,14 @@ export function createConversationEngine(
       }
       if (exactMatch) accepted.references = [];
       if (familyComparison) accepted.references = accepted.references.filter(r => r !== familyReference);
+      if (familyItem && accepted.intents.length === 1 && accepted.intents[0] === 'price' &&
+          accepted.safetySignal === 'none' && !accepted.facts.length && !accepted.references.length &&
+          !accepted.ambiguities.length && assistant.allowPriceInformation &&
+          offersForTurn.size === presentationOffers(familyItem).length) {
+        const quote = familyPriceQuote(familyItem, english);
+        if (quote) return guardAndSave(quote, makeGuardContext({ offers: [...offersForTurn.values()] }));
+      }
+
       const knowledgeHits: Array<{ documentId: string; revision: string; title: string; content: string; score: number }> = [];
       let knowledgeStatus: CommercialModelContext['knowledgeStatus'] = policySnapshot.capabilities
         .queryKnowledge
