@@ -1,11 +1,22 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-22
-- **Agente / sesión:** Codex · BL-A09 · ejecución real de Golden 09.
+- **Agente / sesión:** Codex · BL-A09 · correcciones locales L03, L04, L07 y L08; Golden 09 R2 y Golden 08 R4 sin iniciar.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** main limpia en ab341d3 al iniciar. Cambios únicamente documentales en el commit de cierre. Sin despliegue ni cambios productivos.
+- **Rama y base:** main al inicio en d66436d, un commit sobre origin/main. Correcciones L03, L04, L07 y L08, pruebas y documentación versionadas por propósito y publicadas en origin/main. Sin migraciones, despliegue ni llamadas reales en esta sesión.
 
-## Golden 09 real · 2026-12-22
+## Estado vigente · Correcciones locales de L03, L04, L07 y L08 · 2026-12-22
+
+**Alcance ejecutado.** Tras el lote parcial GOLDEN-09-TAIL se corrigieron localmente L03, L04, L07 y L08 y se ejecutaron solo pruebas deterministas. Las pasadas pagadas GOLDEN-09-R2 y GOLDEN-08-R4 siguen sin iniciar; no consumir presupuesto ni borrar registros temporales.
+
+1. Leer [informe y decisiones](../validation/BL-A09_GOLDEN_09_SEGUIMIENTO.md), [L05–L08 completos o parciales](../validation/BL-A09_GOLDEN_09_L05_L08_CONVERSACIONES.md), [L01P–L04 originales](../validation/BL-A09_GOLDEN_09_CONVERSACIONES.md) y [criterios](../validation/BL-A09_CRITERIOS_EVALUACION.md). Las secciones anteriores en el tiempo son históricas.
+2. El ejecutor separado del juez está en d66436d. Se consumió solo la pasada GOLDEN-09-TAIL con el motor anterior. 31/40 turnos intentados, 30 respuestas y tres dictámenes. L05 y L06 pasaron. L07-1 bloqueado por atribución de variantes, L08-9 sin rechazo explícito. No repetir el lote.
+3. **Correcciones locales.** L03 vincula de forma conservadora un único sujeto en un párrafo explicativo breve sin relajar `guard_ungrounded_price`. L04 admite solo el rótulo público invertido «opción de familia» con una oferta visible y conserva el texto original para verificar la selección. L07 recupera la familia literal de una consulta directa de precio y cotiza cada variante pública con su importe verificado por la guarda, sin mezclar familias ni forzar alternativas. L08 responde con una negativa determinista, sin precios ni efectos comerciales, ante rebaja explícita con política `refuse`, sin heredar la táctica de mínimo de A. Pruebas nuevas en unitarias e integración con modelos simulados y catálogo local real.
+4. **Validación local:** `npm.cmd test` 21 archivos y 179 pruebas aprobadas; `npm.cmd run test:integration` 9 archivos aprobados y 1 omitido, 150 pruebas aprobadas y 1 omitida (D05-paid); `npm.cmd run typecheck` correcto en backend y frontend. Sin build, Evals pagadas, staging ni despliegue en esta sesión.
+5. **Presupuesto:** acumulado A09 USD 0,288232645, incluidos embeddings USD 0,003391080. Saldo global USD 2,711767355 y sublímite restante de embeddings USD 0,096608920. Los registros temporales son necesarios para la secuencia contable. No borrar, reabrir ni subir.
+6. **Siguiente acción:** con las correcciones publicadas, ejecutar una sola vez `GOLDEN-09-R2` con el selector documentado, revisar diálogos, cobertura y costes, y después decidir `GOLDEN-08-R4` una sola vez conservando sus criterios de parada. El responsable indicó no ejecutar todavía las pasadas pagadas; esperar indicación explícita para iniciar R2. BL-A09 y la Puerta A siguen abiertos.
+
+## Histórico · Primer Golden 09 real · 2026-12-22
 
 [Resultado y costes](../validation/BL-A09_GOLDEN_09_RESULTADO.md) · [Conversaciones](../validation/BL-A09_GOLDEN_09_CONVERSACIONES.md). Una corrida autorizada, 29/80 turnos intentados, 28 respuestas y dos dictámenes válidos. L03 se cortó por precio. L04 llegó al final con problemas de cambio de servicio y detuvo el lote por invalid_judge. L05–L08 pendientes. Sin reintentos. No se repitieron suites locales en esta sesión documental.
 
