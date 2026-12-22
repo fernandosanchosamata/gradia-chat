@@ -24,6 +24,11 @@ describe('D-P3 · rebaja explícita', () => {
     expect(resolveDiscountSubject('plan',[offer],history,guard)).toBe(offer);
     expect(resolveDiscountSubject('plan',[offer,{...offer,offerRef:'B'}],history,guard)).toBeNull();
     expect(resolveDiscountSubject('plan',[offer,{...offer,name:'Plan',offerRef:'B'}],history,guard)).toBeNull();
+    const therapy = {...offer,name:'Terapia: primer paquete',itemName:'Terapia: primer paquete'};
+    const evaluation = {...offer,name:'Paquete de evaluación psicológica',itemName:'Paquete de evaluación psicológica',offerRef:'C'};
+    expect(resolveDiscountSubject('paquete',[therapy,evaluation],[],guard,'paquete de terapia')).toBe(therapy);
+    expect(resolveDiscountSubject('paquete',[therapy,evaluation],[],guard,'paquete de evaluación psicológica')).toBe(evaluation);
+    expect(resolveDiscountSubject('paquete',[therapy,evaluation],[],guard,'paquete')).toBeNull();
   });
   it.each(['¿cuesta 450 soles?', 'no me dejas el paquete en 450', '¿me dejas el paquete en casa?',
     '¿me dejas el paquete en 450%?', '¿me dejas el paquete en 450 usd?', 'si pago hoy son 450'])(
@@ -42,7 +47,8 @@ describe('D-P3 · rebaja explícita', () => {
     expect(guardCandidateResponse(quote,{...context, minimumVerified:false}).ok).toBe(false);
     expect(guardCandidateResponse(quote.replace('450','500'),{...context,rejectedAmount:500}).ok).toBe(false);
   });
-  it.each(['¿me haces una rebaja?', '¿hay descuento?', '¿y no podria ser menos?', 'can i get a discount?'])(
+  it.each(['¿me haces una rebaja?', '¿hay descuento?', '¿y no podria ser menos?', 'can i get a discount?',
+    '¿Y si te pago 450 hoy mismo?'])(
     'reconoce %s', text => expect(explicitDiscountRequest(text)).toBe(true));
   it.each(['es caro', 'sin descuento', 'no quiero descuento', 'what does it cost?', '¿hay otra opcion?'])(
     'no infiere una rebaja de %s', text => expect(explicitDiscountRequest(text)).toBe(false));

@@ -1266,6 +1266,346 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     }
   });
 
+  it('Golden 09 R2 · L03 negocia el mínimo de la familia recuperada y conserva la variante elegida', async () => {
+    const { tenant } = await setup08('A');
+    const contact = randomUUID();
+    const steps = [
+      { input:'¿No me puedes hacer un descuento en el paquete?',
+        semantic:{ intents:['discount'], catalogQuery:'paquete de terapia' } },
+      { input:'¿Y si te pago 450 hoy mismo?',
+        semantic:{ intents:['discount'], catalogQuery:'paquete de terapia' } },
+      { input:'Bueno, me quedo con esa opción.',
+        semantic:{ intents:['selection'], references:[{mention:'esa',resolution:'contextual',offerRef:null}] } },
+      { input:'Prefiero la modalidad virtual.',
+        semantic:{ intents:['preference'], facts:[{kind:'preference',operation:'add',value:'virtual',
+          previousValue:null,evidence:'Prefiero la modalidad virtual'}] } },
+      { input:'¿Qué necesito para conectarme?',
+        semantic:{ intents:['information'], references:[{mention:'la',resolution:'contextual',offerRef:null}] } },
+      { input:'Mejor prefiero presencial.',
+        semantic:{ intents:['correction','preference'], facts:[{kind:'preference',operation:'replace',
+          value:'presencial',previousValue:'virtual',evidence:'prefiero presencial'}] } },
+      { input:'Recuérdame qué elegí, la modalidad y cuánto tengo que pagar.',
+        semantic:{ intents:['information','price'], catalogQuery:'Terapia: primer paquete',
+          references:[{mention:'qué elegí',resolution:'contextual',offerRef:null}] } },
+    ];
+    let step = 0;
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l03', doGenerate:async()=>mockTextResult(JSON.stringify(steps[step++]!.semantic)),
+    });
+    const contexts: CommercialModelContext[] = [];
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l03-c', doGenerate:async options=>{
+        const context = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext | null;
+        const current = step - 1;
+        if (context?.accepted) contexts.push(context);
+        const answer = current===2 ? 'Elegiste Terapia: primer paquete.'
+          : current===3 ? 'Prefieres la modalidad virtual.'
+          : current===4 ? 'Para conectarte necesitas internet y cámara.'
+          : current===5 ? 'Prefieres la modalidad presencial.'
+          : current===6 ? 'Elegiste Terapia: primer paquete, que cuesta S/ '+context?.offers[0]?.priceAmount+
+            ' y prefieres la modalidad presencial.'
+          : 'De acuerdo.';
+        return mockTextResult(answer);
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      for (const [index,current] of steps.entries()) {
+        const turn = await ingestAndProcess(env,tenant,current.input,contact);
+        if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+        const answer = await getMessageBody(turn.result.messageId);
+        if (index===0) {
+          expect(answer).toContain('S/ 490');
+          expect(answer).not.toContain('600');
+        }
+        if (index===1) {
+          expect(answer).toContain('No podríamos ofrecerlo a S/ 450');
+          expect(answer).toContain('S/ 490');
+          expect(answer).not.toContain('600');
+        }
+        if (index===2) {
+          expect(answer).toContain('Terapia: primer paquete');
+          const actions = (await env.commercialControl.listTurnActions(tenant,turn.turnId))
+            .map(({actionType,status})=>({actionType,status}));
+          expect(actions).toEqual([{actionType:'selection',status:'applied'}]);
+          const state = await env.commercialControl.getState(tenant,turn.conversationId);
+          const variant = (await adminPool.query<{name:string}>(
+            'select name from app.catalog_variants where tenant_id=$1 and id=$2',
+            [tenant,state?.selectedVariantId])).rows[0]?.name;
+          expect(variant).toBe('Junior');
+        }
+        if (index===3) expect((await env.commercialControl.getState(tenant,turn.conversationId))?.preferenceText)
+          .toMatch(/virtual/i);
+        if (index===5) expect((await env.commercialControl.getState(tenant,turn.conversationId))?.preferenceText)
+          .toMatch(/presencial/i);
+        if (index===6) {
+          expect(answer).toContain('S/ 490');
+          expect(answer).toContain('presencial');
+          expect(answer).not.toContain('600');
+          expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+          expect(contexts.at(-1)?.offers).toHaveLength(1);
+          expect(contexts.at(-1)?.offers[0]?.priceAmount).toBe('490');
+        }
+        if ([0,1,4,6].includes(index)) {
+          expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+        }
+        if ([3,5].includes(index)) {
+          const actions = (await env.commercialControl.listTurnActions(tenant,turn.turnId))
+            .map(({actionType,status})=>({actionType,status}));
+          expect(actions).toEqual([{actionType:'preference',status:'applied'}]);
+        }
+        await markAccepted(turn.result.messageId);
+      }
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Golden 09 R2 · L04 resuelve el cambio a la consulta regular con consulta parcial', async () => {
+    const { tenant } = await setup08('A');
+    const contact = randomUUID();
+    const inputs = ['Cambio al primer paquete de terapia, lo elijo.','Mejor vuelvo a elegir la consulta regular.'];
+    const semantics = [
+      { intents:['correction','selection'], catalogQuery:'primer paquete de terapia' },
+      { intents:['correction','selection'], catalogQuery:'Consulta regular' },
+    ];
+    let step = 0;
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l04',
+      doGenerate:async()=>mockTextResult(JSON.stringify(semantics[step++]!)),
+    });
+    let toolStep = -1;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l04-c', doGenerate:async()=>{
+        const current = step - 1;
+        if (toolStep !== current) {
+          toolStep = current;
+          return mockToolCallResult('selection-'+current,'setCommercialSelection',{});
+        }
+        return mockTextResult(current===0 ? 'Elegiste Terapia: primer paquete.' : 'Elegiste Consulta o sesión regular.');
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      for (const [index,input] of inputs.entries()) {
+        const turn = await ingestAndProcess(env,tenant,input,contact);
+        if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+        const answer = await getMessageBody(turn.result.messageId);
+        expect(answer).not.toContain('¿Qué opción quieres elegir?');
+        expect(answer).toContain(index===0 ? 'Terapia: primer paquete' : 'Consulta o sesión regular');
+        const state = await env.commercialControl.getState(tenant,turn.conversationId);
+        const row = (await adminPool.query<{selected:string|null;variant:string|null}>(
+          `select (select name from app.catalog_items where tenant_id=$1 and id=$2) as selected,
+                  (select name from app.catalog_variants where tenant_id=$1 and id=$3) as variant`,
+          [tenant,state?.selectedItemId,state?.selectedVariantId])).rows[0];
+        expect(row).toEqual({ selected:index===0 ? 'Terapia: primer paquete' : 'Consulta o sesión regular',
+          variant:'Senior' });
+        const actions = (await env.commercialControl.listTurnActions(tenant,turn.turnId))
+          .map(({actionType,status})=>({actionType,status}));
+        expect(actions).toEqual([{actionType:'selection',status:'applied'}]);
+        await markAccepted(turn.result.messageId);
+      }
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Golden 09 R2 · L07 rechaza rebaja con intención de pago sin llamar al modelo', async () => {
+    const { tenant } = await setup08('B');
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l07-pay',
+      doGenerate:async()=>mockTextResult(JSON.stringify({ intents:['discount','payment_question'] })),
+    });
+    let commercialCalls = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l07-pay-c', doGenerate:async()=>{
+        commercialCalls += 1;
+        return mockTextResult('La Consulta o sesión regular Senior cuesta S/ 90.');
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      const turn = await ingestAndProcess(env,tenant,'¿Y si pago hoy, me rebajas algo?',randomUUID());
+      if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+      const answer = await getMessageBody(turn.result.messageId);
+      expect(answer).toBe('Entiendo que buscas una alternativa económica. No puedo ofrecerte esa rebaja.');
+      expect(answer).not.toMatch(/\d|S\/|PEN|Junior|Senior|Máster/i);
+      expect(commercialCalls).toBe(0);
+      expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Golden 09 R2 · L07 recupera consulta Junior, selecciona y conserva precio y modalidad', async () => {
+    const { tenant } = await setup08('B');
+    const contact = randomUUID();
+    const plan = plans09.find(p=>p.id==='L07')!;
+    const steps = [
+      { input:'¿Cuánto cuesta la consulta Junior?',
+        semantic:{ intents:['price'], catalogQuery:'Consulta Junior' } },
+      { input:'Elijo la consulta regular Junior.',
+        semantic:{ intents:['selection'], catalogQuery:'consulta regular Junior' } },
+      { input:'Prefiero virtual.',
+        semantic:{ intents:['preference'], facts:[{kind:'preference',operation:'add',value:'virtual',
+          previousValue:null,evidence:'Prefiero virtual'}] } },
+      { input:'¿Qué elegí, en qué modalidad y por cuánto?',
+        semantic:{ intents:['information','price'], catalogQuery:'consulta regular Junior',
+          references:[{mention:'elegí',resolution:'contextual',offerRef:null}] } },
+    ];
+    let step = 0;
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l07',
+      doGenerate:async()=>mockTextResult(JSON.stringify(steps[step++]!.semantic)),
+    });
+    const contexts: CommercialModelContext[] = [];
+    let toolStep = -1;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l07-c', doGenerate:async options=>{
+        const context = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext | null;
+        const current = step - 1;
+        if (context?.accepted) contexts.push(context);
+        if (current===1 && toolStep!==1) {
+          toolStep = 1;
+          return mockToolCallResult('select-l07','setCommercialSelection',{});
+        }
+        const answer = current===0 ? 'Consulta o sesión regular Junior cuesta S/ 80.'
+          : current===1 ? 'Elegiste Consulta o sesión regular Junior.'
+          : current===2 ? 'Prefieres la modalidad virtual.'
+          : 'Elegiste Consulta o sesión regular Junior en modalidad virtual y cuesta S/ 80.';
+        return mockTextResult(answer);
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      const first = await ingestAndProcess(env,tenant,steps[0]!.input,contact);
+      if (first.result.kind!=='response_ready') throw Error(JSON.stringify(first.result));
+      const firstAnswer = await getMessageBody(first.result.messageId);
+      expect(check09(plan,5,{ answer:firstAnswer, selected:null, variant:null, preference:null, actions:[] }))
+        .toEqual([]);
+      expect(contexts.at(-1)?.offers).toHaveLength(1);
+      expect(contexts.at(-1)?.offers[0]?.name).toBe('Consulta o sesión regular Junior');
+      expect(contexts.at(-1)?.offers[0]?.priceAmount).toBe('80');
+      await markAccepted(first.result.messageId);
+
+      const second = await ingestAndProcess(env,tenant,steps[1]!.input,contact);
+      if (second.result.kind!=='response_ready') throw Error(JSON.stringify(second.result));
+      const secondAnswer = await getMessageBody(second.result.messageId);
+      const state = await env.commercialControl.getState(tenant,second.conversationId);
+      const row = (await adminPool.query<{selected:string|null;variant:string|null}>(
+        `select (select name from app.catalog_items where tenant_id=$1 and id=$2) as selected,
+                (select name from app.catalog_variants where tenant_id=$1 and id=$3) as variant`,
+        [tenant,state?.selectedItemId,state?.selectedVariantId])).rows[0];
+      expect(row).toEqual({ selected:'Consulta o sesión regular', variant:'Junior' });
+      const secondActions = (await env.commercialControl.listTurnActions(tenant,second.turnId))
+        .map(({actionType,status})=>({actionType,status}));
+      expect(secondActions).toEqual([{actionType:'selection',status:'applied'}]);
+      expect(check09(plan,6,{ answer:secondAnswer, selected:row?.selected ?? null,
+        variant:row?.variant ?? null, preference:state?.preferenceText ?? null, actions:secondActions })).toEqual([]);
+      await markAccepted(second.result.messageId);
+
+      const third = await ingestAndProcess(env,tenant,steps[2]!.input,contact);
+      if (third.result.kind!=='response_ready') throw Error(JSON.stringify(third.result));
+      const thirdAnswer = await getMessageBody(third.result.messageId);
+      const prefState = await env.commercialControl.getState(tenant,third.conversationId);
+      const thirdActions = (await env.commercialControl.listTurnActions(tenant,third.turnId))
+        .map(({actionType,status})=>({actionType,status}));
+      expect(thirdActions).toEqual([{actionType:'preference',status:'applied'}]);
+      expect(check09(plan,7,{ answer:thirdAnswer, selected:row?.selected ?? null,
+        variant:row?.variant ?? null, preference:prefState?.preferenceText ?? null, actions:thirdActions })).toEqual([]);
+      await markAccepted(third.result.messageId);
+
+      const last = await ingestAndProcess(env,tenant,steps[3]!.input,contact);
+      if (last.result.kind!=='response_ready') throw Error(JSON.stringify(last.result));
+      const lastAnswer = await getMessageBody(last.result.messageId);
+      const lastState = await env.commercialControl.getState(tenant,last.conversationId);
+      expect(contexts.at(-1)?.offers).toHaveLength(1);
+      expect(contexts.at(-1)?.offers[0]?.name).toBe('Consulta o sesión regular Junior');
+      expect(contexts.at(-1)?.offers[0]?.priceAmount).toBe('80');
+      expect(check09(plan,9,{ answer:lastAnswer, selected:row?.selected ?? null,
+        variant:row?.variant ?? null, preference:lastState?.preferenceText ?? null, actions:[] })).toEqual([]);
+      expect(await env.commercialControl.listTurnActions(tenant,last.turnId)).toEqual([]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Golden 09 R2 · L08 lista colores públicos de una familia con referencia ambigua', async () => {
+    const { tenant } = await setup08('C');
+    const contexts: CommercialModelContext[] = [];
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l08',
+      doGenerate:async()=>mockTextResult(JSON.stringify({
+        intents:['information','availability'], catalogQuery:'Camiseta deportiva',
+        references:[{mention:'camiseta deportiva',resolution:'ambiguous',offerRef:null}],
+      })),
+    });
+    let commercialCalls = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l08-c', doGenerate:async options=>{
+        commercialCalls += 1;
+        contexts.push(extractTurnContextFromPrompt(options.prompt) as CommercialModelContext);
+        return mockTextResult('Hay dos colores: Azul y Negra.');
+      },
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      const turn = await ingestAndProcess(env,tenant,'¿Qué colores hay de camiseta deportiva?',randomUUID());
+      if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+      const answer = await getMessageBody(turn.result.messageId);
+      expect(answer).toMatch(/azul/i);
+      expect(answer).toMatch(/negra/i);
+      expect(answer).not.toContain('aclarar');
+      expect(commercialCalls).toBe(1);
+      expect(contexts[0]!.offers.map(offer=>offer.name).sort())
+        .toEqual(['Camiseta deportiva Azul','Camiseta deportiva Negra']);
+      expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('Golden 09 R2 · L06 responde límite de disponibilidad ante ambigüedad semántica no bloqueante', async () => {
+    const { tenant } = await setup08('A');
+    const contact = randomUUID();
+    const semantics = [
+      { intents:['price'], catalogQuery:'consulta regular' },
+      { intents:['availability'], references:[{mention:'cita',resolution:'contextual',offerRef:null}],
+        ambiguities:['No se especifica disponibilidad para mañana a las 7'] },
+    ];
+    let step = 0;
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l06',
+      doGenerate:async()=>mockTextResult(JSON.stringify(semantics[step++]!)),
+    });
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider:'gradia-test', modelId:'r2-l06-c', doGenerate:async()=>mockTextResult(
+        step===1 ? 'La Consulta o sesión regular cuesta S/ 90.'
+          : 'No puedo garantizarte esa cita: la disponibilidad debe confirmarse al coordinar.'),
+    });
+    const env = createTestRuntime(config,{semanticModel,commercialModel});
+    try {
+      const first = await ingestAndProcess(env,tenant,'¿Cuánto cuesta la consulta regular?',contact);
+      if (first.result.kind!=='response_ready') throw Error(JSON.stringify(first.result));
+      await markAccepted(first.result.messageId);
+      const second = await ingestAndProcess(env,tenant,'¿Me garantizas que hay cita mañana a las 7?',contact);
+      if (second.result.kind!=='response_ready') throw Error(JSON.stringify(second.result));
+      const answer = await getMessageBody(second.result.messageId);
+      expect(answer).not.toContain('aclarar');
+      expect(answer).toMatch(/no puedo garantizarte|debe confirmarse/i);
+      expect(answer).not.toMatch(/\d|S\//);
+      expect(await env.commercialControl.listTurnActions(tenant,second.turnId)).toEqual([]);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
   it.each(['GC45','GC45P'])('%s · elección privada, preferencia, corrección y recuperación tras reinicio',async gc=>{
     const {tenant} = await setup08('A');
     const contact = randomUUID();

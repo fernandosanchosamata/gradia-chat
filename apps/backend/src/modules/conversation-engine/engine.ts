@@ -1,6 +1,7 @@
 import { acceptTurnFacts, normalizeForMatch } from './fact-validation.js';
 import { discountSubject, resolveDiscountSubject } from './discount-focus.js';
 import { explicitDiscountRequest, minimumQuote, negotiatedAmount, rejectedQuote } from './discount-response.js';
+import { aliasOfferFrom, publicNameTokensMatch, significantNameTokens } from './public-catalog-match.js';
 import { isRunFenceConflictError } from '@mastra/core/storage';
 import { enqueueSendMessageJobRepository } from '../jobs/job-repository.js';
 import { stageOfferRefs, projectAcceptedOffers } from './accepted-offers.js';
@@ -78,6 +79,23 @@ export interface ConversationEngineDependencies {
 export interface ConversationEngine {
   processClaimedTurn(context: AuthorizedTurnContext, abortSignal?: AbortSignal): Promise<TurnResult>;
   processTurn(tenantId: string, turnId: string): Promise<TurnResult>;
+}
+
+// A public phrase is usable only when it appears literally and is not followed
+// by an extra qualifier in the customer's message.
+function literalQuerySpan(message: string, query: string): { index: number; length: number } | null {
+  const words = query.trim().split(/\s+/).filter(Boolean)
+    .map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!words.length) return null;
+  const pattern = new RegExp(words.join('\\s+'), 'giu');
+  for (const match of message.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    const before = message[index - 1] ?? '';
+    const after = message.slice(index + match[0].length);
+    if (/[\p{L}\p{N}]/u.test(before) || !/^\s*(?:[.,?!;]|$)/.test(after)) continue;
+    return { index, length: match[0].length };
+  }
+  return null;
 }
 
 // Recover a separator dropped by the interpreter only from a literal span of this message.
@@ -268,6 +286,24 @@ export function createConversationEngine(
     semanticModel,
     commercialModel,
   } = deps;
+
+  // Only a query whose terms resolve to one public offer may use token search.
+  // The catalog service still applies tenant scope and protected-term filters.
+  async function aliasCatalogSearch(tenantId: string, query: string) {
+    const tokens = [...new Set(significantNameTokens(query))]
+      .filter(token => token.length >= 3).slice(0, 4);
+    if (tokens.length < 2) return null;
+    const matches = new Map<string, { item: CatalogItemSummary; offer: CatalogOffer }>();
+    for (const token of tokens) {
+      const { items } = await catalogService.searchCatalog(tenantId, { query: token, limit: 5 });
+      for (const item of items) {
+        const offer = aliasOfferFrom(presentationOffers(item), query);
+        if (offer) matches.set(offer.offerRef, { item, offer });
+      }
+    }
+    if (matches.size !== 1) return null;
+    return [...matches.values()][0]!;
+  }
 
   async function finishTurn(
     tenantId: string,
@@ -660,7 +696,7 @@ export function createConversationEngine(
 
       if (assistant.discountResponse === 'refuse' &&
           accepted.intents.includes('discount') && explicitDiscountRequest(normalizedMessage) &&
-          accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price', 'price_objection'].includes(intent)) &&
+          accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price', 'price_objection', 'payment_question'].includes(intent)) &&
           !accepted.facts.length && accepted.safetySignal === 'none') {
         // An explicit discount request under a refuse policy is answered
         // deterministically, without prices, negotiation or catalog effects.
@@ -729,6 +765,34 @@ export function createConversationEngine(
                 }
               }
             }
+            const selectionLike = accepted.intents.some(i => i === 'selection' || i === 'correction');
+            const querySpan = query ? literalQuerySpan(context.inboundText, query) : null;
+            if (!familyQuery && !constraint && !pair.length && query && querySpan && !hidden(context.inboundText) &&
+                !accepted.ambiguities.length && accepted.intents.length > 0 &&
+                accepted.intents.every(i => ['price', 'information', 'selection', 'correction'].includes(i)) &&
+                (!selectionLike || !/\b(?:no|ni|excepto|descarto)\b/.test(normalizedMessage))) {
+              let alias: { item: CatalogItemSummary; offer: CatalogOffer } | null = null;
+              if (items.length === 1) {
+                const offer = aliasOfferFrom(presentationOffers(items[0]!), query);
+                if (offer) alias = { item: items[0]!, offer };
+              } else if (items.length === 0) {
+                alias = await aliasCatalogSearch(tenantId, query);
+              }
+              if (alias) {
+                const resolvedNames = new Set(
+                  [...resolvedOffers.values()].map(offer => normalizeForMatch(offer.name)),
+                );
+                if (!resolvedNames.size || resolvedNames.has(normalizeForMatch(alias.offer.name))) {
+                  items = [{ ...alias.item, offers: [alias.offer] }];
+                  accepted.catalogQuery = alias.offer.name;
+                  const span = literalQuerySpan(selectionText, query);
+                  if (span) {
+                    selectionText = selectionText.slice(0, span.index) + alias.offer.name +
+                      selectionText.slice(span.index + span.length);
+                  }
+                }
+              }
+            }
             if (constraint) {
               const preferred = items.length===1 && items[0]!.offers.find(o=>o.isDefault);
               if (!preferred || normalizeForMatch(preferred.name)!==normalizeForMatch(constraint.label) ||
@@ -738,8 +802,14 @@ export function createConversationEngine(
               accepted.catalogQuery = preferred.name;
             }
             if (!pair.length && items.length === 1) singleCatalogItem = items[0];
+            const resolvedRefs = new Set(resolvedOffers.keys());
             for (const item of items) {
-              for (const offer of presentationOffers(item)) offersForTurn.set(offer.offerRef, offer);
+              for (const offer of presentationOffers(item)) {
+                const sameResolvedPublic = [...offersForTurn.values()].some(existing =>
+                  resolvedRefs.has(existing.offerRef) && existing.itemName === item.name &&
+                  normalizeForMatch(existing.name) === normalizeForMatch(offer.name));
+                if (!sameResolvedPublic) offersForTurn.set(offer.offerRef, offer);
+              }
             }
           }
           catalogStatus = 'ok';
@@ -748,6 +818,18 @@ export function createConversationEngine(
         }
       }
 
+      if (singleCatalogItem && singleCatalogItem.offers.length > 1 &&
+          accepted.references.length === 1 && rawSemantic.references.length === 1 &&
+          rawSemantic.references[0]!.resolution === 'ambiguous' && rawSemantic.references[0]!.offerRef === null &&
+          accepted.references[0]!.resolution === 'ambiguous' && accepted.references[0]!.offerRef === null &&
+          accepted.ambiguities.length === 0 && accepted.intents.length > 0 &&
+          accepted.intents.every(intent => intent === 'information' || intent === 'availability') &&
+          accepted.catalogQuery &&
+          normalizeForMatch(accepted.catalogQuery) === normalizeForMatch(singleCatalogItem.name) &&
+          normalizeForMatch(accepted.references[0]!.mention) === normalizeForMatch(singleCatalogItem.name)) {
+        // La pregunta nombra la familia y pide información sobre sus opciones públicas.
+        accepted.references = [];
+      }
       const hasAmbiguousReference = accepted.references.some(
         (reference) =>
           reference.resolution === 'ambiguous' || reference.resolution === 'unknown',
@@ -779,7 +861,7 @@ export function createConversationEngine(
         /\b(?:lo mismo|diferencia\w*|compara\w*|same|compare)\b/.test(normalizedMessage);
       if (assistant.discountResponse === 'offer_lowest_eligible' &&
           accepted.intents.includes('discount') && explicitDiscountRequest(normalizedMessage) &&
-          accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price', 'price_objection'].includes(intent)) &&
+          accepted.intents.every(intent => ['greeting', 'acknowledgement', 'discount', 'price', 'price_objection', 'payment_question'].includes(intent)) &&
           !accepted.facts.length && accepted.safetySignal === 'none') {
         const refused = () => guardAndSave(discountRefusal, makeGuardContext());
         if (!assistant.canQueryCatalog || !assistant.canRecommend || !assistant.allowPriceInformation ||
@@ -802,7 +884,7 @@ export function createConversationEngine(
             if (items.length===20) return clarify();
             const match = resolveDiscountSubject(subject,items.flatMap(presentationOffers),
               visibleHistory.filter(m=>m.origin==='assistant').map(m=>m.content),
-              offer=>makeGuardContext({offers:[offer]}));
+              offer=>makeGuardContext({offers:[offer]}), accepted.catalogQuery ?? '');
             if (!match || (singleReference?.resolution==='explicit' && !resolvedOffers.has(match.offerRef))) {
               return clarify();
             }
@@ -812,7 +894,11 @@ export function createConversationEngine(
               ? presentationOffers(singleCatalogItem) : [];
             const focus = resolvedOffers.size===1 ? [...resolvedOffers.keys()][0] :
               recent.length===1 ? recent[0] : undefined;
-            anchor = query ? (named.length===1 ? named[0]?.offerRef : undefined) : focus;
+            const focusName = focus ? publicNames.get(focus) : undefined;
+            const focusMatchesQuery = !!focus && !!query && !!focusName &&
+              (normalizeForMatch(focusName) === query ||
+                (!!accepted.catalogQuery && publicNameTokensMatch(accepted.catalogQuery, focusName)));
+            anchor = query ? (named.length===1 ? named[0]?.offerRef : (focusMatchesQuery ? focus : undefined)) : focus;
             if (!anchor || (resolvedOffers.size && !resolvedOffers.has(anchor)) ||
                 (!query && !recent.includes(anchor))) return clarify();
           }
@@ -838,7 +924,14 @@ export function createConversationEngine(
           singleReference?.resolution === 'ambiguous' && singleReference.offerRef === null) {
         return guardAndSave(discountRefusal, makeGuardContext({ offers: [...offersForTurn.values()] }));
       }
-      if ((hasAmbiguousReference && !exactMatch && !familyComparison) || accepted.ambiguities.length > 0) {
+      const availabilityAmbiguity = accepted.ambiguities.length > 0 &&
+        accepted.facts.length === 0 && accepted.safetySignal === 'none' &&
+        accepted.intents.length > 0 &&
+        accepted.intents.every(intent => intent === 'availability' || intent === 'information') &&
+        accepted.intents.includes('availability') && !hasAmbiguousReference &&
+        accepted.references.some(reference => reference.resolution === 'contextual' && reference.offerRef !== null);
+      if ((hasAmbiguousReference && !exactMatch && !familyComparison) ||
+          (accepted.ambiguities.length > 0 && !availabilityAmbiguity)) {
         const clarification = english
           ? 'Could you clarify which option you are referring to?'
           : '¿Podrías aclarar a qué opción te refieres?';
