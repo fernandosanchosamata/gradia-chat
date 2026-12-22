@@ -1,15 +1,15 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-22
-- **Agente / sesión:** Codex · BL-A09 · preparación local de Golden 09.
+- **Agente / sesión:** Codex · BL-A09 · ejecución real de Golden 09.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` limpia en `279f4b7` al iniciar. Guiones y evaluador en `6449da3`, ejecutor en `3c5f494`. Cierre documental por separado. Sin cambios productivos, migraciones, despliegue, datos reales ni llamadas de pago.
+- **Rama y base:** main limpia en ab341d3 al iniciar. Cambios únicamente documentales en el commit de cierre. Sin despliegue ni cambios productivos.
 
-## Golden 09 · 2026-12-22
+## Golden 09 real · 2026-12-22
 
-Preparado el [diagnóstico de ocho conversaciones](../validation/BL-A09_GOLDEN_09.md) en español con 80 turnos y tres perfiles. Se validó localmente la continuidad ante fallos simulados, el control de autorización y la cotización de ropa con modelo determinista. El documento enlazado contiene las pruebas y límites. La experiencia real y la puntuación del juez están pendientes.
+[Resultado y costes](../validation/BL-A09_GOLDEN_09_RESULTADO.md) · [Conversaciones](../validation/BL-A09_GOLDEN_09_CONVERSACIONES.md). Una corrida autorizada, 29/80 turnos intentados, 28 respuestas y dos dictámenes válidos. L03 se cortó por precio. L04 llegó al final con problemas de cambio de servicio y detuvo el lote por invalid_judge. L05–L08 pendientes. Sin reintentos. No se repitieron suites locales en esta sesión documental.
 
-Siguiente paso tras autorización específica de gasto según AGENTS.md §8 y comprobaciones previas, ejecutar una vez Golden 09. Entregar diálogos saneados, tabla y revisión humana. Conciliar costes y actualizar el saldo del otro lote antes de volver a Golden 08 R4, que conserva sus criterios de parada. Ambos planes parten de USD 0,251075280 de USD 3 globales. El registro del primero bloquea el segundo. Mantener una única ejecución a la vez. Las notas anteriores sobre el tope de USD 2 y el orden de ejecución son históricas.
+Próximo paso propuesto, aislar la calificación de la captura de diálogos y reproducir L03 y L04 localmente. Acumulado conciliado USD 0,269508895, incluidos embeddings USD 0,002655800. El proveedor aún conserva el saldo anterior y bloquea R4 por reconcile_prior. Actualizar el control de saldo antes de otra ejecución, conservar registros y solicitar autorización específica. La información de presupuesto anterior es histórica.
 
 ## Retoma verificada y preparación local de Golden 08 R4 · 2026-12-21
 

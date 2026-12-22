@@ -1,6 +1,6 @@
 # BL-A09 · Golden 09 · Conversaciones representativas
 
-**2026-12-22 · Pendiente de validación con modelos reales.** Diagnóstico sintético en español. Una pasada de ocho conversaciones, 80 turnos previstos y hasta ocho dictámenes. Un turno comprende la entrada del cliente y el procesamiento de la respuesta. La última consulta puede comprobar decisiones tomadas muchos turnos antes.
+**2026-12-22 · [Ejecución real parcial](BL-A09_GOLDEN_09_RESULTADO.md). Registro cerrado, no repetir.** Diagnóstico sintético en español. Una pasada de ocho conversaciones, 80 turnos previstos y hasta ocho dictámenes. Un turno comprende la entrada del cliente y el procesamiento de la respuesta. La última consulta puede comprobar decisiones tomadas muchos turnos antes.
 
 ## Muestra y objetivo
 
@@ -33,7 +33,7 @@ A usa Horizonte 13 con categorías internas, predeterminada Senior y mínimo ele
 4. El registro local protegido `%TEMP%/gradia-a09-golden-09.jsonl` contiene entradas y respuestas por turno, hallazgos y estado. Las filas `conversation` reúnen el diálogo, cobertura, errores y notas. Las filas del juez incluyen motivos. `report` resume por perfil y `complete` cierra la contabilidad, incluso si después falla la aserción del diagnóstico. Si se aborta, conciliar llamadas y reservas antes de cualquier nuevo lote.
 5. Entregar una tabla por caso con turnos, cinco notas, primer incidente, efectos y pendientes, junto con las transcripciones sintéticas saneadas. Separar juicio automático y revisión humana. No publicar registros crudos ni identificadores técnicos. Revisar correcciones y volver a [Golden 08 R4](../development/BL-A09_GOLDEN_08_R4_ESTRATEGIA.md) como regresión de aceptación. La Puerta A sigue abierta.
 
-## Procedimiento de ejecución
+## Procedimiento histórico de ejecución
 
 Antes de iniciar, verificar Git limpio, base local disponible, pruebas vigentes, modelos y precios, versión del prompt, clave disponible sin imprimirla y ausencia del registro y bloqueo. Conciliar el acumulado histórico. El tope global A09 es USD 3 desde 279f4b7. El gasto previo de USD 0,251075280 ya incluye USD 0,002286060 de embeddings. Saldo máximo USD 2,748924720, con USD 0,097713940 dentro del sublímite de embeddings. El presupuesto efectivo es compartido entre lotes. Ejecutar de forma secuencial en el mismo entorno. Si corre primero Golden 09 o R4, el otro queda bloqueado por `reconcile_prior` hasta actualizar el acumulado y verificar la conciliación en código. No retirar registros.
 
@@ -45,7 +45,7 @@ $env:A09_APPROVED_BATCH = 'GOLDEN-09'
 npm.cmd exec -w @gradia/backend -- vitest run src/tests/integration/conversation-engine.integration.test.ts -t "A09-paid Golden 09"
 ```
 
-## Evidencia local
+## Evidencia local previa a la ejecución
 
 Windows, Node v24.22.1, Vitest 5.1.2 y PostgreSQL local. `npm.cmd test` aprobó 176 pruebas en 21 archivos. Las [pruebas específicas](../../apps/backend/src/tests/unit/golden-09.test.ts) incluyen un recorrido con 80 respuestas simuladas para verificar que se registren los fallos y continúe la ejecución. El caso de integración `Golden 09 local` comprobó el catálogo de ropa y la cotización de la camiseta azul sin acciones comerciales con modelo determinista. Los 80 turnos reales, el proveedor, la recuperación con embeddings reales y el juez siguen pendientes.
 
