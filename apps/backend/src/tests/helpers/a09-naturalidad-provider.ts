@@ -23,6 +23,7 @@ const batches = {
   'GOLDEN-09-TAIL': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09-R2': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09-R3': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
+  'GOLDEN-09-R4': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09': { cap: 3, prior: 0.251075280, embeddings: 0.002286060, prompt: 'a09.v18' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
@@ -42,6 +43,42 @@ export const MAX_TOKENS = { chat: 1500, judge: 4096 } as const;
 
 export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(row) + '\n');
 
+// A closed lot uses its own complete row. An aborted lot may advance only with
+// an explicit reconciliation sidecar whose totals match its verified calls.
+function priorTotals(path: string, prior: string, expectedPrior: number) {
+  if (!existsSync(path)) throw Error('reconcile_prior');
+  const lines = readFileSync(path, 'utf8').trim().split('\n');
+  const start = JSON.parse(lines[0]!);
+  const end = JSON.parse(lines.at(-1)!);
+  if (start.batch !== prior || start.prior !== expectedPrior) throw Error('reconcile_prior');
+  if (end.batch === prior && end.complete === true) {
+    if (!Number.isFinite(end.spent) || !Number.isFinite(end.embeddingSpent) ||
+        end.spent < 0 || end.embeddingSpent < 0 || end.embeddingSpent > end.spent) {
+      throw Error('reconcile_prior');
+    }
+    return { spent: end.spent as number, embeddingSpent: end.embeddingSpent as number };
+  }
+  const reconciledPath = path + '.reconciled.json';
+  if (!existsSync(reconciledPath)) throw Error('reconcile_prior');
+  const rows = lines.map(line => JSON.parse(line));
+  const calls = rows.filter(row => typeof row.stage === 'string' && typeof row.cost === 'number');
+  const reserves = rows.filter(row => typeof row.reserve === 'number');
+  const spent = calls.reduce((sum, row) => sum + row.cost, 0);
+  const embeddingSpent = calls.filter(row => row.stage === 'embedding')
+    .reduce((sum, row) => sum + row.cost, 0);
+  const verified = reserves.length > 0 && reserves.length === calls.length &&
+    rows.every(row => !row.unverified_usage && !row.http);
+  const reconciled = JSON.parse(readFileSync(reconciledPath, 'utf8'));
+  if (reconciled.batch !== prior || reconciled.verified !== true || !verified ||
+      reconciled.reserves !== reserves.length || reconciled.confirmed !== calls.length ||
+      !Number.isFinite(reconciled.spent) || !Number.isFinite(reconciled.embeddingSpent) ||
+      Math.abs(reconciled.spent - spent) > 1e-12 ||
+      Math.abs(reconciled.embeddingSpent - embeddingSpent) > 1e-12 ||
+      reconciled.spent < 0 || reconciled.embeddingSpent < 0 ||
+      reconciled.embeddingSpent > reconciled.spent) throw Error('reconcile_prior');
+  return { spent: reconciled.spent as number, embeddingSpent: reconciled.embeddingSpent as number };
+}
+
 export function openBatch(round: number) {
   if (golden08 && (process.env.A09_APPROVED_BATCH !== BATCH ||
       String(prompt) !== PROTECTED_ASSISTANT_PROMPT_VERSION)) throw Error('approval_or_version');
@@ -54,18 +91,12 @@ export function openBatch(round: number) {
   // advance this sequence. A failed test can still have fully verified costs.
   let PRIOR_A09:number = batches[BATCH].prior;
   let PRIOR_EMBEDDINGS:number = batches[BATCH].embeddings;
-  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-09-R3','GOLDEN-08-R4'];
+  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-08-R4'];
   for (const prior of sequence.slice(0,Math.max(0,sequence.indexOf(BATCH)))) {
     const path = join(tmpdir(),'gradia-a09-'+prior.toLowerCase()+'.jsonl');
-    if (!existsSync(path)) throw Error('reconcile_prior');
-    const lines = readFileSync(path,'utf8').trim().split('\n');
-    const start = JSON.parse(lines[0]!);
-    const end = JSON.parse(lines.at(-1)!);
-    if (start.batch!==prior || start.prior!==PRIOR_A09 || end.batch!==prior || end.complete!==true ||
-        !Number.isFinite(end.spent) || !Number.isFinite(end.embeddingSpent) ||
-        end.spent<0 || end.embeddingSpent<0 || end.embeddingSpent>end.spent) throw Error('reconcile_prior');
-    PRIOR_A09 += end.spent;
-    PRIOR_EMBEDDINGS += end.embeddingSpent;
+    const totals = priorTotals(path, prior, PRIOR_A09);
+    PRIOR_A09 += totals.spent;
+    PRIOR_EMBEDDINGS += totals.embeddingSpent;
   }
   const sha = golden08 ? execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim() : undefined;
   if (existsSync(ledger) || existsSync(ledger + '.lock')) throw Error('batch_used');

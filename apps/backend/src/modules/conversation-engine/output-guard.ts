@@ -312,7 +312,7 @@ function priceMentionsAreGrounded(
           !/\b(?:y|e)\s+(?:el|la|los|las|otro|otra)\b/.test(detail)));
         // A duration or a description of the outcome can continue the same subject.
         // Do not carry it through arbitrary text, another offer or a second price.
-        const duration = /^dura \d+ (?:minutos?|horas?) y (?:cuesta|vale|sale)\b/.test(segment.trim());
+        const duration = /^(?!.*\b(?:otra|otro|tambien|ademas|alternativa|distinto|diferente|extra)\b)(?:dura \d+ (?:minutos?|horas?) y (?:cuesta|vale|sale)|(?:es|son|se trata de) [a-z ]{1,80}\bde \d+ (?:minutos?|horas?) y (?:cuesta|vale|sale))\b/.test(segment.trim());
         const outcome = /^(?:al final )?(?:te explican los resultados y )?recibes un (?:informe|resumen)(?: con [a-z]+(?: de [a-z]+)?)?,? por$/.test(prefix);
         const continuedDetail = mentions.length === 1 && (duration || outcome);
         // A confirmation can introduce a second sentence quoting the selected

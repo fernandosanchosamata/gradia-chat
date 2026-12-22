@@ -135,6 +135,23 @@ describe('BL-A05 - guardas de salida', () => {
     }).ok).toBe(false);
   });
 
+  it('Golden 09 R3 · una confirmación conserva el importe tras describir la sesión',()=>{
+    const context = {
+      ...base,
+      allowedPrices:[{offerName:'Consulta o sesión regular',currency:'PEN',amount:90}],
+      commercialActionState:{selectionApplied:true,preferenceApplied:false},
+    };
+    const answer = 'La Consulta o sesión regular queda seleccionada. Es una sesión individual de 50 minutos y cuesta 90 PEN; la modalidad y disponibilidad se confirman al coordinar la cita.';
+    expect(guardCandidateResponse(answer,context)).toEqual({ok:true});
+    for (const invalid of [
+      answer.replace('90','80'),
+      answer.replace('PEN','USD'),
+      answer.replace('Es una sesión individual','Es otra modalidad individual'),
+      answer.replace('La Consulta o sesión regular queda seleccionada.','Otra oferta.'),
+      answer.replace('La Consulta o sesión regular queda seleccionada.','La Consulta o sesión regular y el Paquete de terapia quedan seleccionados.'),
+    ]) expect(guardCandidateResponse(invalid,context).ok,invalid).toBe(false);
+  });
+
   it('L03 · una cotización espontánea puede retomar el único sujeto del párrafo',()=>{
     const answer = 'Como buscas hablar de lo que estás viviendo, la Consulta o sesión regular es un espacio individual de 50 minutos. El profesional escucha tu motivo de consulta, identifica tus necesidades y te ofrece orientación inicial sobre posibles pasos siguientes, sin apresurarse a dar un diagnóstico. No tienes que contratar otro servicio después. Cuesta PEN 90; la modalidad y disponibilidad se confirman al coordinar la cita.';
     const offer = {offerName:'Consulta o sesión regular',currency:'PEN',amount:90};

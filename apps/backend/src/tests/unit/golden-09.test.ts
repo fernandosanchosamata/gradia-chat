@@ -31,9 +31,9 @@ describe('Golden 09 offline',()=>{
       expect(()=>openBatch(1)).toThrow(approval==='GOLDEN-09'?'missing_key':'approval_or_version');
     } finally { vi.unstubAllEnvs(); vi.resetModules(); }
   });
-  it('R3 exige aprobación propia y amplía el límite de tokens del juez',async()=>{
+  it.each(['GOLDEN-09-R3','GOLDEN-09-R4'])('%s exige aprobación propia y amplía el límite de tokens del juez',async batch=>{
     vi.resetModules();
-    vi.stubEnv('A09_PAID','GOLDEN-09-R3');
+    vi.stubEnv('A09_PAID',batch);
     vi.stubEnv('npm_command','exec');
     vi.stubEnv('A09_APPROVED_BATCH','GOLDEN-09-R2');
     vi.stubEnv('OPENROUTER_API_KEY',undefined);
