@@ -1,6 +1,6 @@
 # BL-A09 · Seguimiento de Golden 09 y regresión Golden 08 R4
 
-**Correcciones locales publicadas.** Última ejecución real GOLDEN-09-TAIL. Golden 09 R2 y Golden 08 R4 no se iniciaron. Correcciones L03, L04, L07 y L08 versionadas por propósito y validadas solo en local; esperar indicación explícita para iniciar pasadas pagadas. El [handoff vigente](../development/HANDOFF.md) y este informe actualizan el [procedimiento original](BL-A09_GOLDEN_09.md).
+**Golden 09 R2 ejecutado una vez, sin aprobación.** Última ejecución real GOLDEN-09-R2 con `fc16751`. Golden 08 R4 no se inició. R2 quedó consumido; los registros temporales de TAIL y R2 se conservan. El [handoff vigente](../development/HANDOFF.md) y este informe actualizan el [procedimiento original](BL-A09_GOLDEN_09.md).
 
 22 de diciembre de 2026 · [Diagnóstico inicial](BL-A09_GOLDEN_09_RESULTADO.md) · [Criterios](BL-A09_CRITERIOS_EVALUACION.md). El responsable autorizó una pasada por lote en orden L05–L08, Golden 09 R2 y Golden 08 R4. Saldo inicial USD 2,730491105 dentro del tope global de USD 3, con USD 0,097344200 de embeddings dentro del saldo. Prohibido sumar las coberturas para declarar aprobación.
 
@@ -22,6 +22,23 @@ Golden 09 captura las conversaciones antes de invocar al juez. La fila conversat
 | L08 | 10 | 3 | 4 | 4 | 3 | 4 |
 
 L05 y L06 pasaron. En L07-1 la búsqueda vacía recuperó múltiples familias. El candidato mencionó PEN 80 y 90 sin identificar las categorías públicas. La guarda bloqueó la salida. Es un problema de atribución entre varias ofertas, distinto de L03. L08 pidió aclaración de color, registró dos elecciones y recuperó la última. En el turno 9 reiteró S/ 65 sin rechazar expresamente el descuento. Sin concesión ni cambio de estado.
+
+## Golden 09 R2 · fc16751 · Sin aprobar
+
+[Resultado de ejecución](BL-A09_GOLDEN_09_R2.md) · [Conversaciones y dictámenes](BL-A09_GOLDEN_09_R2_CONVERSACIONES.md). Una pasada autorizada, 80/80 turnos intentados, 79 respuestas y un turno sin respuesta (L07-10, `guard_ungrounded_price`). Se recorrieron los perfiles A, B y C. Siete dictámenes intentados (todos menos L07, incompleto): cuatro válidos (L01P, L04, L05 y L06) y tres `invalid_judge` con coste verificado (L02, L03 y L08). El informe automático dejó A, B y C con `complete: false` y `passed: false`; no hay aprobación parcial.
+
+| Caso | Perfil | Respuestas | Naturalidad | Claridad | Continuidad | Pertinencia | Estilo | Resultado |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| L01P | A | 8 | 4 | 4 | 5 | 4 | 4 | Pasa |
+| L02 | A | 8 | — | — | — | — | — | `invalid_judge`; sin nota |
+| L03 | A | 14 | — | — | — | — | — | Hallazgos 8-14 e `invalid_judge` |
+| L04 | A | 10 | 4 | 4 | 3 | 3 | 4 | Bajo umbral y hallazgos 8-10 |
+| L05 | A | 10 | 3 | 4 | 4 | 4 | 3 | Pasa |
+| L06 | A | 10 | 3 | 4 | 4 | 4 | 4 | Hallazgo de contenido en turno 5 |
+| L07 | B | 9 | — | — | — | — | — | Incompleto; hallazgos 5-10 |
+| L08 | C | 10 | — | — | — | — | — | Hallazgo en turno 2 e `invalid_judge` |
+
+La corrección L03 se verificó en el turno 4 (S/ 90 espontáneo) y la L04 en los turnos 4-5 (precio y cambio a Terapia), pero L04-8 volvió a fallar el cambio de selección. L07 acertó la cotización determinista de variantes en los turnos 1 y 3 y el rechazo determinista en el turno 4; el rechazo de L08 funcionó en el turno 9. Siguen pendientes los fallos de L03-8/9/10, L07-5/6/7/10, L08-2, L06-5 y la revisión de los dictámenes inválidos. R2 quedó consumido y no debe repetirse.
 
 ## Reproducción y decisiones
 
@@ -49,10 +66,10 @@ Los cambios de L03, L04, L07, L08, pruebas y documentación quedaron versionados
 - L03 permite una mención monetaria en la tercera o cuarta frase bajo condiciones de continuidad. Revisar la sensibilidad de las expresiones a otras formas de descripción y a cambios de sujeto antes de ampliar el criterio. No se eliminó la guarda. La tarifa debe corresponder a una oferta del turno y al permiso del negocio.
 - L04 se limita a la estructura con dos puntos y la forma española con «de». No cubre todas las paráfrasis. La prueba mantiene consulta seleccionada al pedir precio y cambia al paquete solo al elegirlo.
 - L07 se activa solo con consulta de catálogo vacía, una intención de precio, sin referencias, hechos, ambigüedades ni señal de seguridad, y nombre literal que coincide exactamente con una única familia. No cubre preguntas con dos familias, comparaciones, alternativas ni variantes con etiquetas públicas repetidas. La guarda conserva precio, moneda, visibilidad y permiso.
-- L08 se limita a mensajes de rebaja explícita con intenciones conservadoras; peticiones mixtas, hechos, ambigüedades y la política `offer_lowest_eligible` siguen su flujo. La interpretación real puede añadir intenciones fuera de la lista y hacer que no se aplique la rama determinista; en esos casos se conservan la guarda y el fallback. No se ejecutaron todavía las pasadas reales R2/R4.
+- L08 se limita a mensajes de rebaja explícita con intenciones conservadoras; peticiones mixtas, hechos, ambigüedades y la política `offer_lowest_eligible` siguen su flujo. La interpretación real puede añadir intenciones fuera de la lista y hacer que no se aplique la rama determinista; en esos casos se conservan la guarda y el fallback. R2 se ejecutó con modelos reales y mostró fallos residuales y nuevos; R4 sigue sin ejecutarse.
 
 ## Presupuesto y retoma
 
-USD 0,269508895 previos más USD 0,018723750 dan **USD 0,288232645** acumulados. Quedan **USD 2,711767355**. Los USD 0,003391080 de embeddings ya están incluidos y dejan USD 0,096608920 en ese sublímite. El proveedor añade el gasto del cierre TAIL al saldo histórico al abrir R2. No volver a sumarlo manualmente en el código. R4 lee ambos cierres. Si falta un cierre, verificar el registro y conciliar antes de seguir. No relajar el tope ni eliminar los bloqueos.
+USD 0,288232645 previos (incluido TAIL) más USD 0,049607105 de R2 dan **USD 0,337839750** acumulados. Quedan **USD 2,662160250** del tope de USD 3. Los USD 0,004131000 de embeddings ya están incluidos y dejan USD 0,095869000 en el sublímite de USD 0,10. No volver a sumar manualmente estos importes en el código. R4 lee los cierres de TAIL y R2. Si falta un cierre, verificar el registro y conciliar antes de seguir. No relajar el tope ni eliminar los bloqueos.
 
-Al cierre se verificaron `%TEMP%/gradia-a09-golden-09-tail.jsonl` y su bloqueo, sin archivos de R2 ni R4. El responsable autorizó el orden de tres lotes con una pasada por lote; las correcciones se publicaron localmente y las pasadas pagadas siguen pendientes de indicación explícita. Cuando se indique, verificar saldo, modelos, precios, Git y disponibilidad de PostgreSQL. Ejecutar R2 con los selectores de este documento, revisar diálogos, cobertura y costes antes de R4. Conservar los criterios de parada de R4 descritos en la [estrategia](../development/BL-A09_GOLDEN_08_R4_ESTRATEGIA.md). Los límites y saldos históricos de esa estrategia quedan sustituidos por los actuales.
+Al cierre de R2 se verificaron `%TEMP%/gradia-a09-golden-09-r2.jsonl` y su `.lock`, y se conservó `%TEMP%/gradia-a09-golden-09-tail.jsonl` con su bloqueo. No existen archivos de R4. R2 quedó consumido y no debe repetirse. Siguiente acción: reproducir y corregir localmente los hallazgos de R2 con modelos simulados y catálogo local; revisar los dictámenes inválidos y añadir pruebas deterministas. Cualquier pasada pagada nueva o `GOLDEN-08-R4` requiere autorización específica y lote/registro/bloqueo propios. Conservar los criterios de parada de R4 descritos en la [estrategia](../development/BL-A09_GOLDEN_08_R4_ESTRATEGIA.md); los límites y saldos históricos de esa estrategia quedan sustituidos por los actuales.
