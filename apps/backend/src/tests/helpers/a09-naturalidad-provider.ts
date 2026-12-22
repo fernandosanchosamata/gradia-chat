@@ -29,7 +29,7 @@ export const realRag = true;
 const ledger = join(tmpdir(), 'gradia-a09-' + BATCH.toLowerCase() + '.jsonl');
 // Tope total original NATURALIDAD-01/02: USD 0,10. NATURALIDAD-01 consumió USD 0,000568920.
 const { cap: BATCH_CAP, prior: PRIOR_A09, embeddings: PRIOR_EMBEDDINGS, prompt } = batches[BATCH];
-const TOTAL_CAP = 2;
+const TOTAL_CAP = 3;
 const EMBEDDING_CAP = 0.10;
 // Reserva conservadora por llamada (32 KB y 1500 tokens máximos) y por embedding.
 const CALL_RESERVE = golden08 ? 0.008 : 0.004;

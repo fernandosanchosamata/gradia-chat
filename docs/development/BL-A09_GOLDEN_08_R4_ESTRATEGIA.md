@@ -13,9 +13,9 @@
 - Presupuesto real conciliado desde los registros temporales disponibles (se conservan fuera de Git):
   - Costo acumulado de A09: **USD 0,251075280**; embeddings incluidos: **USD 0,002286060**.
   - R3: USD 0,015756330; R2: USD 0,008359665; Golden 08: USD 0,007152505. Coincide con el handoff y el traspaso.
-  - Límite acumulado vigente de A09: USD 2; saldo efectivo **USD 1,748924720**. Sublímite de embeddings: USD 0,10; saldo **USD 0,097713940**.
+  - Límite acumulado vigente de A09: **USD 3** (actualizado por el responsable el 2026-12-21; `TOTAL_CAP` pasa de 2 a 3); saldo efectivo para R4 **USD 2,748924720**. Sublímite de embeddings: USD 0,10; saldo **USD 0,097713940**.
   - El registro y bloqueo de R4 (`gradia-a09-golden-08-r4.jsonl`/`.lock`) **no existen**; los tres pares de Golden 08/R2/R3 siguen consumidos.
-  - La referencia de **USD 3 por Golden** no cabe íntegra en el saldo global de USD 1,748924720. Ejecutar R4 requiere autorización específica de gasto y, si se desea mantener un tope de USD 3, aprobar también el aumento del límite global (o aceptar expresamente que el gasto efectivo queda limitado al saldo actual).
+  - La referencia de **USD 3 por Golden** ahora cabe en el tope global de USD 3; el gasto efectivo de R4 queda limitado al saldo real de USD 2,748924720 y al sublímite de embeddings. R4 sigue pendiente de confirmación explícita para ejecutar.
 
 ## 2. Acciones comerciales cuando falla la respuesta posterior
 
@@ -109,7 +109,7 @@ Deuda residual que conviene registrar sin bloquear R4 en español: el detector d
 
 1. **Confirmar y versionar la preparación local de R4** (pruebas offline + typecheck; commit por propósito).
 2. **Revisar la propuesta diagnóstica** y decidir si se autoriza como lote separado; no modificar las paradas de aceptación sin aprobación.
-3. **Decidir presupuesto:** autorización específica para R4 y, si se mantiene la referencia de USD 3, decisión expresa sobre el límite global de USD 2 (saldo real USD 1,748924720). Sin autorización no se abre el proveedor.
+3. **Presupuesto decidido:** tope global de A09 fijado en **USD 3**; saldo efectivo para R4 **USD 2,748924720**. Sin confirmación explícita de ejecución no se abre el proveedor.
 4. **Ejecutar R4 de aceptación** solo con lote/registro/bloqueo nuevos; empezar desde el primer turno; documentar cobertura, fallos, notas humanas, costes y conciliación.
 5. **Evaluar resultados antes de Golden 09**; si R4 vuelve a parar en un fallo localizado, usar el diagnóstico separado solo si se autoriza y nunca como aceptación.
 6. **Mantener Pendiente la Puerta A** hasta completar cobertura, revisión humana y condiciones de cierre; no desplegar ni usar datos reales.
