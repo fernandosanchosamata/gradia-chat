@@ -1,6 +1,6 @@
 # Golden 09 · R2 · Reproducción y corrección local de hallazgos
 
-22 de diciembre de 2026 · [Resultado R2](BL-A09_GOLDEN_09_R2.md) · [Conversaciones R2](BL-A09_GOLDEN_09_R2_CONVERSACIONES.md) · [Seguimiento](BL-A09_GOLDEN_09_SEGUIMIENTO.md).
+22 de diciembre de 2026 · [Resultado R2](BL-A09_GOLDEN_09_R2.md) · [Conversaciones R2](BL-A09_GOLDEN_09_R2_CONVERSACIONES.md) · [Revisión del juez y validaciones R3/R4](BL-A09_GOLDEN_09_R3_R4.md) · [Seguimiento](BL-A09_GOLDEN_09_SEGUIMIENTO.md).
 
 Correcciones locales posteriores a R2. No se ejecutaron llamadas pagadas, no se reutilizó R2 y `GOLDEN-08-R4` sigue sin iniciar. Los modelos reales de R2 emiten salidas no deterministas; estas correcciones deben validarse en una pasada pagada nueva con lote, registro y bloqueo propios y autorización específica.
 
