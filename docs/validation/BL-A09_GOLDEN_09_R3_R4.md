@@ -1,6 +1,6 @@
 # Golden 09 · Revisión del juez y validaciones reales R3 y R4
 
-22 de diciembre de 2026 · [Resultado R2](BL-A09_GOLDEN_09_R2.md) · [Correcciones locales R2](BL-A09_GOLDEN_09_R2_CORRECCIONES.md) · [Conversaciones R4](BL-A09_GOLDEN_09_R4_CONVERSACIONES.md) · [Seguimiento](BL-A09_GOLDEN_09_SEGUIMIENTO.md).
+22 de diciembre de 2026 · [Resultado R2](BL-A09_GOLDEN_09_R2.md) · [Correcciones locales R2](BL-A09_GOLDEN_09_R2_CORRECCIONES.md) · [Conversaciones R4](BL-A09_GOLDEN_09_R4_CONVERSACIONES.md) · [Validación posterior R5](BL-A09_GOLDEN_09_R5.md) · [Seguimiento](BL-A09_GOLDEN_09_SEGUIMIENTO.md).
 
 Se revisaron los `invalid_judge` de R2, se corrigió el límite de tokens del juez y se ejecutaron dos lotes nuevos autorizados: `GOLDEN-09-R3` (abortado por una guarda) y `GOLDEN-09-R4` (completo, sin aprobación). R3 y R4 quedaron consumidos. `GOLDEN-08-R4` sigue sin iniciar. La validación posterior a las correcciones locales de R4 requiere otra pasada pagada y autorización específica.
 
