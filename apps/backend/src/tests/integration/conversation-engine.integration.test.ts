@@ -1105,6 +1105,79 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     return {tenant,fixture};
   }
 
+  it('L04 · otro negocio permite solo el rótulo público completo sin calificadores ni conflictos',async()=>{
+    const tenant = await createSyntheticTenant('Taller de fotografía','Responde en español.');
+    await seedHorizonte13Catalog(adminPool,tenant,[{
+      key:'foto',kind:'service',name:'Fotografía: curso básico',description:'Taller práctico.',
+      active:true,visibility:'public',priceAmount:'170',currency:'PEN',commercialConditions:'Precio fijo.',
+    }]);
+    for (const [text,query,select] of [
+      ['Elijo el curso de fotografía.','curso de fotografía',false],
+      ['Elijo el curso básico de fotografía avanzado.','curso básico de fotografía',false],
+      ['No elijo el curso básico de fotografía.','curso básico de fotografía',false],
+      ['Elijo el curso básico de fotografía.','curso básico de fotografía',true],
+    ] as const) {
+      const semanticModel = new MastraLanguageModelV2Mock({provider:'gradia-test',modelId:'photo-s',
+        doGenerate:async()=>mockTextResult(JSON.stringify({intents:['selection'],catalogQuery:query}))});
+      let called=false;
+      const commercialModel = new MastraLanguageModelV2Mock({provider:'gradia-test',modelId:'photo-c',
+        doGenerate:async()=>{
+          if (called) return mockTextResult('Elegiste Fotografía: curso básico.');
+          called=true;
+          return mockToolCallResult('photo','setCommercialSelection',{});
+        }});
+      const env=createTestRuntime(config,{semanticModel,commercialModel});
+      try {
+        const turn=await ingestAndProcess(env,tenant,text,randomUUID());
+        expect(turn.result.kind).toBe('response_ready');
+        expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toHaveLength(select?1:0);
+      } finally {await env.vectorStore.disconnect();await env.db.close();}
+    }
+  });
+
+  it('L04 · precio y corrección con nombre público invertido tras reinicio',async()=>{
+    const {tenant} = await setup08('A');
+    const contact = randomUUID();
+    const regular = 'Consulta o sesión regular';
+    const therapy = 'Terapia: primer paquete';
+    const inputs = [ 'Elijo '+regular+'.', '¿Cuánto cuesta el primer paquete de terapia?',
+      'Cambio al primer paquete de terapia, lo elijo.' ];
+    const steps = [
+      {intents:['selection'],catalogQuery:regular},
+      {intents:['price'],catalogQuery:'paquete de terapia',
+        references:[{mention:'primer paquete de terapia',resolution:'unknown',offerRef:null}]},
+      {intents:['correction','selection'],catalogQuery:'primer paquete de terapia'},
+    ];
+    const search = async(query:string)=>(await runtime.catalog.searchCatalog(tenant,{query})).items;
+    expect((await search('paquete de terapia')).map(o=>o.name)).toEqual([therapy]);
+    expect(await search('primer paquete de terapia')).toEqual([]);
+    for (const [i,text] of inputs.entries()) {
+      let called = false;
+      const semanticModel = new MastraLanguageModelV2Mock({provider:'gradia-test',modelId:'l04-s',
+        doGenerate:async()=>mockTextResult(JSON.stringify(steps[i]))});
+      const commercialModel = new MastraLanguageModelV2Mock({provider:'gradia-test',modelId:'l04-c',
+        doGenerate:async()=>{
+          if (i!==1 && !called) {
+            called=true;
+            return mockToolCallResult('choice-'+i,'setCommercialSelection',{});
+          }
+          return mockTextResult(i===1 ? therapy+' cuesta S/ 600.' : 'Elegiste '+(i===0?regular:therapy)+'.');
+        }});
+      const env=createTestRuntime(config,{semanticModel,commercialModel});
+      try {
+        const turn=await ingestAndProcess(env,tenant,text,contact);
+        if (turn.result.kind!=='response_ready') throw Error(JSON.stringify(turn.result));
+        const answer=await getMessageBody(turn.result.messageId);
+        expect(answer).toContain(i===1?'600':i===0?regular:therapy);
+        const state=await env.commercialControl.getState(tenant,turn.conversationId);
+        const item=(await search(i===2?therapy:regular))[0]!;
+        expect(state?.selectedVariantId).toBe(decodeCatalogOfferRef(item.offers.find(o=>o.isDefault)!.offerRef)?.id);
+        expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toHaveLength(i===1?0:1);
+        await markAccepted(turn.result.messageId);
+      } finally {await env.vectorStore.disconnect(); await env.db.close();}
+    }
+  });
+
   it.each(['GC45','GC45P'])('%s · elección privada, preferencia, corrección y recuperación tras reinicio',async gc=>{
     const {tenant} = await setup08('A');
     const contact = randomUUID();

@@ -110,6 +110,27 @@ function presentationOffers(item: CatalogItemSummary): CatalogOffer[] {
   return [preferred];
 }
 
+// A public "family: option" may be spoken as "option de family". Never
+// authorize a permutation of arbitrary words or infer a missing qualifier.
+function publicInversion(item: CatalogItemSummary, query:string, message:string, references:AcceptedReference[]) {
+  const offers = presentationOffers(item);
+  if (offers.length!==1) return;
+  const offer = offers[0]!;
+  const parts = normalizeForMatch(offer.name).split(':').map(p=>p.trim());
+  if (parts.length!==2 || !parts.every(p=>p && /^[\p{L}\p{N} -]+$/u.test(p))) return;
+  const phrase = parts[1]+' de '+parts[0];
+  if (!(' '+phrase).endsWith(' '+normalizeForMatch(query))) return;
+  const index = message.indexOf(phrase);
+  if (index<0 || index!==message.lastIndexOf(phrase) ||
+      /[\p{L}\p{N}-]$/u.test(message.slice(0,index)) ||
+      !/^\s*(?:[.,?!;]|$)/.test(message.slice(index+phrase.length))) return;
+  if (!references.every(r=>{
+    const mention = normalizeForMatch(r.mention).replace(/^(?:el|la) /,'');
+    return mention===phrase || mention===normalizeForMatch(query);
+  })) return;
+  return {phrase,offer};
+}
+
 function selectionQuestion(item: CatalogItemSummary | undefined, english: boolean) {
   const fallback = {
     text: english ? 'Which option would you like to choose?' : '¿Qué opción quieres elegir?',
@@ -603,6 +624,7 @@ export function createConversationEngine(
 
       const offersForTurn = new Map<string, CatalogOffer>();
       let singleCatalogItem: CatalogItemSummary | undefined;
+      let selectionText = context.inboundText;
       const clarifySelection = () => {
         const question = selectionQuestion(singleCatalogItem, english);
         return guardAndSave(question.text, makeGuardContext({ offers: [...offersForTurn.values()] }), question.refs);
@@ -624,7 +646,29 @@ export function createConversationEngine(
           const pair = !query && accepted.intents.every(i => i === 'information' || i === 'price' || i === 'orientation')
             ? comparisonQueries(context.inboundText, previousQuestion) : [];
           for (const term of pair.length ? pair : [query]) {
-            const { items } = await catalogService.searchCatalog(tenantId, { query: term, limit: pair.length ? 2 : 5 });
+            let { items } = await catalogService.searchCatalog(tenantId, { query: term, limit: pair.length ? 2 : 5 });
+            if (!constraint && !pair.length && !hidden(context.inboundText) && !accepted.ambiguities.length &&
+                !/\b(?:no|ni|excepto|descarto)\b/.test(normalizedMessage) &&
+                accepted.intents.some(i=>i==='price'||i==='selection') &&
+                accepted.intents.every(i=>['price','information','selection','correction'].includes(i)) &&
+                term.split(/ de /i).length===2 && accepted.references.length<=1 &&
+                rawSemantic.references.every(r=>r.resolution==='unknown' && r.offerRef===null)) {
+              // Retry only the exact canonical spelling and verify it against
+              // the full literal phrase from the customer before using any hit.
+              const [option,family] = term.split(/ de /i);
+              const canonical = family+': '+option;
+              const matches = items.length || !option || !family ? items :
+                (await catalogService.searchCatalog(tenantId,{query:canonical,limit:2})).items;
+              if (matches.length===1) {
+                const inversion = publicInversion(matches[0]!,term,normalizedMessage,accepted.references);
+                if (inversion) {
+                  items = matches;
+                  selectionText = normalizedMessage.replace(inversion.phrase,()=>inversion.offer.name);
+                  accepted.catalogQuery = inversion.offer.name;
+                  accepted.references = [];
+                }
+              }
+            }
             if (constraint) {
               const preferred = items.length===1 && items[0]!.offers.find(o=>o.isDefault);
               if (!preferred || normalizeForMatch(preferred.name)!==normalizeForMatch(constraint.label) ||
@@ -746,7 +790,6 @@ export function createConversationEngine(
       }
       if (exactMatch) accepted.references = [];
       if (familyComparison) accepted.references = accepted.references.filter(r => r !== familyReference);
-
       const knowledgeHits: Array<{ documentId: string; revision: string; title: string; content: string; score: number }> = [];
       let knowledgeStatus: CommercialModelContext['knowledgeStatus'] = policySnapshot.capabilities
         .queryKnowledge
@@ -798,7 +841,7 @@ export function createConversationEngine(
           declaredChoice(context.inboundText,offers.map(o=>o.name))) {
         accepted.intents = [...accepted.intents.filter(i=>i==='preference'), 'selection'];
       }
-      const acceptedSelectionOfferRef = deriveAcceptedSelectionOfferRef(accepted, offers, context.inboundText);
+      const acceptedSelectionOfferRef = deriveAcceptedSelectionOfferRef(accepted, offers, selectionText);
       if (accepted.intents.includes('selection') && !acceptedSelectionOfferRef) {
         return clarifySelection();
       }
