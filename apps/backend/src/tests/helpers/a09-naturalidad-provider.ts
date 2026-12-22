@@ -22,6 +22,7 @@ const batches = {
   'GOLDEN-08-R4': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09-TAIL': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09-R2': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
+  'GOLDEN-09-R3': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09': { cap: 3, prior: 0.251075280, embeddings: 0.002286060, prompt: 'a09.v18' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
@@ -34,9 +35,10 @@ const ledger = join(tmpdir(), 'gradia-a09-' + BATCH.toLowerCase() + '.jsonl');
 const { cap: BATCH_CAP, prompt } = batches[BATCH];
 const TOTAL_CAP = 3;
 const EMBEDDING_CAP = 0.10;
-// Reserva conservadora por llamada (32 KB y 1500 tokens máximos) y por embedding.
+// Reserva conservadora por llamada (32 KB, hasta 4096 tokens en el juez) y por embedding.
 const CALL_RESERVE = golden08 ? 0.008 : 0.004;
 const EMBED_RESERVE = 0.001;
+export const MAX_TOKENS = { chat: 1500, judge: 4096 } as const;
 
 export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(row) + '\n');
 
@@ -52,7 +54,7 @@ export function openBatch(round: number) {
   // advance this sequence. A failed test can still have fully verified costs.
   let PRIOR_A09:number = batches[BATCH].prior;
   let PRIOR_EMBEDDINGS:number = batches[BATCH].embeddings;
-  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-08-R4'];
+  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-09-R3','GOLDEN-08-R4'];
   for (const prior of sequence.slice(0,Math.max(0,sequence.indexOf(BATCH)))) {
     const path = join(tmpdir(),'gradia-a09-'+prior.toLowerCase()+'.jsonl');
     if (!existsSync(path)) throw Error('reconcile_prior');
@@ -100,7 +102,8 @@ export function openBatch(round: number) {
     const stage = grading ? 'judge' : context?.accepted ? 'commercial' : 'semantic';
     countAttempt(stage,stage==='commercial'?2:1);
     const payload = JSON.stringify({
-      ...body, model: grading ? judge : model.modelId, max_tokens: 1500,
+      ...body, model: grading ? judge : model.modelId,
+      max_tokens: grading ? MAX_TOKENS.judge : MAX_TOKENS.chat,
       provider: { max_price: { prompt: 0.2, completion: 0.5 }, allow_fallbacks: false },
       ...(body.stream ? { stream_options: { include_usage: true } } : {}),
     });

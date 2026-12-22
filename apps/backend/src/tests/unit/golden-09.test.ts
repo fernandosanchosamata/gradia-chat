@@ -31,6 +31,18 @@ describe('Golden 09 offline',()=>{
       expect(()=>openBatch(1)).toThrow(approval==='GOLDEN-09'?'missing_key':'approval_or_version');
     } finally { vi.unstubAllEnvs(); vi.resetModules(); }
   });
+  it('R3 exige aprobación propia y amplía el límite de tokens del juez',async()=>{
+    vi.resetModules();
+    vi.stubEnv('A09_PAID','GOLDEN-09-R3');
+    vi.stubEnv('npm_command','exec');
+    vi.stubEnv('A09_APPROVED_BATCH','GOLDEN-09-R2');
+    vi.stubEnv('OPENROUTER_API_KEY',undefined);
+    try {
+      const {openBatch,MAX_TOKENS} = await import('../helpers/a09-naturalidad-provider.js');
+      expect(MAX_TOKENS).toEqual({chat:1500,judge:4096});
+      expect(()=>openBatch(1)).toThrow('approval_or_version');
+    } finally { vi.unstubAllEnvs(); vi.resetModules(); }
+  });
   it('valida moneda, precio mínimo y contraoferta',()=>{
     const quote = (i:number,answer:string)=>check09(plan('L03'),i,{...empty,answer});
     expect(quote(6,'S/ 490')).toContain('early_minimum');
