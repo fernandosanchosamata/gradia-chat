@@ -35,6 +35,38 @@ export interface LlmConfig {
   semanticModel: string | null;
   commercialModel: string | null;
   embeddingApiKey: string | null;
+  semanticMaxTokens: number;
+  commercialMaxTokens: number;
+  providerMaxPricePrompt: number | null;
+  providerMaxPriceCompletion: number | null;
+  allowFallbacks: boolean;
+  budgetMaxUsd: number | null;
+  chatReserveUsd: number;
+  embeddingReserveUsd: number;
+}
+
+function parsePositiveNumber(name: string, value: string | undefined, fallback: number): number {
+  if (value === undefined || value.trim() === '') return fallback;
+  if (!/^[0-9]+(?:\.[0-9]+)?$/.test(value.trim())) {
+    throw new ConfigError(`${name} debe ser un número positivo`);
+  }
+  const parsed = Number(value.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new ConfigError(`${name} debe ser un número positivo`);
+  }
+  return parsed;
+}
+
+function parseOptionalNumber(name: string, value: string | undefined): number | null {
+  if (value === undefined || value.trim() === '') return null;
+  if (!/^[0-9]+(?:\.[0-9]+)?$/.test(value.trim())) {
+    throw new ConfigError(`${name} debe ser un número positivo`);
+  }
+  const parsed = Number(value.trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new ConfigError(`${name} debe ser un número positivo`);
+  }
+  return parsed;
 }
 
 export interface AppConfig {
@@ -300,6 +332,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     semanticModel: env.LLM_SEMANTIC_MODEL?.trim() || null,
     commercialModel: env.LLM_COMMERCIAL_MODEL?.trim() || null,
     embeddingApiKey: env.OPENROUTER_API_KEY?.trim() || llmApiKey,
+    semanticMaxTokens: parsePositiveNumber('LLM_SEMANTIC_MAX_TOKENS', env.LLM_SEMANTIC_MAX_TOKENS, 4096),
+    commercialMaxTokens: parsePositiveNumber('LLM_COMMERCIAL_MAX_TOKENS', env.LLM_COMMERCIAL_MAX_TOKENS, 1500),
+    providerMaxPricePrompt: parseOptionalNumber('LLM_PROVIDER_MAX_PRICE_PROMPT', env.LLM_PROVIDER_MAX_PRICE_PROMPT ?? '0.2'),
+    providerMaxPriceCompletion: parseOptionalNumber('LLM_PROVIDER_MAX_PRICE_COMPLETION', env.LLM_PROVIDER_MAX_PRICE_COMPLETION ?? '0.5'),
+    allowFallbacks: env.LLM_ALLOW_FALLBACKS?.trim() === 'true',
+    budgetMaxUsd: parseOptionalNumber('LLM_BUDGET_MAX_USD', env.LLM_BUDGET_MAX_USD),
+    chatReserveUsd: parsePositiveNumber('LLM_CHAT_RESERVE_USD', env.LLM_CHAT_RESERVE_USD, 0.01),
+    embeddingReserveUsd: parsePositiveNumber('LLM_EMBEDDING_RESERVE_USD', env.LLM_EMBEDDING_RESERVE_USD, 0.001),
   };
   const channel = {
     mode: parseChannelMode(env),

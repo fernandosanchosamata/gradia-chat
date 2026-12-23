@@ -13,8 +13,8 @@ const response = z.object({
 
 export function createOpenRouterEmbeddings(options: {
   apiKey: string;
-  reserve: () => void;
-  record: (usage: { prompt_tokens: number; cost: number }) => void;
+  reserve: () => void | Promise<void>;
+  record: (usage: { prompt_tokens: number; cost: number }) => void | Promise<void>;
 }): EmbeddingProvider {
   if (!options.apiKey.trim()) throw Error('missing_embedding_key');
   async function embedBatch(input: readonly string[]) {
@@ -22,7 +22,7 @@ export function createOpenRouterEmbeddings(options: {
     if (input.some(x => !x.trim()) || Buffer.byteLength(JSON.stringify(input)) > 7000) {
       throw Error('embedding_input_invalid');
     }
-    options.reserve();
+    await options.reserve();
     const result = await fetch('https://openrouter.ai/api/v1/embeddings', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
       headers: { Authorization: 'Bearer ' + options.apiKey, 'Content-Type': 'application/json' },
@@ -33,7 +33,7 @@ export function createOpenRouterEmbeddings(options: {
     const parsed = response.safeParse(await result.json());
     if (!parsed.success) throw Error('embedding_response_invalid');
     const { data, usage } = parsed.data;
-    options.record(usage);
+    await options.record(usage);
     data.sort((a,b) => a.index - b.index);
     if (data.length !== input.length || data.some((row,i) => row.index !== i || !row.embedding.some(v => v !== 0))) {
       throw Error('embedding_vector_invalid');

@@ -9,6 +9,7 @@ import { Agent } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import type { Memory } from '@mastra/memory';
 import type { TurnTraceData, TurnTraceStore } from '../tracing/turn-trace-repository.js';
+import type { ChatBudget } from '../tracing/llm-budget.js';
 import { AppError } from '../../infrastructure/errors.js';
 import { isUuid } from '../../infrastructure/postgres/database.js';
 import type { PostgresDatabase } from '../../infrastructure/postgres/database.js';
@@ -81,6 +82,17 @@ export interface ConversationEngineDependencies {
   commercialModel: MastraModelConfig;
   traceStore?: TurnTraceStore;
   modelInfo?: { semanticModel: string; commercialModel: string };
+  llmBudget?: ChatBudget;
+  llmOptions?: {
+    semantic?: {
+      modelSettings?: { maxOutputTokens: number };
+      providerOptions?: Record<string, unknown>;
+    };
+    commercial?: {
+      modelSettings?: { maxOutputTokens: number };
+      providerOptions?: Record<string, unknown>;
+    };
+  };
   logger?: Logger;
 }
 
@@ -327,6 +339,8 @@ export function createConversationEngine(
     commercialModel,
     traceStore,
     modelInfo,
+    llmBudget,
+    llmOptions,
     logger,
   } = deps;
 
@@ -714,19 +728,26 @@ export function createConversationEngine(
 
       const semanticStarted = Date.now();
       let rawSemantic: RawSemanticTurn;
+      if (llmBudget && !await llmBudget.reserveChat('semantic')) {
+        return failTurn(tenantId, context, 'llm_budget_exhausted', false);
+      }
       try {
         abortSignal?.throwIfAborted();
         const semanticResult = await semanticAgent.generate(
           buildSemanticMessages(semanticContext, context.inboundText),
           {
             ...(abortSignal && { abortSignal }),
+            ...(llmOptions?.semantic?.modelSettings
+              ? { modelSettings: llmOptions.semantic.modelSettings } : {}),
+            ...(llmOptions?.semantic?.providerOptions
+              ? { providerOptions: llmOptions.semantic.providerOptions } : {}),
             structuredOutput: {
               schema: semanticTurnSchema,
               errorStrategy: 'strict',
               jsonPromptInjection: 'inline',
             },
             maxSteps: 1,
-          },
+          } as any,
         );
         abortSignal?.throwIfAborted();
         const usage = semanticResult.totalUsage ?? semanticResult.usage;
@@ -1351,12 +1372,19 @@ export function createConversationEngine(
 
       let initialResult: any = null;
       const initialStarted = Date.now();
+      if (llmBudget && !await llmBudget.reserveChat('commercial')) {
+        return failTurn(tenantId, context, 'llm_budget_exhausted', false);
+      }
       try {
         abortSignal?.throwIfAborted();
         initialResult = await commercialAgent.generate(
           buildCommercialMessages(commercialContext, visibleHistory, context.inboundText),
           {
             ...(abortSignal && { abortSignal }),
+            ...(llmOptions?.commercial?.modelSettings
+              ? { modelSettings: llmOptions.commercial.modelSettings } : {}),
+            ...(llmOptions?.commercial?.providerOptions
+              ? { providerOptions: llmOptions.commercial.providerOptions } : {}),
             memory: {
               thread: context.threadId,
               resource: context.resourceId,
@@ -1368,10 +1396,10 @@ export function createConversationEngine(
               jsonPromptInjection: 'inline',
             },
             maxSteps: 2,
-            prepareStep: ({ stepNumber }) => needsSelectionTool && stepNumber === 0
+            prepareStep: ({ stepNumber }: { stepNumber: number }) => needsSelectionTool && stepNumber === 0
               ? { activeTools: ['setCommercialSelection'], toolChoice: 'required' }
               : { activeTools: [], toolChoice: 'none' },
-          },
+          } as any,
         );
         abortSignal?.throwIfAborted();
         logGeneration('initial', 'ok', initialResult, Date.now() - initialStarted);
@@ -1552,6 +1580,9 @@ export function createConversationEngine(
           return skipTurn(tenantId, context, claim.reasonCode);
         }
         if (claim.kind === 'claimed') {
+          if (llmBudget && !await llmBudget.reserveChat('commercial')) {
+            return failTurn(tenantId, context, 'llm_budget_exhausted', false);
+          }
           const recoveryStarted = Date.now();
           try {
             abortSignal?.throwIfAborted();
@@ -1563,6 +1594,10 @@ export function createConversationEngine(
               ),
               {
                 ...(abortSignal && { abortSignal }),
+                ...(llmOptions?.commercial?.modelSettings
+                  ? { modelSettings: llmOptions.commercial.modelSettings } : {}),
+                ...(llmOptions?.commercial?.providerOptions
+                  ? { providerOptions: llmOptions.commercial.providerOptions } : {}),
                 memory: {
                   thread: context.threadId,
                   resource: context.resourceId,
@@ -1576,7 +1611,7 @@ export function createConversationEngine(
                 activeTools: [],
                 toolChoice: 'none',
                 maxSteps: 1,
-              },
+              } as any,
             );
             abortSignal?.throwIfAborted();
             logGeneration('reformulation', 'ok', recoveryResult, Date.now() - recoveryStarted);

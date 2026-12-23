@@ -78,11 +78,105 @@ describe('S0 · configuración de canal real, credenciales y modelos', () => {
     });
     expect(real.models.commercialModel).toMatchObject({ modelId: 'openai/commercial' });
     expect(real.info.semanticModel).toBe('openrouter/openai/semantic');
+    expect(real.models.llmOptions).toEqual({
+      semantic: {
+        modelSettings: { maxOutputTokens: 4096 },
+        providerOptions: {
+          openrouter: {
+            provider: { max_price: { prompt: 0.2, completion: 0.5 }, allow_fallbacks: false },
+          },
+        },
+      },
+      commercial: {
+        modelSettings: { maxOutputTokens: 1500 },
+        providerOptions: {
+          openrouter: {
+            provider: { max_price: { prompt: 0.2, completion: 0.5 }, allow_fallbacks: false },
+          },
+        },
+      },
+    });
 
     expect(() => createRealModels(loadConfig(baseEnv))).toThrow(/llm_api_key_missing/);
     expect(() =>
       createRealModels(loadConfig({ ...baseEnv, LLM_API_KEY: 'sk-test' })),
     ).toThrow(/llm_models_missing/);
+  });
+
+  it('aplica hooks de presupuesto a embeddings y expone el limite al motor', async () => {
+    const config = loadConfig({
+      ...baseEnv,
+      LLM_API_KEY: 'sk-test',
+      LLM_SEMANTIC_MODEL: 'openai/semantic',
+      LLM_COMMERCIAL_MODEL: 'openai/commercial',
+      LLM_BUDGET_MAX_USD: '1',
+      LLM_SEMANTIC_MAX_TOKENS: '2048',
+      LLM_COMMERCIAL_MAX_TOKENS: '900',
+      LLM_ALLOW_FALLBACKS: 'true',
+    });
+    expect(config.llm.budgetMaxUsd).toBe(1);
+    let reserved = 0;
+    let settled: number[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      data: [{ index: 0, embedding: Array.from({ length: 1536 }, () => 0.001) }],
+      usage: { prompt_tokens: 3, cost: 0.00001 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      const budget = {
+        reserveChat: async () => true,
+        reserveEmbedding: async () => { reserved += 1; return true; },
+        settleEmbedding: async (cost: number) => { settled.push(cost); },
+      };
+      const real = createRealModels(config, budget);
+      expect(real.models.llmBudget).toBe(budget);
+      expect(real.models.llmOptions?.semantic?.modelSettings).toEqual({ maxOutputTokens: 2048 });
+      expect(real.models.llmOptions?.commercial?.modelSettings).toEqual({ maxOutputTokens: 900 });
+      expect(
+        (real.models.llmOptions?.semantic?.providerOptions?.openrouter as {
+          provider: { allow_fallbacks: boolean };
+        }).provider.allow_fallbacks,
+      ).toBe(true);
+      await real.models.embeddingProvider.embed('consulta');
+      expect(reserved).toBe(1);
+      expect(settled).toEqual([0.00001]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('corta reservas del guard de presupuesto cuando se supera el tope', async () => {
+    const calls: unknown[][] = [];
+    const fakeDb = {
+      pool: {
+        query: async (sql: string, params: unknown[]) => {
+          calls.push(params);
+          if (sql.includes('insert into app.llm_budget_usage')) {
+            const [, reserve, limit] = params as [string, number, number];
+            return { rowCount: reserve <= limit ? 1 : 0, rows: [] };
+          }
+          return { rowCount: 1, rows: [] };
+        },
+      },
+    } as unknown as PostgresDatabase;
+    const { createLlmBudgetService } = await import('../../modules/tracing/llm-budget.js');
+    const budget = createLlmBudgetService(fakeDb, {
+      budgetKey: 'test',
+      maxUsd: 1,
+      chatReserveUsd: 0.01,
+      embeddingReserveUsd: 0.001,
+    });
+    expect(await budget.reserveChat('semantic')).toBe(true);
+    await budget.settleEmbedding(0.00001);
+    expect(calls[0]).toEqual(['test', 0.01, 1]);
+    expect(calls[1]).toEqual(['test', 0.001, 0.00001]);
+    const tight = createLlmBudgetService(fakeDb, {
+      budgetKey: 'test',
+      maxUsd: 0.005,
+      chatReserveUsd: 0.01,
+      embeddingReserveUsd: 0.001,
+    });
+    expect(await tight.reserveChat('commercial')).toBe(false);
   });
 
   it('ignora en el webhook a un contacto fuera de la allowlist antes de persistir', async () => {

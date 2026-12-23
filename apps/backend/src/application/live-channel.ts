@@ -3,6 +3,7 @@ import type { AppConfig } from '../config/config.js';
 import { createGoogleChannelTransport } from '../infrastructure/google-channel-transport.js';
 import type { Logger } from '../infrastructure/observability/logger.js';
 import { PostgresDatabase } from '../infrastructure/postgres/database.js';
+import { createLlmBudgetService } from '../modules/tracing/llm-budget.js';
 import type { ChannelTask } from './channel-tasks.js';
 import { createChannelExecutor, type ChannelModels } from './channel-worker.js';
 import { createRealModels } from './model-factory.js';
@@ -19,6 +20,7 @@ export interface LiveChannelOptions {
   models: ChannelModels;
   fetchImpl?: typeof fetch;
   secretResolver?: SecretResolver;
+  db?: PostgresDatabase;
 }
 
 function destinationFor(tenantId: string, accountId: string, contactKey: string): string {
@@ -42,7 +44,7 @@ export function createLiveChannelTasks(
 ) {
   const allowlist = config.channel.allowlist;
   if (!allowlist.length || allowlist.length > 200) throw new Error('invalid_channel_allowlist');
-  const resolverDb = new PostgresDatabase({ ...config.database, poolMax: 1 });
+  const resolverDb = options.db ?? new PostgresDatabase({ ...config.database, poolMax: 1 });
   const secretResolver = options.secretResolver ?? createEnvSecretResolver();
   const executor = createChannelExecutor(config, options.models, logger);
   const destinations = new Map<string, (typeof allowlist)[number]>();
@@ -160,19 +162,28 @@ export function createLiveChannel(config: AppConfig, logger: Logger) {
       !channelTransport.executeSubject || !channelTransport.sweepSubject) {
     throw new Error('live_channel_transport_not_configured');
   }
+  if (llm.budgetMaxUsd === null) throw new Error('live_budget_not_configured');
   const transport = createGoogleChannelTransport({
     queue: channelTransport.queue,
     origin: channelTransport.origin,
     deliveryEmail: channelTransport.deliveryEmail,
     subjects: { execute: channelTransport.executeSubject, sweep: channelTransport.sweepSubject },
   });
-  const { models } = createRealModels(config);
+  const db = new PostgresDatabase({ ...config.database, poolMax: 1 });
+  const budget = createLlmBudgetService(db, {
+    budgetKey: 'staging-s0',
+    maxUsd: llm.budgetMaxUsd,
+    chatReserveUsd: llm.chatReserveUsd,
+    embeddingReserveUsd: llm.embeddingReserveUsd,
+  });
+  const { models } = createRealModels(config, budget);
   logger.info('channel.live_configured', {
     semanticModel: `${llm.providerId}/${llm.semanticModel}`,
     commercialModel: `${llm.providerId}/${llm.commercialModel}`,
     allowedContacts: String(config.channel.allowlist.length),
+    budgetMaxUsd: String(llm.budgetMaxUsd),
   });
-  return createLiveChannelTasks(config, { transport, models }, logger);
+  return createLiveChannelTasks(config, { transport, models, db }, logger);
 }
 
 export const liveChannelDestinationFor = destinationFor;

@@ -19,6 +19,8 @@ export type ChannelModels = Pick<ConversationEngineDependencies, 'semanticModel'
     semanticModel: string;
     commercialModel: string;
   };
+  llmBudget?: ConversationEngineDependencies['llmBudget'];
+  llmOptions?: ConversationEngineDependencies['llmOptions'];
 };
 
 // One durable step per invocation. The transport that wakes this worker is
@@ -39,6 +41,8 @@ export function createChannelExecutor(config: AppConfig, models: ChannelModels, 
     knowledgeService: createKnowledgeService({ db, vectorStore, embeddingProvider: models.embeddingProvider }),
     traceStore: createTurnTraceStore(db),
     ...(models.modelInfo ? { modelInfo: models.modelInfo } : {}),
+    ...(models.llmBudget ? { llmBudget: models.llmBudget } : {}),
+    ...(models.llmOptions ? { llmOptions: models.llmOptions } : {}),
     ...(logger ? { logger } : {}),
   });
   return {
