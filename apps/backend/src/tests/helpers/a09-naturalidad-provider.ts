@@ -215,6 +215,7 @@ export function openBatch(round: number) {
       tools: (chunks.map(c => c.choices?.[0]?.message).filter(Boolean) as { tool_calls?: { function?: { name?: string } }[] }[])
         .flatMap(p => p.tool_calls ?? []).map(t => t.function?.name).filter(Boolean),
       offers: context?.offers?.map(o => o.name), docs: context?.knowledgeHits?.map(h => h.title),
+      docScores: context?.knowledgeHits?.map(h => ({ title: h.title, score: h.score })),
       intents: context?.accepted?.intents, answer: stage === 'semantic' ? undefined : answer,
     });
     stopped = false;

@@ -142,6 +142,7 @@ export async function searchCatalogRepository(
   client: pg.PoolClient,
   tenantId: string,
   query: CatalogSearchQuery,
+  language: 'spanish' | 'english' = 'spanish',
 ): Promise<CatalogItemSummary[]> {
   const itemsResult = await client.query<CatalogItemRow>(
     `select i.id, i.kind, i.name, i.description, i.currency,
@@ -154,6 +155,8 @@ export async function searchCatalogRepository(
         and (
           $3::text = ''
           or position(lower($3::text) in lower(i.name || ' ' || i.description || ' ' || i.commercial_conditions)) > 0
+          or to_tsvector($4::regconfig, coalesce(i.name, '') || ' ' || coalesce(i.description, '') || ' ' || coalesce(i.commercial_conditions, ''))
+             @@ plainto_tsquery($4::regconfig, $3::text)
           or exists (
             select 1
               from app.catalog_variants v
@@ -164,17 +167,23 @@ export async function searchCatalogRepository(
                  v.visibility = 'public'
                  or (v.visibility = 'internal' and v.public_label is not null and btrim(v.public_label) <> '')
                )
-               and position(
-                 lower($3::text) in lower(
-                   coalesce(nullif(btrim(v.public_label), ''), case when v.visibility = 'public' then v.name else '' end)
-                   || case when v.visibility = 'public' then ' ' || v.description else '' end
-                 )
-               ) > 0
+               and (
+                 position(
+                   lower($3::text) in lower(
+                     coalesce(nullif(btrim(v.public_label), ''), case when v.visibility = 'public' then v.name else '' end)
+                     || case when v.visibility = 'public' then ' ' || v.description else '' end
+                   )
+                 ) > 0
+                 or to_tsvector($4::regconfig,
+                     coalesce(nullif(btrim(v.public_label), ''), case when v.visibility = 'public' then v.name else '' end)
+                     || case when v.visibility = 'public' then ' ' || v.description else '' end
+                   ) @@ plainto_tsquery($4::regconfig, $3::text)
+               )
           )
         )
       order by lower(i.name), i.id
       limit 200`,
-    [tenantId, query.kind ?? null, query.query],
+    [tenantId, query.kind ?? null, query.query, language],
   );
 
   if (itemsResult.rows.length === 0) return [];

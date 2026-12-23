@@ -76,7 +76,12 @@ export function createCatalogService(db: PostgresDatabase): CatalogService {
       const query = parseCatalogSearchQuery(input);
       return db.withTenant(tenantId, async client => {
         const hidden = protectedText(await listProtectedTermsRepository(client,tenantId));
-        const rows = await searchCatalogRepository(client,tenantId,query);
+        const languageResult = await client.query<{ language: string }>(
+          `select language from app.assistants where tenant_id = $1::uuid`,
+          [tenantId],
+        );
+        const language = languageResult.rows[0]?.language === 'en' ? 'english' : 'spanish';
+        const rows = await searchCatalogRepository(client,tenantId,query,language);
         const items = rows.filter(item => !hidden(item.name)).flatMap(item => {
           const offers = item.offers.filter(o => !hidden(o.name)).map(o => publicFields(o,hidden));
           return offers.length ? [{...publicFields(item,hidden), offers}] : [];

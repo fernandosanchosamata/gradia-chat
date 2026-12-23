@@ -1,4 +1,4 @@
-import { declaredChoice, knowledgeQueries } from '../../modules/conversation-engine/engine.js';
+import { comparisonQueries, declaredChoice, knowledgeQueries } from '../../modules/conversation-engine/engine.js';
 import { describe, expect, it } from 'vitest';
 import { acceptTurnFacts } from '../../modules/conversation-engine/fact-validation.js';
 import { semanticTurnSchema } from '../../modules/conversation-engine/semantic-schema.js';
@@ -44,6 +44,14 @@ it('recupera una restricción literal omitida por el intérprete sin inferir pre
   for (const text of ['¿Solo puedo ese día?', 'Si solo puedo ese día, ¿qué hago?', 'No puedo ese día.']) {
     expect(acceptTurnFacts(raw,text,'El domingo')).toEqual([]);
   }
+});
+
+it('extrae el par de una comparación con la forma «diferencia hay entre»', () => {
+  expect(comparisonQueries('¿Qué diferencia hay entre la consulta y el paquete de terapia?', '')).toEqual([
+    'consulta',
+    'paquete de terapia',
+  ]);
+  expect(comparisonQueries('¿Cuánto cuesta la consulta?', '')).toEqual([]);
 });
 
 it('separa dos ofertas explícitas al comparar sin ampliar preguntas sobre una sola', () => {

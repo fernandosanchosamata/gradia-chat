@@ -140,10 +140,10 @@ function literalCatalogQuery(query: string, message: string): string {
 
 // A comparison can name two families outside the first catalog page. Only carry
 // the pair forward for a direct follow-up, never to authorize a selection.
-function comparisonQueries(message: string, previous: string): string[] {
+export function comparisonQueries(message: string, previous: string): string[] {
   const followUp = /\b(?:cada una|cada uno|esas opciones|ambas|ambos|each|both)\b/.test(normalizeForMatch(message));
   const source = followUp ? previous : message;
-  const pair = /\b(?:se diferencian|diferencias? entre|compara|compare|difference between)\s+([^?!.,;]{1,200}?)\s+(?:y|con|and|with|vs)\s+([^?!.,;]{1,200})(?:[?!.,;]|$)/iu.exec(source);
+  const pair = /\b(?:se diferencian|diferencias?(?:\s+hay)?\s+entre|compara|compare|difference(?:s)?(?:\s+are there)?\s+between)\s+([^?!.,;]{1,200}?)\s+(?:y|con|and|with|vs)\s+([^?!.,;]{1,200})(?:[?!.,;]|$)/iu.exec(source);
   if (!pair) return [];
   const terms = pair.slice(1).map(term => term.trim().replace(/^(?:el|la|los|las|the)\s+/i, ''));
   return terms.every(term => term.length > 1) ? terms : [];
@@ -1088,6 +1088,11 @@ export function createConversationEngine(
               }
             }
           }
+          logger?.info('knowledge.retrieval', {
+            status: knowledgeStatus,
+            hitTitles: knowledgeHits.map(hit => hit.title).join('|'),
+            hitScores: knowledgeHits.map(hit => hit.score).join(','),
+          });
         } catch {
           return failTurn(tenantId, context, 'knowledge_unavailable', true);
         }
