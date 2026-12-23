@@ -1,21 +1,18 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-23
-- **Agente / sesión:** OpenCode · BL-A09 · Implementación mínima aprobada del truncamiento semántico (A: 4096 en semántica, B: truncación recuperable, C: log opcional de `reasoningTokens`) y preparación del nuevo lote `GOLDEN-09-F1-L03`; pendiente de ejecución pagada autorizada. F1 permanece consumido y no reintentado; sin Fase 2.
+- **Agente / sesión:** OpenCode · BL-A09 · Hallazgos por componentes de `L03` R2 registrados (evidencia vs hipótesis, sin correcciones) y ejecución pagada `GOLDEN-09-F1-L04` (solo `L04`): 10/10 turnos completos, juez válido, aserción final fallida por calidad (`passed: false`). Ambos lotes `F1-L03` y `F1-L04` consumidos, no reintentados; sin Fase 2.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` sobre `f2af7a3` (evidencia F1 publicada); cambios de implementación, pruebas, configuración y documentación **sin commit**. Sin migraciones remotas ni despliegues.
+- **Rama y base:** `main` en `4fc7fef` (implementación y documentación publicadas en `origin/main`); informes/ledgers de `F1-L03` y `F1-L04`, configuración local de L04 y actualización de handoff/backlog **sin commit**. Sin migraciones remotas ni despliegues.
 
-## Estado vigente · Implementación del truncamiento y lote `GOLDEN-09-F1-L03` · 2026-12-23
+## Estado vigente · `L03` R2 análisis por componentes y ejecución `GOLDEN-09-F1-L04` · 2026-12-23
 
-- **Evidencia:** [propuesta de truncamiento](../validation/BL-A09_FASE_1_F1_PROPUESTA_TRUNCAMIENTO.md) actualizada con implementación y verificación; informe F1 en [BL-A09_FASE_1_F1_L03.md](../validation/BL-A09_FASE_1_F1_L03.md).
-- **Cambios implementados:** `a09-naturalidad-provider.ts` con `MAX_TOKENS = { semantic: 4096, commercial: 1500, judge: 4096 }` por etapa y registro opcional de `reasoningTokens`; `engine.ts` con `errorIsTruncated` → `semantic_unavailable` retryable y `semantic_invalid` conservado para JSON/esquema inválido. Sin retry nuevo ni refactorización.
-- **Proveedor de producción:** sin proveedor OpenRouter real en el repo; `ChannelModels` inyectado y `staging-channel.ts` determinista. El límite 1500 era propio de los helpers de evaluación.
-- **Lote nuevo:** `GOLDEN-09-F1-L03` en `a09-naturalidad-provider.ts`, cap USD 0,05, prompt `a09.v19`, solo `L03`; requiere conciliación lateral de F1 (sidecar) antes de abrirlo. No existe ledger/lock previo de F1-L03.
-- **Hallazgos de calidad:** `L03-2`, `L03-6` y `L03-10` pendientes de evaluación sin corregir; `PEN`/`S/` retirado como hallazgo.
-- **Validación local:** `npm.cmd test` **213/213** en 23 archivos; `npm.cmd run test:integration` **166 aprobadas y 1 omitida**; `typecheck` backend correcto. Prueba nueva de truncación recuperable y JSON inválido no recuperable.
-- **Estado/siguiente:** pendiente commit/push y ejecución pagada autorizada exclusivamente de `L03` con `GOLDEN-09-F1-L03`. No ejecutar `L04` ni Fase 2.
+- **Evidencia L03 R2:** [informe y §7 de componentes](../validation/BL-A09_FASE_1_F1_L03_R2.md) + [`ledger` crudo](../validation/BL-A09_FASE_1_F1_L03_R2_LEDGER.jsonl). Hallazgos nuevos registrados como evidencia + posible causa (sin implementar soluciones): `L03-2` `human_request` pese a recuperar consulta regular; `L03-5` `catalog: "paquetes de terapia"` con 0 ofertas frente a `L03-7` singular que recupera el paquete; `L03-6` `catalog` vacío y consulta de conocimiento comparativa; `L03-12` interpretación adecuada pero docs recuperados poco relevantes (`Intervención`, `Primera consulta`, `Pareja y familia`). Se suman a `L03-2`, `L03-6`, `L03-10` pendientes previos.
+- **Evidencia L04:** [informe L04](../validation/BL-A09_FASE_1_F1_L04.md) y [`ledger` crudo](../validation/BL-A09_FASE_1_F1_L04_LEDGER.jsonl). Ejecución `GOLDEN-09-F1-L04` (10 turnos, cap USD 0,05, `a09.v19`, `sha 4fc7fef` + configuración local): 38 llamadas/reservas, USD 0,007026575 (semántica 0,002887750, comercial 0,002981205, embeddings 0,000367020, juez 0,000790600). `L04` 10/10, `complete: true`, 0 fallos. Acumulado A09 USD 0,417994320; embeddings USD 0,006707500.
+- **Controles L04:** `check09` 10/10 sin hallazgos; `selection` en turnos 2, 5 y 8; `preference` en 3 persistida; 0 rechazos, 0 reformulaciones, 0 fallbacks; 3 shadow sin discrepancias. Juez: naturalidad 3, claridad 3, continuidad 4, pertinencia 4, estilo 3; `passed: false` por claridad. Análisis por componentes en informe §6 (observaciones; sin correcciones).
+- **Local tras wiring L04:** `npm.cmd test` 214/214; `typecheck` backend correcto. `L04` consumido con `.jsonl.lock`; no reintentar. Evidencia, configuración y handoff/backlog **sin commit**. No ejecutar `L01P`/`L08` ni Fase 2 sin autorización.
 
-## Histórico · Validación pagada reducida F1 (`L03`) · 2026-12-23
+## Histórico · Ejecución pagada `GOLDEN-09-F1-L03` (solo `L03`) · 2026-12-23
 
 - **Evidencia:** [informe F1 `L03`](../validation/BL-A09_FASE_1_F1_L03.md) y [`ledger` crudo](../validation/BL-A09_FASE_1_F1_L03_LEDGER.jsonl); propuesta en [validación reducida](../validation/BL-A09_FASE_1_PROPUESTA_VALIDACION_REDUCIDA.md).
 - **Ejecución:** `GOLDEN-09-F1`, prompt `a09.v19`, `openai/gpt-6-luna`, cap USD 0,05, una sola vez; `EXIT 1` por `technical_failure`. 41 llamadas/reservas, USD 0,009085905 (semántica 0,005098575, comercial 0,003619750, embeddings 0,000367580, juez 0). 14/24 turnos intentados: `L03` 13 respuestas + fallo en turno 14; `L04` 0/10.
