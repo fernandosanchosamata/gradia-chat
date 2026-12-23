@@ -355,8 +355,8 @@ async function main() {
       }),
     });
     const existingDocs = await runtimeDb.withTenant(TENANT_ID, async (client) =>
-      (await client.query<{ id: string; title: string; content: string }>(
-        'select id, title, content from app.knowledge_documents order by title',
+      (await client.query<{ id: string; title: string; content: string; index_status: string }>(
+        'select id, title, content, index_status from app.knowledge_documents order by title',
       )).rows,
     );
     const byTitle = new Map(existingDocs.map((doc) => [doc.title, doc]));
@@ -374,6 +374,9 @@ async function main() {
           content: doc.content,
           active: true,
         });
+      } else if (existing.index_status === 'failed') {
+        await knowledge.setDocumentActive(TENANT_ID, existing.id, false);
+        await knowledge.setDocumentActive(TENANT_ID, existing.id, true);
       }
     }
     let indexed: unknown[] = [];
