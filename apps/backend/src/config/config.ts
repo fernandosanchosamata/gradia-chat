@@ -12,6 +12,31 @@ export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export type DatabaseSslConfig = false | { rejectUnauthorized: true; ca?: string };
 
+export type ChannelMode = 'disabled' | 'staging-synthetic' | 'live';
+
+export interface AllowedChannelContact {
+  tenantId: string;
+  accountId: string;
+  contactKey: string;
+}
+
+export interface LiveChannelTransportConfig {
+  queue: string | null;
+  origin: string | null;
+  deliveryEmail: string | null;
+  executeSubject: string | null;
+  sweepSubject: string | null;
+}
+
+export interface LlmConfig {
+  providerId: string;
+  baseUrl: string;
+  apiKey: string | null;
+  semanticModel: string | null;
+  commercialModel: string | null;
+  embeddingApiKey: string | null;
+}
+
 export interface AppConfig {
   nodeEnv: NodeEnvironment;
   host: string;
@@ -33,6 +58,12 @@ export interface AppConfig {
     apiKey: string | null;
     webhookSecret: string | null;
     apiBaseUrl: string;
+  };
+  llm: LlmConfig;
+  channel: {
+    mode: ChannelMode;
+    allowlist: AllowedChannelContact[];
+    transport: LiveChannelTransportConfig;
   };
   corsAllowedOrigins: string[];
 }
@@ -185,6 +216,53 @@ function parseCorsOrigins(env: NodeJS.ProcessEnv, nodeEnv: NodeEnvironment): str
   return [...new Set(normalized)];
 }
 
+function parseChannelMode(env: NodeJS.ProcessEnv): ChannelMode {
+  const raw = env.A08_CHANNEL_MODE?.trim() || 'disabled';
+  if (raw === 'disabled' || raw === 'staging-synthetic' || raw === 'live') return raw;
+  throw new ConfigError('A08_CHANNEL_MODE debe ser disabled, staging-synthetic o live');
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseAllowlist(env: NodeJS.ProcessEnv): AllowedChannelContact[] {
+  const raw = env.A08_ALLOWED_CONTACTS?.trim();
+  if (!raw) return [];
+  const entries: AllowedChannelContact[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const fields = trimmed.split('|');
+    if (fields.length !== 3) {
+      throw new ConfigError('A08_ALLOWED_CONTACTS usa entradas tenantId|accountId|contactKey');
+    }
+    const [tenantId, accountId, contactKey] = fields.map((field) => field.trim());
+    if (!tenantId || !accountId || !contactKey || !UUID_PATTERN.test(tenantId)) {
+      throw new ConfigError('A08_ALLOWED_CONTACTS contiene una entrada inválida');
+    }
+    const key = `${tenantId}|${accountId}|${contactKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ tenantId, accountId, contactKey });
+  }
+  return entries;
+}
+
+function parseOptionalHttpsUrl(name: string, raw: string | undefined): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ConfigError(`${name} no es una URL válida`);
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    throw new ConfigError(`${name} debe ser una URL https sin credenciales`);
+  }
+  return url.toString().replace(/\/$/, '');
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const nodeEnv = parseNodeEnv(env.NODE_ENV);
   const host = env.HOST?.trim() || '127.0.0.1';
@@ -214,6 +292,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (supabaseAnonKey.length < 20) throw new ConfigError('SUPABASE_ANON_KEY no parece una clave válida');
 
   const corsAllowedOrigins = parseCorsOrigins(env, nodeEnv);
+  const llmApiKey = env.LLM_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim() || null;
+  const llm: LlmConfig = {
+    providerId: env.LLM_PROVIDER_ID?.trim() || 'openrouter',
+    baseUrl: parseOptionalHttpsUrl('LLM_BASE_URL', env.LLM_BASE_URL) || 'https://openrouter.ai/api/v1',
+    apiKey: llmApiKey,
+    semanticModel: env.LLM_SEMANTIC_MODEL?.trim() || null,
+    commercialModel: env.LLM_COMMERCIAL_MODEL?.trim() || null,
+    embeddingApiKey: env.OPENROUTER_API_KEY?.trim() || llmApiKey,
+  };
+  const channel = {
+    mode: parseChannelMode(env),
+    allowlist: parseAllowlist(env),
+    transport: {
+      queue: env.CHANNEL_TASK_QUEUE?.trim() || null,
+      origin: parseOptionalHttpsUrl('CHANNEL_TASK_ORIGIN', env.CHANNEL_TASK_ORIGIN),
+      deliveryEmail: env.CHANNEL_DELIVERY_EMAIL?.trim() || null,
+      executeSubject: env.CHANNEL_EXECUTE_SUBJECT?.trim() || null,
+      sweepSubject: env.CHANNEL_SWEEP_SUBJECT?.trim() || null,
+    },
+  };
 
   return {
     nodeEnv,
@@ -237,6 +335,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       webhookSecret: env.ZERNIO_WEBHOOK_SECRET?.trim() || null,
       apiBaseUrl: parseZernioApiBaseUrl(env),
     },
+    llm,
+    channel,
     corsAllowedOrigins,
   };
 }

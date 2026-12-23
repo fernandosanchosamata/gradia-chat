@@ -15,9 +15,16 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const channelFactory = process.env.A08_CHANNEL_MODE === 'staging-synthetic'
+  const channelMode = config.channel.mode;
+  if (channelMode === 'live' && !config.channel.allowlist.length) {
+    console.error('No se pudo iniciar la API: A08_ALLOWED_CONTACTS es obligatorio en modo live');
+    process.exit(1);
+  }
+  const channelFactory = channelMode === 'staging-synthetic'
     ? (await import('./application/staging-channel.js')).createStagingChannel
-    : undefined;
+    : channelMode === 'live'
+      ? (await import('./application/live-channel.js')).createLiveChannel
+      : undefined;
   const runtime = createRuntime(config, undefined, channelFactory);
 
   const server = serve(

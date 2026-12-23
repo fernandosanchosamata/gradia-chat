@@ -10,6 +10,7 @@ import { PostgresDatabase } from './infrastructure/postgres/database.js';
 import { createSupabaseAuthVerifier } from './infrastructure/supabase/auth-verifier.js';
 import type { AuthVerifier } from './infrastructure/supabase/auth-verifier.js';
 import { createIdentityService } from './modules/identity/identity-service.js';
+import { createContactAllowlist } from './modules/channels/contact-allowlist.js';
 import { createZernioWebhookService } from './modules/channels/zernio-webhook-service.js';
 import type { ZernioWebhookService } from './modules/channels/zernio-webhook-service.js';
 
@@ -37,11 +38,15 @@ export function createRuntime(config: AppConfig, overrides?: RuntimeOverrides,
   const authVerifier = overrides?.authVerifier ?? createSupabaseAuthVerifier(config.supabase);
   const identity = createIdentityService(db);
   const crm = createCrmService(db);
+  const contactAllowlist = config.channel.mode === 'live'
+    ? createContactAllowlist(config.channel.allowlist)
+    : undefined;
   const zernioWebhooks =
     overrides?.zernioWebhooks ??
     createZernioWebhookService({
       db,
       ...(tasks && { afterCommit: tasks.afterCommit }),
+      ...(contactAllowlist && { isContactAllowed: contactAllowlist }),
       webhookSecret:
         overrides?.zernioWebhookSecret !== undefined
           ? overrides.zernioWebhookSecret

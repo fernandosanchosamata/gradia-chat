@@ -14,6 +14,10 @@ import { dispatchMessage, reconcileDispatch, type TestConnection } from '../modu
 
 export type ChannelModels = Pick<ConversationEngineDependencies, 'semanticModel' | 'commercialModel'> & {
   embeddingProvider: Parameters<typeof createKnowledgeService>[0]['embeddingProvider'];
+  modelInfo?: {
+    semanticModel: string;
+    commercialModel: string;
+  };
 };
 
 // One durable step per invocation. The transport that wakes this worker is
