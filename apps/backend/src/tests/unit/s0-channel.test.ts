@@ -60,6 +60,11 @@ describe('S0 · configuración de canal real, credenciales y modelos', () => {
     expect(allowed(TENANT, 'acc-1', '51000000000')).toBe(false);
     expect(allowed(TENANT, 'acc-2', '51999999999')).toBe(false);
     expect(allowed('22222222-2222-4222-8222-222222222222', 'acc-1', '51999999999')).toBe(false);
+    const byPhone = createContactAllowlist([
+      { tenantId: TENANT, accountId: 'acc-1', contactKey: '+51924332770' },
+    ]);
+    expect(byPhone(TENANT, 'acc-1', 'zernio-conv-id', '+51924332770')).toBe(true);
+    expect(byPhone(TENANT, 'acc-1', 'zernio-conv-id', '+51999999999')).toBe(false);
   });
 
   it('construye modelos reales configurables y falla cerrado sin credenciales', () => {

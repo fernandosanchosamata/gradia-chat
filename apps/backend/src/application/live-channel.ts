@@ -53,9 +53,11 @@ export function createLiveChannelTasks(
   }
 
   async function resolveTarget(entry: (typeof allowlist)[number]) {
+    const digits = entry.contactKey.replace(/[^0-9]/g, '');
+    const phone = digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null;
     const row = await resolverDb.withTenant(entry.tenantId, async (client) => {
-      const result = await client.query<{ credential_ref: string }>(
-        `select ch.credential_ref
+      const result = await client.query<{ credential_ref: string; external_contact_key: string }>(
+        `select ch.credential_ref, ct.external_contact_key
            from app.channel_connections ch
            join app.contacts ct
              on ct.tenant_id = ch.tenant_id and ct.connection_id = ch.id
@@ -63,9 +65,9 @@ export function createLiveChannelTasks(
              on c.tenant_id = ch.tenant_id and c.connection_id = ch.id and c.contact_id = ct.id
           where ch.tenant_id = $1::uuid and ch.provider = 'zernio' and ch.channel = 'whatsapp'
             and ch.status = 'active' and ch.external_account_id = $2
-            and ct.external_contact_key = $3
+            and (ct.external_contact_key = $3 or ($4::text is not null and ct.phone_e164 = $4))
           limit 1`,
-        [entry.tenantId, entry.accountId, entry.contactKey],
+        [entry.tenantId, entry.accountId, entry.contactKey, phone],
       );
       return result.rows[0] ?? null;
     });
@@ -79,7 +81,7 @@ export function createLiveChannelTasks(
       key: destinationFor(entry.tenantId, entry.accountId, entry.contactKey),
       tenantId: entry.tenantId,
       accountId: entry.accountId,
-      conversationId: entry.contactKey,
+      conversationId: row.external_contact_key,
       apiBaseUrl: config.zernio.apiBaseUrl,
       apiKey,
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
@@ -108,12 +110,17 @@ export function createLiveChannelTasks(
   return {
     authorize: options.transport.authorize,
     async afterCommit(tenantId: string, accountId: string, contactKey: string, jobId: string) {
-      const entry = allowlist.find((candidate) =>
-        candidate.tenantId === tenantId && candidate.accountId === accountId &&
-        candidate.contactKey === contactKey);
-      if (!entry) return;
-      if (!await resolveTarget(entry)) return;
-      await publish(destinationFor(tenantId, accountId, contactKey), jobId, 'initial', new Date());
+      const candidates = allowlist.filter((candidate) =>
+        candidate.tenantId === tenantId && candidate.accountId === accountId);
+      for (const entry of candidates) {
+        const target = await resolveTarget(entry);
+        if (!target) continue;
+        await publish(
+          destinationFor(entry.tenantId, entry.accountId, entry.contactKey),
+          jobId, 'initial', new Date(),
+        );
+        return;
+      }
     },
     async execute(destination: string, jobId: string) {
       const entry = destinations.get(destination);

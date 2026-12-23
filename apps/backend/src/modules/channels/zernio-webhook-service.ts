@@ -48,7 +48,7 @@ export function createZernioWebhookService(deps: {
   webhookSecret: string | null;
   logger?: Logger;
   afterCommit?: (tenantId: string, accountId: string, contact: string, jobId: string) => Promise<void>;
-  isContactAllowed?: (tenantId: string, accountId: string, contactKey: string) => boolean;
+  isContactAllowed?: (tenantId: string, accountId: string, contactKey: string, phone?: string | null) => boolean;
 }): ZernioWebhookService {
   const { db, webhookSecret, logger, isContactAllowed } = deps;
 
@@ -83,7 +83,9 @@ export function createZernioWebhookService(deps: {
           }
 
           const tenantId = connection.tenant_id;
-          if (isContactAllowed && !isContactAllowed(tenantId, event.accountId, event.conversationId)) {
+          if (isContactAllowed && !isContactAllowed(
+            tenantId, event.accountId, event.conversationId, event.senderPhone,
+          )) {
             return { status: 'ignored', reasonCode: 'contact_not_allowlisted' };
           }
           await client.query("select set_config('app.tenant_id', $1, true)", [tenantId]);
