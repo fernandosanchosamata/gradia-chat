@@ -66,6 +66,14 @@ function nestedRecords(body: Record<string, unknown>): {
   };
 }
 
+function normalizeSenderPhone(value: string | null): string | null {
+  if (!value) return null;
+  const localPart = value.split('@')[0] ?? value;
+  const digits = localPart.replace(/[^0-9]/g, '');
+  if (digits.length < 8 || digits.length > 15) return null;
+  return `+${digits}`;
+}
+
 function parseOccurredAt(value: unknown): string | null {
   if (typeof value === 'string' && value.trim().length > 0) {
     const date = new Date(value);
@@ -159,11 +167,11 @@ export function parseZernioWebhookBody(body: unknown): ZernioWebhookParseResult 
     readString(nested.sender, 'displayName'),
     readString(nested.dataSender, 'name'),
   );
-  const senderPhone = firstString(
+  const senderPhone = normalizeSenderPhone(firstString(
     readString(nested.bodyMessageSender, 'phoneNumber'),
     readString(asRecord(dataMessage?.sender), 'phoneNumber'),
     readString(nested.sender, 'phoneNumber'),
-  );
+  ));
   const rawOccurredAt =
     message?.timestamp ?? dataMessage?.timestamp ?? root.timestamp ?? data?.timestamp;
   const providerOccurredAt = parseOccurredAt(rawOccurredAt);

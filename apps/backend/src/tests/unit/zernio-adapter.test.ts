@@ -53,6 +53,31 @@ describe('BL-A08 - adaptador Zernio', () => {
       },
     });
 
+    const spaced = parseZernioWebhookBody({
+      event: 'message.received',
+      id: 'evt-phone',
+      account: { id: 'acc-1' },
+      conversation: { id: 'conv-1' },
+      message: {
+        id: 'msg-phone',
+        text: 'Hola',
+        sender: { phoneNumber: '+51 918 575 991' },
+      },
+    });
+    expect(spaced.status === 'message' ? spaced.event.senderPhone : null).toBe('+51918575991');
+    const jid = parseZernioWebhookBody({
+      event: 'message.received',
+      id: 'evt-jid',
+      account: { id: 'acc-1' },
+      conversation: { id: 'conv-1' },
+      message: {
+        id: 'msg-jid',
+        text: 'Hola',
+        sender: { phoneNumber: '56967381981@s.whatsapp.net' },
+      },
+    });
+    expect(jid.status === 'message' ? jid.event.senderPhone : null).toBe('+56967381981');
+
     expect(
       parseZernioWebhookBody({
         event: 'message.delivered',
