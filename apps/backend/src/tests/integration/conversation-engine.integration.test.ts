@@ -2132,12 +2132,14 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
   const tail09 = process.env.A09_PAID==='GOLDEN-09-TAIL';
   const f1 = process.env.A09_PAID==='GOLDEN-09-F1';
   const f1l03 = process.env.A09_PAID==='GOLDEN-09-F1-L03';
+  const f1l04 = process.env.A09_PAID==='GOLDEN-09-F1-L04';
   const r3 = process.env.A09_PAID==='GOLDEN-09-R3';
   const r4 = process.env.A09_PAID==='GOLDEN-09-R4';
   const r5 = process.env.A09_PAID==='GOLDEN-09-R5';
-  if ((tail09 || f1 || f1l03 || process.env.A09_PAID==='GOLDEN-09-R2' || r3 || r4 || r5) && process.env.npm_command==='exec') {
-    it('A09-paid Golden 09 '+(f1l03?'F1-L03':f1?'F1':tail09?'TAIL':r5?'R5':r4?'R4':r3?'R3':'R2'),async()=>{
-      const plans = f1l03 ? plans09.filter(p=>['L03'].includes(p.id)) :
+  if ((tail09 || f1 || f1l03 || f1l04 || process.env.A09_PAID==='GOLDEN-09-R2' || r3 || r4 || r5) && process.env.npm_command==='exec') {
+    it('A09-paid Golden 09 '+(f1l04?'F1-L04':f1l03?'F1-L03':f1?'F1':tail09?'TAIL':r5?'R5':r4?'R4':r3?'R3':'R2'),async()=>{
+      const plans = f1l04 ? plans09.filter(p=>['L04'].includes(p.id)) :
+        f1l03 ? plans09.filter(p=>['L03'].includes(p.id)) :
         f1 ? plans09.filter(p=>['L03','L04'].includes(p.id)) :
         tail09 ? plans09.filter(p=>['L05','L06','L07','L08'].includes(p.id)) : plans09;
       const {model,openBatch,logEval} = await import('../helpers/a09-naturalidad-provider.js');
@@ -2149,7 +2151,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       const docs:{tenantId:string;documentId:string}[] = [];
       const rows:Result09[] = [];
       const shared = randomUUID();
-      const logged = f1 || f1l03;
+      const logged = f1 || f1l03 || f1l04;
       const logger = logged ? createRecordingLogger() : undefined;
       let eventCursor = 0;
       const flushEvents = (turnLabel:string, extra?: Record<string, unknown>) => {

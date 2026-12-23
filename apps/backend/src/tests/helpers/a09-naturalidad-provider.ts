@@ -27,6 +27,7 @@ const batches = {
   'GOLDEN-09-R5': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09-F1': { cap: 0.05, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v19' },
   'GOLDEN-09-F1-L03': { cap: 0.05, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v19' },
+  'GOLDEN-09-F1-L04': { cap: 0.05, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v19' },
   'GOLDEN-09': { cap: 3, prior: 0.251075280, embeddings: 0.002286060, prompt: 'a09.v18' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
@@ -94,7 +95,7 @@ export function openBatch(round: number) {
   // advance this sequence. A failed test can still have fully verified costs.
   let PRIOR_A09:number = batches[BATCH].prior;
   let PRIOR_EMBEDDINGS:number = batches[BATCH].embeddings;
-  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5','GOLDEN-09-F1','GOLDEN-09-F1-L03','GOLDEN-08-R4'];
+  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5','GOLDEN-09-F1','GOLDEN-09-F1-L03','GOLDEN-09-F1-L04','GOLDEN-08-R4'];
   for (const prior of sequence.slice(0,Math.max(0,sequence.indexOf(BATCH)))) {
     const path = join(tmpdir(),'gradia-a09-'+prior.toLowerCase()+'.jsonl');
     const totals = priorTotals(path, prior, PRIOR_A09);

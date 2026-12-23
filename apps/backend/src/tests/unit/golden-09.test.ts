@@ -31,7 +31,7 @@ describe('Golden 09 offline',()=>{
       expect(()=>openBatch(1)).toThrow('approval_or_version');
     } finally { vi.unstubAllEnvs(); vi.resetModules(); }
   });
-  it.each(['GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5','GOLDEN-09-F1-L03'])('%s exige aprobación propia y fija límites de tokens por etapa',async batch=>{
+  it.each(['GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5','GOLDEN-09-F1-L03','GOLDEN-09-F1-L04'])('%s exige aprobación propia y fija límites de tokens por etapa',async batch=>{
     vi.resetModules();
     vi.stubEnv('A09_PAID',batch);
     vi.stubEnv('npm_command','exec');
