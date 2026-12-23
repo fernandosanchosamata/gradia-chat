@@ -8,6 +8,7 @@ import { stageOfferRefs, projectAcceptedOffers } from './accepted-offers.js';
 import { Agent } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import type { Memory } from '@mastra/memory';
+import type { TurnTraceData, TurnTraceStore } from '../tracing/turn-trace-repository.js';
 import { AppError } from '../../infrastructure/errors.js';
 import { isUuid } from '../../infrastructure/postgres/database.js';
 import type { PostgresDatabase } from '../../infrastructure/postgres/database.js';
@@ -78,6 +79,8 @@ export interface ConversationEngineDependencies {
   commercialControl: CommercialControlService;
   semanticModel: MastraModelConfig;
   commercialModel: MastraModelConfig;
+  traceStore?: TurnTraceStore;
+  modelInfo?: { semanticModel: string; commercialModel: string };
   logger?: Logger;
 }
 
@@ -322,6 +325,8 @@ export function createConversationEngine(
     commercialControl,
     semanticModel,
     commercialModel,
+    traceStore,
+    modelInfo,
     logger,
   } = deps;
 
@@ -491,6 +496,60 @@ export function createConversationEngine(
 
     async processClaimedTurn(context, abortSignal): Promise<TurnResult> {
       const { tenantId } = context;
+      const traceState: TurnTraceData = {
+        inbound: { text: context.inboundText, messageId: context.inboundMessageId, seq: context.inboundSeq },
+        models: modelInfo ?? null,
+        semantic: { status: 'not_reached' },
+        catalog: null,
+        knowledge: null,
+        actions: [],
+        tools: [],
+        commercial: null,
+        response: null,
+        error: null,
+      };
+      const persistTrace = async (result?: TurnResult): Promise<void> => {
+        if (!traceStore) return;
+        try {
+          if (result && result.kind !== 'response_ready') {
+            traceState.error = traceState.error ?? result.reasonCode;
+          }
+          await traceStore.save({
+            tenantId,
+            conversationId: context.conversationId,
+            turnId: context.turnId,
+            inboundMessageId: context.inboundMessageId,
+            data: traceState,
+          });
+        } catch (error) {
+          logger?.warn('turn_trace.persist_failed', {
+            errorName: error instanceof Error ? error.name : 'unknown',
+          });
+        }
+      };
+      // eslint-disable-next-line @typescript-eslint/no-shadow
+      async function failTurn(
+        traceTenantId: string,
+        traceContext: AuthorizedTurnContext,
+        reasonCode: string,
+        retryable: boolean,
+      ): Promise<TurnResult> {
+        await finishTurn(traceTenantId, traceContext, 'failed', reasonCode).catch(() => undefined);
+        const result: TurnResult = { kind: 'failed', reasonCode, retryable };
+        await persistTrace(result);
+        return result;
+      }
+      // eslint-disable-next-line @typescript-eslint/no-shadow
+      async function skipTurn(
+        traceTenantId: string,
+        traceContext: AuthorizedTurnContext,
+        reasonCode: string,
+      ): Promise<TurnResult> {
+        await finishTurn(traceTenantId, traceContext, 'skipped', reasonCode);
+        const result: TurnResult = { kind: 'skipped', reasonCode };
+        await persistTrace(result);
+        return result;
+      }
       if (context.configRevision !== context.assistantConfigRevision) {
         return skipTurn(tenantId, context, 'assistant_config_changed');
       }
@@ -574,7 +633,10 @@ export function createConversationEngine(
       ): Promise<TurnResult> => {
         const checked = guardCandidateResponse(body, guardContext);
         if (!checked.ok) return failTurn(tenantId, context, checked.reasonCode, false);
-        return savePendingResponse(tenantId, context, body, refs);
+        traceState.response = body;
+        const result = await savePendingResponse(tenantId, context, body, refs);
+        await persistTrace(result);
+        return result;
       };
 
       let effectiveHistory;
@@ -668,6 +730,12 @@ export function createConversationEngine(
         );
         abortSignal?.throwIfAborted();
         const usage = semanticResult.totalUsage ?? semanticResult.usage;
+        traceState.semantic = {
+          status: 'ok',
+          durationMs: Date.now() - semanticStarted,
+          inputTokens: typeof usage?.inputTokens === 'number' ? usage.inputTokens : null,
+          outputTokens: typeof usage?.outputTokens === 'number' ? usage.outputTokens : null,
+        };
         logger?.info('semantic.generation', {
           mode: 'initial',
           outcome: 'ok',
@@ -679,10 +747,21 @@ export function createConversationEngine(
         });
         const parsed = semanticTurnSchema.safeParse(semanticResult.object);
         if (!parsed.success) {
+          traceState.semantic.status = 'error';
           return failTurn(tenantId, context, 'semantic_invalid', false);
         }
         rawSemantic = parsed.data;
+        traceState.semantic.result = {
+          intents: parsed.data.intents,
+          references: parsed.data.references.map(r => ({ mention: r.mention, resolution: r.resolution })),
+          facts: parsed.data.facts.map(f => ({ kind: f.kind, operation: f.operation })),
+          catalogQuery: parsed.data.catalogQuery,
+          knowledgeQuery: parsed.data.knowledgeQuery,
+          safetySignal: parsed.data.safetySignal,
+          ambiguities: parsed.data.ambiguities,
+        };
       } catch (error) {
+        traceState.semantic.status = 'error';
         logger?.info('semantic.generation', {
           mode: 'initial',
           outcome: 'error',
@@ -925,6 +1004,16 @@ export function createConversationEngine(
         }
       }
 
+      traceState.catalog = {
+        status: catalogStatus,
+        query: accepted.catalogQuery,
+        offers: [...offersForTurn.values()].map(offer => ({
+          name: offer.name,
+          price: offer.priceAmount,
+          currency: offer.currency,
+        })),
+      };
+
       if (singleCatalogItem && singleCatalogItem.offers.length > 1 &&
           accepted.references.length === 1 && rawSemantic.references.length === 1 &&
           rawSemantic.references[0]!.resolution === 'ambiguous' && rawSemantic.references[0]!.offerRef === null &&
@@ -1098,6 +1187,10 @@ export function createConversationEngine(
         }
       }
 
+      traceState.knowledge = {
+        status: knowledgeStatus,
+        hits: knowledgeHits.map(hit => ({ title: hit.title, score: hit.score })),
+      };
       const offers = [...offersForTurn.values()];
       const acceptedPreferenceFacts = accepted.facts
         .filter((fact) => fact.kind === 'preference')
@@ -1167,6 +1260,7 @@ export function createConversationEngine(
           );
         }
       }
+      traceState.actions = commercialActions.map(action => ({ ...action }));
       const { setCommercialSelection, recordPreference } = createCommercialControlTools({
         authorization: commercialAuthorization,
         commercialControl,
@@ -1230,6 +1324,20 @@ export function createConversationEngine(
         durationMs: number,
       ) => {
         const usage = result?.totalUsage ?? result?.usage;
+        traceState.commercial = {
+          mode,
+          outcome,
+          modelSteps: Array.isArray(result?.steps) ? result.steps.length : 0,
+          inputTokens: typeof usage?.inputTokens === 'number' ? usage.inputTokens : null,
+          outputTokens: typeof usage?.outputTokens === 'number' ? usage.outputTokens : null,
+          durationMs,
+        };
+        if (result && Array.isArray(result.steps)) {
+          const called = result.steps.flatMap((step: any) =>
+            (step?.toolCalls ?? []).map((call: any) =>
+              call?.toolName ?? call?.payload?.toolName ?? call?.name).filter(Boolean));
+          if (called.length) traceState.tools = [...new Set([...traceState.tools, ...called])] as string[];
+        }
         logger?.info('commercial.generation', {
           mode,
           outcome,
@@ -1283,6 +1391,7 @@ export function createConversationEngine(
       } catch {
         return failTurn(tenantId, context, 'commercial_state_unavailable', true);
       }
+      traceState.actions = turnActions.map(action => ({ actionType: action.actionType, status: action.status }));
       const commercialActionState: NonNullable<OutputGuardContext['commercialActionState']> = {
         selectionApplied: turnActions.some(
           (action) => action.actionType === 'selection' && action.status === 'applied',
@@ -1604,8 +1713,10 @@ export function createConversationEngine(
           : { kind: 'skipped', reasonCode: workingMemoryResult.reasonCode };
       }
 
-      return savePendingResponse(tenantId, context, candidateText, recentOfferRefs);
-
+      traceState.response = candidateText;
+      const finalResult = await savePendingResponse(tenantId, context, candidateText, recentOfferRefs);
+      await persistTrace(finalResult);
+      return finalResult;
     },
   };
   return engine;

@@ -302,6 +302,14 @@ function buildTestApp(options?: {
         nextBeforeSeq: null,
       };
     },
+    async listConversationTraces(actor, conversationId) {
+      authorize(actor, 'conversations.read');
+      requireMemberActor(actor);
+      if (conversationId !== sampleConversation.id) {
+        throw new AppError('not_found', 404, 'Conversación no encontrada');
+      }
+      return { traces: [] };
+    },
   };
 
   const app = createApp({

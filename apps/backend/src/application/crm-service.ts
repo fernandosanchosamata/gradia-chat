@@ -33,6 +33,10 @@ import type {
   ConversationHistoryResponse,
   ConversationListResponse,
 } from '../modules/conversations/conversation-contracts.js';
+import {
+  createTurnTraceStore,
+  type TurnTraceRecord,
+} from '../modules/tracing/turn-trace-repository.js';
 
 export interface CrmService {
   getTenantProfile(actor: Actor): Promise<TenantProfile>;
@@ -48,10 +52,16 @@ export interface CrmService {
     conversationId: string,
     query: unknown,
   ): Promise<ConversationHistoryResponse>;
+  listConversationTraces(
+    actor: Actor,
+    conversationId: string,
+    query: unknown,
+  ): Promise<{ traces: TurnTraceRecord[] }>;
 }
 
 export function createCrmService(db: PostgresDatabase): CrmService {
   const conversations: ConversationService = createConversationService(db);
+  const traces = createTurnTraceStore(db);
 
   return {
     async getTenantProfile(actor: Actor): Promise<TenantProfile> {
@@ -145,6 +155,22 @@ export function createCrmService(db: PostgresDatabase): CrmService {
       );
       if (!history) throw new AppError('not_found', 404, 'Conversación no encontrada');
       return history;
+    },
+
+    async listConversationTraces(
+      actor: Actor,
+      conversationId: string,
+      query: unknown,
+    ): Promise<{ traces: TurnTraceRecord[] }> {
+      authorize(actor, 'conversations.read');
+      const member = requireMemberActor(actor);
+      const rawLimit = (query as { limit?: unknown } | null)?.limit;
+      const parsed = typeof rawLimit === 'string' && /^\d{1,3}$/.test(rawLimit.trim())
+        ? Number(rawLimit.trim())
+        : 20;
+      const history = await conversations.getConversationHistory(member.tenantId, conversationId, {});
+      if (!history) throw new AppError('not_found', 404, 'Conversación no encontrada');
+      return { traces: await traces.list(member.tenantId, conversationId, parsed) };
     },
   };
 }

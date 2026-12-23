@@ -11,6 +11,7 @@ import { createKnowledgeService } from '../modules/knowledge/knowledge-service.j
 import { createPgVectorKnowledgeStore } from '../modules/knowledge/knowledge-vector-store.js';
 import { claimChannelStep, checkpointTurn, findChannelHead, type ChannelTarget } from '../modules/jobs/channel-job-repository.js';
 import { dispatchMessage, reconcileDispatch, type TestConnection } from '../modules/channels/send-gate.js';
+import { createTurnTraceStore } from '../modules/tracing/turn-trace-repository.js';
 
 export type ChannelModels = Pick<ConversationEngineDependencies, 'semanticModel' | 'commercialModel'> & {
   embeddingProvider: Parameters<typeof createKnowledgeService>[0]['embeddingProvider'];
@@ -36,6 +37,8 @@ export function createChannelExecutor(config: AppConfig, models: ChannelModels, 
     catalogService: createCatalogService(db),
     commercialControl: createCommercialControlService(db),
     knowledgeService: createKnowledgeService({ db, vectorStore, embeddingProvider: models.embeddingProvider }),
+    traceStore: createTurnTraceStore(db),
+    ...(models.modelInfo ? { modelInfo: models.modelInfo } : {}),
     ...(logger ? { logger } : {}),
   });
   return {

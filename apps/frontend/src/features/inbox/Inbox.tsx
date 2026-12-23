@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import {
   ApiError,
   fetchConversationHistory,
+  fetchConversationTraces,
   fetchConversations,
 } from '../../api/client';
 import type {
   ConversationMessage,
   ConversationSummary,
   ConversationHistoryResponse,
+  TurnTrace,
 } from '../../api/types';
 
 const ORIGIN_LABEL: Record<ConversationMessage['origin'], string> = {
@@ -65,6 +67,9 @@ export function Inbox({ accessToken }: InboxProps) {
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [traces, setTraces] = useState<TurnTrace[] | null>(null);
+  const [tracesError, setTracesError] = useState<string | null>(null);
+  const [loadingTraces, setLoadingTraces] = useState(false);
 
   async function loadConversations(cursor: string | null): Promise<void> {
     setLoadingList(true);
@@ -118,6 +123,20 @@ export function Inbox({ accessToken }: InboxProps) {
     const url = new URL(window.location.href);
     url.searchParams.set('conversation', conversationId);
     window.history.replaceState({}, '', url);
+  }
+
+  async function loadTraces(): Promise<void> {
+    if (!selectedId) return;
+    setLoadingTraces(true);
+    setTracesError(null);
+    try {
+      setTraces(await fetchConversationTraces(accessToken, selectedId));
+    } catch (error) {
+      setTraces(null);
+      setTracesError(errorMessage(error));
+    } finally {
+      setLoadingTraces(false);
+    }
   }
 
   async function loadOlderMessages(): Promise<void> {
@@ -238,6 +257,68 @@ export function Inbox({ accessToken }: InboxProps) {
                   </li>
                 ))}
               </ol>
+              <div className="trace-panel">
+                <button type="button" disabled={loadingTraces} onClick={() => void loadTraces()}>
+                  {loadingTraces ? 'Cargando trazas…' : 'Ver trazabilidad'}
+                </button>
+                {tracesError ? (
+                  <p className="error" role="alert">
+                    {tracesError}
+                  </p>
+                ) : null}
+                {traces ? (
+                  <div>
+                    <h4>Trazabilidad por turno</h4>
+                    {traces.length === 0 ? <p className="muted">Sin trazas registradas.</p> : null}
+                    <ol className="trace-list">
+                      {traces.map((trace) => (
+                        <li key={trace.id} className="trace-item">
+                          <div className="message-meta">
+                            <strong>{formatDate(trace.createdAt)}</strong>
+                            <span>Modelos: {trace.data.models ? `${trace.data.models.semanticModel} / ${trace.data.models.commercialModel}` : 'no registrados'}</span>
+                            <span>Entrega: {trace.deliveryStatus ?? 'sin respuesta'}</span>
+                          </div>
+                          <p><strong>Entrante:</strong> {trace.data.inbound.text}</p>
+                          <p>
+                            <strong>Semántica:</strong> {trace.data.semantic.status}
+                            {trace.data.semantic.result
+                              ? ` · intents: ${trace.data.semantic.result.intents.join(', ')} · catálogo: ${trace.data.semantic.result.catalogQuery ?? '—'} · conocimiento: ${trace.data.semantic.result.knowledgeQuery ?? '—'}`
+                              : ''}
+                            {trace.data.semantic.durationMs !== undefined
+                              ? ` · ${trace.data.semantic.durationMs} ms · tokens ${trace.data.semantic.inputTokens ?? '—'}/${trace.data.semantic.outputTokens ?? '—'}`
+                              : ''}
+                          </p>
+                          <p>
+                            <strong>Catálogo:</strong>{' '}
+                            {trace.data.catalog
+                              ? `${trace.data.catalog.status} · ${trace.data.catalog.offers.map((offer) => `${offer.name} (${offer.currency} ${offer.price ?? 'sin precio'})`).join('; ') || 'sin ofertas'}`
+                              : 'no consultado'}
+                          </p>
+                          <p>
+                            <strong>Conocimiento:</strong>{' '}
+                            {trace.data.knowledge
+                              ? `${trace.data.knowledge.status} · ${trace.data.knowledge.hits.map((hit) => `${hit.title} [${hit.score.toFixed(3)}]`).join('; ') || 'sin hits'}`
+                              : 'no consultado'}
+                          </p>
+                          <p>
+                            <strong>Acciones:</strong>{' '}
+                            {trace.data.actions.map((action) => `${action.actionType}:${action.status}`).join(', ') || 'ninguna'}
+                            {' · '}<strong>Tools:</strong> {trace.data.tools.join(', ') || 'ninguna'}
+                          </p>
+                          <p>
+                            <strong>Comercial:</strong>{' '}
+                            {trace.data.commercial
+                              ? `${trace.data.commercial.mode ?? ''} ${trace.data.commercial.outcome ?? ''} · ${trace.data.commercial.durationMs ?? '—'} ms · tokens ${trace.data.commercial.inputTokens ?? '—'}/${trace.data.commercial.outputTokens ?? '—'}`
+                              : 'no ejecutado'}
+                          </p>
+                          <p><strong>Respuesta:</strong> {trace.data.response ?? '—'}</p>
+                          {trace.data.error ? <p className="error"><strong>Error:</strong> {trace.data.error}</p> : null}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                ) : null}
+              </div>
             </>
           ) : null}
         </div>

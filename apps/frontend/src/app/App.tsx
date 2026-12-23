@@ -6,6 +6,7 @@ import {
   fetchPlatformTenants,
   fetchSession,
   fetchTenant,
+  updateAssistantActivation,
 } from '../api/client';
 import { supabase } from '../api/supabase';
 import type {
@@ -40,6 +41,21 @@ function roleLabel(role: SessionProfile['role']): string {
 
 export function App() {
   const [state, setState] = useState<LoadState>({ phase: 'loading' });
+  const [activationBusy, setActivationBusy] = useState(false);
+  const [activationError, setActivationError] = useState<string | null>(null);
+
+  async function handleActivationToggle(accessToken: string, enabled: boolean): Promise<void> {
+    setActivationBusy(true);
+    setActivationError(null);
+    try {
+      const assistant = await updateAssistantActivation(accessToken, enabled);
+      setState((current) => (current.phase === 'ready' ? { ...current, assistant } : current));
+    } catch (error) {
+      setActivationError(error instanceof ApiError ? error.message : 'No se pudo cambiar la activación.');
+    } finally {
+      setActivationBusy(false);
+    }
+  }
 
   const loadAuthorizedView = useCallback(async () => {
     const { data, error } = await supabase.auth.getSession();
@@ -215,6 +231,26 @@ export function App() {
             <dt>Revisión de configuración</dt>
             <dd>{assistant.configRevision}</dd>
           </dl>
+          {session.kind === 'member' && session.role === 'admin' ? (
+            <div>
+              <button
+                type="button"
+                disabled={activationBusy}
+                onClick={() => void handleActivationToggle(accessToken, !assistant.enabled)}
+              >
+                {activationBusy
+                  ? 'Guardando…'
+                  : assistant.enabled
+                    ? 'Desactivar asistente'
+                    : 'Activar asistente'}
+              </button>
+              {activationError ? (
+                <p className="error" role="alert">
+                  {activationError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : null}
 

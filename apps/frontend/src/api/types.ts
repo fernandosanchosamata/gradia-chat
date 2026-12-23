@@ -101,3 +101,51 @@ export interface ConversationHistoryResponse {
   hasMore: boolean;
   nextBeforeSeq: string | null;
 }
+
+export interface TurnTraceData {
+  inbound: { text: string; messageId: string; seq: string };
+  models: { semanticModel: string; commercialModel: string } | null;
+  semantic: {
+    status: 'ok' | 'error' | 'not_reached';
+    result?: {
+      intents: string[];
+      references: Array<{ mention: string; resolution: string }>;
+      facts: Array<{ kind: string; operation: string }>;
+      catalogQuery: string | null;
+      knowledgeQuery: string | null;
+      safetySignal: string;
+      ambiguities: string[];
+    };
+    durationMs?: number;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+  };
+  catalog: {
+    status: string;
+    query: string | null;
+    offers: Array<{ name: string; price: string | null; currency: string }>;
+  } | null;
+  knowledge: { status: string; hits: Array<{ title: string; score: number }> } | null;
+  actions: Array<{ actionType: string; status: string }>;
+  tools: string[];
+  commercial: {
+    mode?: string;
+    outcome?: string;
+    modelSteps?: number;
+    inputTokens?: number | null;
+    outputTokens?: number | null;
+    durationMs?: number;
+  } | null;
+  response: string | null;
+  error: string | null;
+}
+
+export interface TurnTrace {
+  id: string;
+  turnId: string;
+  inboundMessageId: string;
+  createdAt: string;
+  updatedAt: string;
+  deliveryStatus: string | null;
+  data: TurnTraceData;
+}

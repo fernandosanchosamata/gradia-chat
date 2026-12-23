@@ -6,6 +6,7 @@ import type {
   PlatformTenantSummary,
   SessionProfile,
   TenantProfile,
+  TurnTrace,
 } from './types';
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL?.trim() || 'http://127.0.0.1:8080').replace(
@@ -97,6 +98,52 @@ export async function fetchConversations(
     `/api/conversations${query ? `?${query}` : ''}`,
     accessToken,
   );
+}
+
+export async function updateAssistantActivation(
+  accessToken: string,
+  enabled: boolean,
+): Promise<AssistantProfile> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/api/assistant/activation`, {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ enabled }),
+    });
+  } catch {
+    throw new ApiError(0, 'network_error', 'No se pudo contactar con la API.');
+  }
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    const error = (payload as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    throw new ApiError(
+      response.status,
+      typeof error?.code === 'string' ? error.code : 'request_failed',
+      typeof error?.message === 'string' ? error.message : 'La solicitud no pudo completarse.',
+    );
+  }
+  return (payload as { assistant: AssistantProfile }).assistant;
+}
+
+export async function fetchConversationTraces(
+  accessToken: string,
+  conversationId: string,
+): Promise<TurnTrace[]> {
+  const payload = await request<{ traces: TurnTrace[] }>(
+    `/api/conversations/${encodeURIComponent(conversationId)}/traces`,
+    accessToken,
+  );
+  return payload.traces;
 }
 
 export async function fetchConversationHistory(
