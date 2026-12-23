@@ -1,9 +1,18 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-23
-- **Agente / sesión:** OpenCode · BL-VS/S0 y BL-A09 · Estrategia de Vertical Slice aprobada por el responsable; inicio de implementación local de S0 (canal real) y de las correcciones A09 no bloqueantes. Sin despliegues, sin servicios pagados y sin activar el canal real.
-- **Etapa / BL actual:** BL-VS/S0 en curso. A08 en curso (no cerrado por S0). A09 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` en `8a31434`; sin migraciones remotas ni despliegues.
+- **Agente / sesión:** OpenCode · BL-VS/S0 y BL-A09 · Implementación local de S0 (canal real, allowlist, modelos configurables, transporte/worker real, trazabilidad por turno) y correcciones A09. Sin despliegues, sin servicios pagados y sin activar el canal real.
+- **Etapa / BL actual:** BL-VS/S0 implementado en local y **Pendiente de validación** con Zernio/LLM reales. A08 en curso (no cerrado por S0). A09 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
+- **Rama y base:** `main` (commits `0a902ba` A09, `81f43ec` canal real S0, `a121832` trazabilidad S0); migraciones locales `20261223000001`/`20261223000002` aplicadas solo en local; sin despliegues.
+
+## Estado vigente · BL-VS S0 local · 2026-12-23
+
+- **A09 (commit `0a902ba`):** prompt protegido `a09.v20` alinea confirmación de acciones aplicadas en `prose`; búsqueda de catálogo por coincidencia literal + `phraseto_tsquery` con idioma del asistente (singular/plural); `comparisonQueries` reconoce «diferencia hay entre»; scores de conocimiento registrados en log `knowledge.retrieval` y ledger A09. Pruebas unitarias nuevas/actualizadas.
+- **S0 canal real (commit `81f43ec`):** configuración `A08_CHANNEL_MODE=live`, `A08_ALLOWED_CONTACTS`, parámetros Cloud Tasks y modelos LLM (`LLM_*`, `OPENROUTER_API_KEY`); fábrica `createRealModels` sin fallback sintético; `credential_ref` → variable de entorno/Secret Manager; worker/transporte reales `createLiveChannel`/`createLiveChannelTasks`; webhook ignora contactos no autorizados (`contact_not_allowlisted`); allowlist defensiva por tenant/cuenta/contacto. Staging sintético y modelos deterministas se conservan para pruebas.
+- **S0 trazabilidad (commit `a121832`):** migraciones locales `20261223000001_vs_turn_traces.sql` y `20261223000002_vs_turn_traces_cascade.sql`; `app.turn_traces` con RLS; el motor persiste por turno mensaje entrante, interpretación semántica, catálogo/ofertas, conocimiento con scores, acciones, tools, métricas comerciales, respuesta, error y modelos; `GET /api/conversations/:id/traces`; vista sencilla en Inbox; botón admin para activar/desactivar asistente.
+- **Validación local:** `npm.cmd test` 221/221 en 24 archivos; `npm.cmd run test:integration` 166 aprobadas y 1 omitida (suite completa aislada, ~149 s); `npm.cmd run typecheck` backend/frontend correcto; migraciones locales aplicadas y `seed:local` ejecutado. Sin llamadas pagadas ni Zernio real.
+- **Configuración pendiente para la primera prueba real:** credenciales/secretos (Zernio API key y webhook secret; API key LLM y embeddings), cuenta/número Zernio autorizado, allowlist real `tenantId|accountId|contactKey`, modelos elegidos y presupuesto, cola/OIDC de Cloud Tasks en staging, migraciones remotas y despliegue con autorización. La configuración real de Senses (catálogo, conocimiento, políticas, instrucciones) debe estar cargada en staging; no sustituirla por fixtures.
+- **Riesgos/pendientes:** validación real Zernio + LLM no ejecutada; fencing/aislamiento A08 siguen abiertos; `turn_traces` solo local hasta coordinar migración; sin implementación de S1/S2/S3.
 
 ## Decisiones aprobadas del Vertical Slice · 2026-12-23
 
