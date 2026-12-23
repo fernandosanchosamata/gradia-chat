@@ -141,6 +141,10 @@ export interface CommercialOfferContext {
   commercialConditions: string;
 }
 
+export interface CommercialRecoveryContext {
+  errors: readonly string[];
+}
+
 export interface CommercialModelContext {
   language: string;
   workingMemory?: SemanticWorkingMemory;
@@ -154,6 +158,7 @@ export interface CommercialModelContext {
   catalogStatus: 'ok' | 'disabled' | 'unavailable';
   commercialActions: readonly CommercialActionSummary[];
   policySnapshot: AssistantPolicySnapshot;
+  recovery?: CommercialRecoveryContext;
 }
 
 export interface CommercialGenerationSnapshot {

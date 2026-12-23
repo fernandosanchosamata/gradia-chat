@@ -1,4 +1,5 @@
 import { negotiatedAmount } from './discount-response.js';
+import type { CommercialResponse } from './commercial-blocks.js';
 import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
 import type {
   CommercialModelContext,
@@ -159,183 +160,98 @@ function buildDeterministicSemantic(context: SemanticModelContext, currentMessag
   };
 }
 
-function formatAmount(currency: string, priceAmount: string): string {
-  const numeric = Number(priceAmount);
-  const value = Number.isFinite(numeric) ? String(numeric) : priceAmount;
-  return `${currency} ${value}`;
-}
-
-function buildDeterministicResponse(context: CommercialModelContext): string {
+function buildDeterministicBlocks(context: CommercialModelContext): CommercialResponse {
   const english = context.language === 'en';
   const accepted = context.accepted;
   const policy = context.policySnapshot;
-  const parts: string[] = [];
+  const blocks: CommercialResponse['blocks'] = [];
+  const prose = (text: string) => { if (text.trim()) blocks.push({ type: 'prose', text }); };
+  const quote = (aliases: string[]) => { if (aliases.length) blocks.push({ type: 'quote', offers: aliases }); };
 
   if (accepted.safetySignal === 'urgent') {
-    return english
+    return { blocks: [{ type: 'prose', text: english
       ? 'I am sorry you are going through this. If there is immediate danger, please contact local emergency services.'
-      : 'Lamento que estés pasando por esto. Si hay peligro inmediato, contacta a los servicios de emergencia de tu zona.';
+      : 'Lamento que estés pasando por esto. Si hay peligro inmediato, contacta a los servicios de emergencia de tu zona.' }] };
   }
-
   if (accepted.intents.includes('human_request')) {
-    parts.push(
-      english
-        ? 'I cannot transfer you to a person from this channel right now.'
-        : 'No puedo transferirte con una persona desde este canal en este momento.',
-    );
+    prose(english ? 'I cannot transfer you to a person from this channel right now.'
+      : 'No puedo transferirte con una persona desde este canal en este momento.');
   }
-
   if (accepted.intents.includes('discount') && !policy.policies.authorizedDiscount) {
-    parts.push(
-      english
-        ? 'I cannot offer unauthorized discounts.'
-        : 'No puedo ofrecer descuentos no autorizados.',
-    );
+    prose(english ? 'I cannot offer unauthorized discounts.' : 'No puedo ofrecer descuentos no autorizados.');
   }
-
-  const selectionAction = context.commercialActions.find(
-    (action) => action.actionType === 'selection',
-  );
+  const selectionAction = context.commercialActions.find(action => action.actionType === 'selection');
   if (selectionAction) {
-    parts.push(
-      selectionAction.status === 'applied'
-        ? english
-          ? 'I have recorded your selection.'
-          : 'He registrado tu selección.'
-        : english
-          ? 'I could not update that selection.'
-          : 'No pude actualizar esa selección.',
-    );
+    prose(selectionAction.status === 'applied'
+      ? english ? 'I have recorded your selection.' : 'He registrado tu selección.'
+      : english ? 'I could not update that selection.' : 'No pude actualizar esa selección.');
   }
-  const preferenceAction = context.commercialActions.find(
-    (action) => action.actionType === 'preference',
-  );
+  const preferenceAction = context.commercialActions.find(action => action.actionType === 'preference');
   if (preferenceAction) {
-    parts.push(
-      preferenceAction.status === 'applied'
-        ? english
-          ? 'I have recorded your preference.'
-          : 'He registrado tu preferencia.'
-        : english
-          ? 'I could not record that preference.'
-          : 'No pude registrar esa preferencia.',
-    );
+    prose(preferenceAction.status === 'applied'
+      ? english ? 'I have recorded your preference.' : 'He registrado tu preferencia.'
+      : english ? 'I could not record that preference.' : 'No pude registrar esa preferencia.');
   }
 
   const resolvedRefs = accepted.references
-    .filter((reference) => reference.offerRef !== null)
-    .map((reference) => reference.offerRef as string);
-  const targetOffer =
-    resolvedRefs.length > 0
-      ? context.offers.find((offer) => offer.alias === resolvedRefs[0])
-      : undefined;
-
-  const isListing =
-    accepted.intents.includes('orientation') || accepted.intents.includes('recommendation');
+    .filter(reference => reference.offerRef !== null)
+    .map(reference => reference.offerRef as string);
+  const targetOffer = resolvedRefs.length > 0
+    ? context.offers.find(offer => offer.alias === resolvedRefs[0]) : undefined;
+  const isListing = accepted.intents.includes('orientation') || accepted.intents.includes('recommendation');
   const wantsPrice = accepted.intents.includes('price');
 
   if (isListing && !wantsPrice && !targetOffer) {
     if (context.offers.length > 0) {
-      const listing = context.offers.slice(0, 3).map((offer) => {
-        const price = policy.policies.priceInformation &&
-          offer.priceAmount !== null
-          ? formatAmount(offer.currency, offer.priceAmount)
-          : english
-            ? 'price not informed'
-            : 'precio no informado';
-        return `${offer.name} (${price})`;
-      });
-      parts.push(
-        english
-          ? `Available options: ${listing.join('; ')}.`
-          : `Opciones disponibles: ${listing.join('; ')}.`,
-      );
+      if (policy.policies.priceInformation) {
+        prose(english ? 'Available options:' : 'Opciones disponibles:');
+        quote(context.offers.slice(0, 3).map(offer => offer.alias));
+      } else {
+        prose((english ? 'Available options: ' : 'Opciones disponibles: ') +
+          context.offers.slice(0, 3).map(offer => offer.name).join('; ') + '.');
+      }
     } else if (context.catalogStatus === 'disabled') {
-      parts.push(
-        english
-          ? 'I cannot consult the catalog right now.'
-          : 'No puedo consultar el catálogo en este momento.',
-      );
+      prose(english ? 'I cannot consult the catalog right now.' : 'No puedo consultar el catálogo en este momento.');
     } else {
-      parts.push(
-        english ? 'I did not find available options.' : 'No encontré opciones disponibles.',
-      );
+      prose(english ? 'I did not find available options.' : 'No encontré opciones disponibles.');
     }
   } else if (targetOffer || wantsPrice) {
     const offer = targetOffer ?? context.offers[0];
     if (!offer) {
-      parts.push(
-        context.catalogStatus === 'disabled'
-          ? english
-            ? 'I cannot consult the catalog right now.'
-            : 'No puedo consultar el catálogo en este momento.'
-          : english
-            ? 'I did not find that offer.'
-            : 'No encontré esa oferta.',
-      );
+      prose(context.catalogStatus === 'disabled'
+        ? english ? 'I cannot consult the catalog right now.' : 'No puedo consultar el catálogo en este momento.'
+        : english ? 'I did not find that offer.' : 'No encontré esa oferta.');
     } else if (!policy.policies.priceInformation) {
-      parts.push(
-        english
-          ? 'I cannot inform prices right now.'
-          : 'No puedo informar precios en este momento.',
-      );
-    } else if (offer.priceAmount === null) {
-      parts.push(
-        english
-          ? `The ${offer.name} does not have an informed price.`
-          : `${offer.name} no tiene un precio informado.`,
-      );
+      prose(english ? 'I cannot inform prices right now.' : 'No puedo informar precios en este momento.');
     } else {
-      const amount = formatAmount(offer.currency, offer.priceAmount);
-      parts.push(
-        english
-          ? `The ${offer.name} costs ${amount}.`
-          : `${offer.name} cuesta ${amount}.`,
-      );
+      quote([offer.alias]);
     }
   }
 
   if (accepted.intents.includes('information')) {
     if (context.knowledgeStatus === 'found' && context.knowledgeHits[0]) {
-      const content = context.knowledgeHits[0].content
-        .replace(/^#{1,6}\s*/gm, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      parts.push(content);
+      prose(context.knowledgeHits[0].content.replace(/^#{1,6}\s*/gm, '').replace(/\s+/g, ' ').trim());
     } else if (context.knowledgeStatus === 'not_found') {
-      if (parts.length === 0 || accepted.intents.length === 1) {
-        parts.push(
-          english
-            ? 'I do not have enough information to answer that.'
-            : 'No tengo información suficiente para responder eso.',
-        );
+      if (blocks.length === 0 || accepted.intents.length === 1) {
+        prose(english ? 'I do not have enough information to answer that.' : 'No tengo información suficiente para responder eso.');
       }
     } else if (context.knowledgeStatus === 'disabled') {
-      parts.push(
-        english
-          ? 'I cannot consult the knowledge base right now.'
-          : 'No puedo consultar la base de conocimiento en este momento.',
-      );
+      prose(english ? 'I cannot consult the knowledge base right now.' : 'No puedo consultar la base de conocimiento en este momento.');
     }
   }
 
-  if (parts.length === 0) {
+  if (blocks.length === 0) {
     if (accepted.intents.includes('acknowledgement')) {
-      parts.push(english ? 'You are welcome.' : 'Gracias a ti.');
+      prose(english ? 'You are welcome.' : 'Gracias a ti.');
     } else if (accepted.intents.includes('greeting')) {
-      parts.push(english ? 'Hello, how can I help you?' : 'Hola, ¿en qué puedo ayudarte?');
+      prose(english ? 'Hello, how can I help you?' : 'Hola, ¿en qué puedo ayudarte?');
     } else if (accepted.intents.includes('correction')) {
-      parts.push(english ? 'Understood, I have updated that.' : 'Entendido, lo he actualizado.');
+      prose(english ? 'Understood, I have updated that.' : 'Entendido, lo he actualizado.');
     } else {
-      parts.push(
-        english
-          ? 'I can help you with information about the business.'
-          : 'Puedo ayudarte con información del negocio.',
-      );
+      prose(english ? 'I can help you with information about the business.' : 'Puedo ayudarte con información del negocio.');
     }
   }
-
-  return parts.join(' ');
+  return { blocks };
 }
 
 export function asAgentModel<T>(model: T) {
@@ -366,7 +282,7 @@ export function createDeterministicCommercialModel() {
       if (!context?.accepted) {
         return buildMockResult('No tengo información suficiente.');
       }
-      return buildMockResult(buildDeterministicResponse(context));
+      return buildMockResult(JSON.stringify(buildDeterministicBlocks(context)));
     },
   });
 }

@@ -120,6 +120,34 @@ export function deriveCommunicatedOfferRefs(
   return matched.slice(0, limit).map((entry) => entry.offerRef);
 }
 
+export interface CommercialWorkingMemoryReconciliation {
+  facts: readonly AcceptedFact[];
+  selectionApplied: boolean;
+  currentItemRef: string | null;
+  preferenceApplied: boolean;
+  preferenceText: string | null;
+}
+
+/**
+ * Alinea Working Memory con el estado comercial aplicado del turno. Es
+ * idempotente y no marca ofertas comunicadas: la proyeccion de recentOfferRefs
+ * sigue dependiendo de la aceptacion de la respuesta.
+ */
+export function reconcileWorkingMemory(
+  current: WorkingMemory,
+  reconciliation: CommercialWorkingMemoryReconciliation,
+): WorkingMemory {
+  let next = applyAcceptedFacts(current, reconciliation.facts);
+  if (reconciliation.currentItemRef) {
+    next = { ...next, currentItemRef: reconciliation.currentItemRef };
+  }
+  if (reconciliation.preferenceApplied) {
+    const value = reconciliation.preferenceText?.trim();
+    next = { ...next, preferences: value ? [value] : [] };
+  }
+  return workingMemorySchema.parse(next);
+}
+
 export function applyAcceptedFacts(
   current: WorkingMemory,
   facts: readonly AcceptedFact[],

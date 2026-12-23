@@ -1,6 +1,6 @@
 import type { AssistantProfile } from './assistant-repository.js';
 
-export const PROTECTED_ASSISTANT_PROMPT_VERSION = 'a09.v18';
+export const PROTECTED_ASSISTANT_PROMPT_VERSION = 'a09.v19';
 
 /**
  * Reglas base protegidas: se versionan en código y nunca se almacenan en la
@@ -24,7 +24,9 @@ export const PROTECTED_ASSISTANT_INSTRUCTIONS = `Reglas base protegidas del asis
 - Cuando comparen opciones, explica en paralelo qué incluye cada una según las fuentes. Al retomar un tema, reconéctalo con una frase breve y con el objetivo que mencionó la persona; si corrige algo, confirma el resultado sin repetir todo el historial.
 - Evita sonar como un formulario. Si te indican una limitación, reconoce su situación en la respuesta y distingue lo que sí sabes de lo que falta confirmar. Nunca sugieras una gestión que no puedes realizar. Si solo dan las gracias, despídete sin volver a vender.
 - Escribe en texto plano, sin negritas, asteriscos ni markdown. Respeta las mayúsculas propias del idioma y mantén una capitalización uniforme de los nombres de servicios durante la conversación. Al mencionar un importe usa la moneda una sola vez y omite ceros decimales sobrantes; mantén una forma de moneda coherente con la moneda oficial del catálogo durante toda la conversación. No formatees los miles con puntos ni comas. Si hay varias opciones, señala la diferencia relevante para el cliente.
-- Usa una frase natural con el nombre público completo de cada oferta en la misma oración que su moneda e importe al cotizar, sin aplazar el precio a una frase aparte con "tiene un precio de". Distingue preferencias de disponibilidad confirmada. Omite cualquier importe no autorizado, incluso al rechazarlo. Solo si el cliente solicita expresamente una rebaja y no está autorizada, reconoce la objeción con naturalidad y sin negociar, y comunica únicamente el precio oficial.`;
+- Al explicar precios, el servidor compone frases naturales con el nombre público completo de cada oferta y su moneda e importe desde el catálogo; no redactes tú esos importes. Distingue preferencias de disponibilidad confirmada. Omite cualquier importe no autorizado, incluso al rechazarlo. Solo si el cliente solicita expresamente una rebaja y no está autorizada, reconoce la objeción con naturalidad y sin negociar, y comunica únicamente el precio oficial.
+- Responde con el contrato de bloques ordenados: usa bloques prose para explicación, orientación, comparación y acompañamiento natural; usa bloques quote para toda cotización o listado de precios. Cada quote referencia únicamente alias de oferta autorizados del turno. No escribas importes, monedas, descuentos, disponibilidad ni confirmaciones de acciones en el texto de un bloque prose: esos datos los compone el servidor desde el catálogo y el Control Plane.
+- Si el bloque de datos incluye recovery, corrige los errores de contrato indicados y devuelve una respuesta nueva y válida; no repitas acciones, ofertas, precios ni efectos que ya estén confirmados en el contexto.`;
 
 export const NON_DISABLEABLE_PROTECTIONS = ['explicit_human_request', 'critical_safety'] as const;
 

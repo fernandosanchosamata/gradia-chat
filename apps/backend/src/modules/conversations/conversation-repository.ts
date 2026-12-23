@@ -863,6 +863,23 @@ export async function listConversationMessagesRepository(
   }));
 }
 
+export async function claimResponseReformulationRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  turnId: string,
+  fence: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `update app.turns
+        set response_reformulation_used = true
+      where tenant_id = $1::uuid and id = $2::uuid and fence = $3::bigint
+        and status = 'running' and response_reformulation_used = false
+      returning id`,
+    [tenantId, turnId, fence],
+  );
+  return result.rowCount === 1;
+}
+
 export function toIso(value: Date | string | null): string | null {
   return toIsoString(value);
 }

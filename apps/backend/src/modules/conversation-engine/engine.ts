@@ -18,7 +18,7 @@ import {
 } from '../assistant-config/assistant-instructions.js';
 import { getAssistantForTenant } from '../assistant-config/assistant-repository.js';
 import type { AssistantProfile } from '../assistant-config/assistant-repository.js';
-import type { CatalogItemSummary, CatalogOffer } from '../catalog/catalog-contracts.js';
+import { decodeCatalogOfferRef, type CatalogItemSummary, type CatalogOffer } from '../catalog/catalog-contracts.js';
 import type { CatalogService } from '../catalog/catalog-service.js';
 import { protectedText } from '../catalog/catalog-visibility.js';
 import type {
@@ -30,11 +30,13 @@ import type { CommercialControlService } from '../commercial-control/commercial-
 import type { KnowledgeService } from '../knowledge/knowledge-service.js';
 import {
   claimPendingTurnRepository,
+  claimResponseReformulationRepository,
   finishTurnRepository,
   getEffectiveHistoryRepository,
   insertPendingAssistantMessageRepository,
   validateAuthorizedTurnRepository,
 } from '../conversations/conversation-repository.js';
+import type { Logger } from '../../infrastructure/observability/logger.js';
 import type {
   AuthorizedTurnContext,
   TurnResult,
@@ -51,6 +53,9 @@ import {
 } from './agent-context.js';
 import { AGENT_MEMORY_OPTIONS, ensureFencedThread, memoryClaim, updateFencedThread } from './native-memory.js';
 import { createCommercialControlTools } from './commercial-tools.js';
+import { commercialResponseSchema, validateCommercialResponseBlocks } from './commercial-blocks.js';
+import { composeActionFallback, composeCommercialResponse, type ComposedCommercialResponse } from './response-composer.js';
+import { guardComposedResponse } from './commercial-guard.js';
 import { guardCandidateResponse, type OutputGuardContext } from './output-guard.js';
 import {
   isStandalonePriceObjection,
@@ -59,9 +64,8 @@ import {
   type RawSemanticTurn,
 } from './semantic-schema.js';
 import {
-  applyAcceptedFacts,
-  deriveCommunicatedOfferRefs,
   parseWorkingMemory,
+  reconcileWorkingMemory,
   workingMemorySchema,
   type WorkingMemory,
 } from './working-memory.js';
@@ -74,6 +78,7 @@ export interface ConversationEngineDependencies {
   commercialControl: CommercialControlService;
   semanticModel: MastraModelConfig;
   commercialModel: MastraModelConfig;
+  logger?: Logger;
 }
 
 export interface ConversationEngine {
@@ -310,7 +315,27 @@ export function createConversationEngine(
     commercialControl,
     semanticModel,
     commercialModel,
+    logger,
   } = deps;
+
+  type ReformulationClaim =
+    | { kind: 'claimed' }
+    | { kind: 'already_used' }
+    | { kind: 'not_authorized'; reasonCode: string };
+
+  async function claimResponseReformulation(
+    tenantId: string,
+    context: AuthorizedTurnContext,
+  ): Promise<ReformulationClaim> {
+    return db.withTenant(tenantId, async (client) => {
+      const invalid = await validateAuthorizedTurnRepository(client, context, context.configRevision);
+      if (invalid) return { kind: 'not_authorized', reasonCode: invalid };
+      const claimed = await claimResponseReformulationRepository(
+        client, tenantId, context.turnId, context.processingFence,
+      );
+      return claimed ? { kind: 'claimed' } : { kind: 'already_used' };
+    });
+  }
 
   // Only a query whose terms resolve to one public offer may use token search.
   // The catalog service still applies tenant scope and protected-term filters.
@@ -618,6 +643,7 @@ export function createConversationEngine(
         model: semanticModel,
       });
 
+      const semanticStarted = Date.now();
       let rawSemantic: RawSemanticTurn;
       try {
         abortSignal?.throwIfAborted();
@@ -634,12 +660,31 @@ export function createConversationEngine(
           },
         );
         abortSignal?.throwIfAborted();
+        const usage = semanticResult.totalUsage ?? semanticResult.usage;
+        logger?.info('semantic.generation', {
+          mode: 'initial',
+          outcome: 'ok',
+          agentExecutions: 1,
+          modelSteps: Array.isArray(semanticResult.steps) ? semanticResult.steps.length : 0,
+          inputTokens: typeof usage?.inputTokens === 'number' ? usage.inputTokens : null,
+          outputTokens: typeof usage?.outputTokens === 'number' ? usage.outputTokens : null,
+          durationMs: Date.now() - semanticStarted,
+        });
         const parsed = semanticTurnSchema.safeParse(semanticResult.object);
         if (!parsed.success) {
           return failTurn(tenantId, context, 'semantic_invalid', false);
         }
         rawSemantic = parsed.data;
       } catch (error) {
+        logger?.info('semantic.generation', {
+          mode: 'initial',
+          outcome: 'error',
+          agentExecutions: 1,
+          modelSteps: 0,
+          inputTokens: null,
+          outputTokens: null,
+          durationMs: Date.now() - semanticStarted,
+        });
         if (abortSignal?.aborted) return failTurn(tenantId, context, 'turn_timeout', true);
         return failTurn(
           tenantId,
@@ -1113,9 +1158,11 @@ export function createConversationEngine(
       });
 
       const aliasByOfferRef = new Map<string, string>();
+      const offersByAlias = new Map<string, CatalogOffer>();
       const offerContexts = offers.map((offer, index) => {
         const alias = `offer-${index + 1}`;
         aliasByOfferRef.set(offer.offerRef, alias);
+        offersByAlias.set(alias, offer);
         return toCommercialOfferContext(offer, assistant.allowPriceInformation, alias);
       });
       const acceptedForModel: AcceptedInterpretation = {
@@ -1153,11 +1200,37 @@ export function createConversationEngine(
         tools: { setCommercialSelection, recordPreference },
         memory,
       });
+      const recoveryAgent = new Agent({
+        id: 'gradia-commercial-recovery-agent',
+        name: 'gradia-commercial-recovery-agent',
+        instructions: commercialInstructions,
+        model: commercialModel,
+        memory,
+      });
+      const localeTags = [assistant.language];
+      const logGeneration = (
+        mode: 'initial' | 'reformulation',
+        outcome: 'ok' | 'error',
+        result: any,
+        durationMs: number,
+      ) => {
+        const usage = result?.totalUsage ?? result?.usage;
+        logger?.info('commercial.generation', {
+          mode,
+          outcome,
+          agentExecutions: 1,
+          modelSteps: Array.isArray(result?.steps) ? result.steps.length : 0,
+          inputTokens: typeof usage?.inputTokens === 'number' ? usage.inputTokens : null,
+          outputTokens: typeof usage?.outputTokens === 'number' ? usage.outputTokens : null,
+          durationMs,
+        });
+      };
 
-      let candidateText: string;
+      let initialResult: any = null;
+      const initialStarted = Date.now();
       try {
         abortSignal?.throwIfAborted();
-        const commercialResult = await commercialAgent.generate(
+        initialResult = await commercialAgent.generate(
           buildCommercialMessages(commercialContext, visibleHistory, context.inboundText),
           {
             ...(abortSignal && { abortSignal }),
@@ -1166,6 +1239,11 @@ export function createConversationEngine(
               resource: context.resourceId,
               options: AGENT_MEMORY_OPTIONS,
             },
+            structuredOutput: {
+              schema: commercialResponseSchema,
+              errorStrategy: 'strict',
+              jsonPromptInjection: 'inline',
+            },
             maxSteps: 2,
             prepareStep: ({ stepNumber }) => needsSelectionTool && stepNumber === 0
               ? { activeTools: ['setCommercialSelection'], toolChoice: 'required' }
@@ -1173,20 +1251,20 @@ export function createConversationEngine(
           },
         );
         abortSignal?.throwIfAborted();
-        candidateText = typeof commercialResult.text === 'string' ? commercialResult.text.trim() : '';
+        logGeneration('initial', 'ok', initialResult, Date.now() - initialStarted);
       } catch (error) {
+        logGeneration('initial', 'error', null, Date.now() - initialStarted);
         if (abortSignal?.aborted) return failTurn(tenantId, context, 'turn_timeout', true);
-        return failTurn(
-          tenantId,
-          context,
-          errorLooksInvalid(error) ? 'generation_invalid' : 'generation_unavailable',
-          !errorLooksInvalid(error),
-        );
+        if (!errorLooksInvalid(error)) {
+          return failTurn(tenantId, context, 'generation_unavailable', true);
+        }
       }
 
       let turnActions: CommercialTurnActionSummary[];
+      let commercialState: Awaited<ReturnType<CommercialControlService['getState']>>;
       try {
         turnActions = await commercialControl.listTurnActions(tenantId, context.turnId);
+        commercialState = await commercialControl.getState(tenantId, context.conversationId);
       } catch {
         return failTurn(tenantId, context, 'commercial_state_unavailable', true);
       }
@@ -1198,6 +1276,22 @@ export function createConversationEngine(
           (action) => action.actionType === 'preference' && action.status === 'applied',
         ),
       };
+      const offerMatchesCommercialState = (offer: CatalogOffer): boolean => {
+        if (!commercialState) return false;
+        const decoded = decodeCatalogOfferRef(offer.offerRef);
+        if (!decoded) return false;
+        return decoded.type === 'variant'
+          ? commercialState.selectedVariantId === decoded.id
+          : commercialState.selectedItemId === decoded.id && commercialState.selectedVariantId === null;
+      };
+      const actionSelectionOfferRef = commercialActionState.selectionApplied
+        ? (offers.find(offer => offer.offerRef === acceptedSelectionOfferRef &&
+            offerMatchesCommercialState(offer))?.offerRef ??
+          offers.find(offer => offerMatchesCommercialState(offer))?.offerRef ?? null)
+        : null;
+      const actionPreferenceText = commercialActionState.preferenceApplied
+        ? commercialState?.preferenceText ?? null
+        : null;
 
       if (needsSelectionTool && !commercialActionState.selectionApplied) {
         return failTurn(tenantId, context, 'selection_not_applied', false);
@@ -1233,6 +1327,172 @@ export function createConversationEngine(
           durationSources,
         };
       }
+
+      const allowedQuoteOfferRefs = new Set(
+        assistant.allowPriceInformation
+          ? offers.filter(offer => offer.priceAmount === null
+            ? (!subject || subject.offerRef === offer.offerRef)
+            : finalGuardContext.allowedPrices.some(price =>
+                price.offerName === offer.name && price.currency === offer.currency &&
+                Math.abs(price.amount - Number(offer.priceAmount)) < 0.0001))
+            .map(offer => offer.offerRef)
+          : [],
+      );
+      const requiredQuoteOfferRefs = finalGuardContext.coverage?.priceRequested && subject
+        ? [subject.offerRef] : [];
+      const recoverableGuardCodes = new Set([
+        'commercial_invalid_blocks',
+        'commercial_unknown_offer_alias',
+        'commercial_quote_offer_not_allowed',
+        'guard_missing_price',
+        'guard_ungrounded_price',
+      ]);
+      type BlockEvaluation =
+        | { ok: true; composed: ComposedCommercialResponse }
+        | { ok: false; reasonCode: string; feedback: string; recoverable: boolean };
+      const evaluateBlocks = (input: unknown): BlockEvaluation => {
+        const validation = validateCommercialResponseBlocks(input, {
+          offersByAlias,
+          allowedQuoteOfferRefs,
+          requiredQuoteOfferRefs,
+          priceAllowed: assistant.allowPriceInformation,
+        });
+        if (!validation.ok) {
+          return {
+            ok: false,
+            reasonCode: validation.reasonCode,
+            feedback: validation.feedback,
+            recoverable: validation.reasonCode !== 'guard_price_not_allowed',
+          };
+        }
+        let composed: ComposedCommercialResponse;
+        try {
+          composed = composeCommercialResponse(validation.response, offersByAlias, assistant.language);
+        } catch {
+          return {
+            ok: false,
+            reasonCode: 'commercial_invalid_blocks',
+            feedback: 'No se pudo componer la respuesta desde los bloques; revisa aliases y estructura.',
+            recoverable: true,
+          };
+        }
+        const guard = guardComposedResponse(composed.text, finalGuardContext, composed, localeTags);
+        if (!guard.ok) {
+          return {
+            ok: false,
+            reasonCode: guard.reasonCode,
+            feedback: 'La respuesta no cumple las invariantes de seguridad o composición; corrígela sin inventar datos.',
+            recoverable: recoverableGuardCodes.has(guard.reasonCode),
+          };
+        }
+        return { ok: true, composed };
+      };
+
+      let evaluation: BlockEvaluation;
+      if (initialResult) {
+        evaluation = evaluateBlocks(initialResult.object);
+      } else {
+        evaluation = {
+          ok: false,
+          reasonCode: 'commercial_invalid_blocks',
+          feedback: 'La respuesta anterior no cumplió el schema de bloques; devuelve solo bloques prose/quote válidos.',
+          recoverable: true,
+        };
+      }
+
+      if (!evaluation.ok && evaluation.recoverable) {
+        let claim: ReformulationClaim;
+        try {
+          claim = await claimResponseReformulation(tenantId, context);
+        } catch {
+          return failTurn(tenantId, context, 'response_persistence_failed', true);
+        }
+        if (claim.kind === 'not_authorized') {
+          if (claim.reasonCode === 'turn_lease_expired') {
+            return { kind: 'failed', reasonCode: claim.reasonCode, retryable: true };
+          }
+          if (claim.reasonCode.startsWith('turn_')) {
+            return { kind: 'skipped', reasonCode: claim.reasonCode };
+          }
+          return skipTurn(tenantId, context, claim.reasonCode);
+        }
+        if (claim.kind === 'claimed') {
+          const recoveryStarted = Date.now();
+          try {
+            abortSignal?.throwIfAborted();
+            const recoveryResult = await recoveryAgent.generate(
+              buildCommercialMessages(
+                { ...commercialContext, recovery: { errors: [evaluation.feedback] } },
+                visibleHistory,
+                context.inboundText,
+              ),
+              {
+                ...(abortSignal && { abortSignal }),
+                memory: {
+                  thread: context.threadId,
+                  resource: context.resourceId,
+                  options: AGENT_MEMORY_OPTIONS,
+                },
+                structuredOutput: {
+                  schema: commercialResponseSchema,
+                  errorStrategy: 'strict',
+                  jsonPromptInjection: 'inline',
+                },
+                activeTools: [],
+                toolChoice: 'none',
+                maxSteps: 1,
+              },
+            );
+            abortSignal?.throwIfAborted();
+            logGeneration('reformulation', 'ok', recoveryResult, Date.now() - recoveryStarted);
+            evaluation = evaluateBlocks(recoveryResult.object);
+          } catch (error) {
+            logGeneration('reformulation', 'error', null, Date.now() - recoveryStarted);
+            if (abortSignal?.aborted) return failTurn(tenantId, context, 'turn_timeout', true);
+            if (!errorLooksInvalid(error)) {
+              return failTurn(tenantId, context, 'generation_unavailable', true);
+            }
+            evaluation = {
+              ok: false,
+              reasonCode: 'commercial_invalid_blocks',
+              feedback: 'La respuesta de reformulación no cumplió el schema de bloques.',
+              recoverable: true,
+            };
+          }
+        }
+      }
+
+      if (!evaluation.ok) {
+        if ((evaluation.reasonCode === 'guard_ungrounded_price' ||
+             evaluation.reasonCode === 'guard_discount_not_allowed') &&
+            accepted.intents.includes('discount') &&
+            !assistant.allowAuthorizedDiscount && turnActions.length === 0) {
+          // Discard the entire untrusted quote/promise. A refusal has no monetary claims or effects.
+          return guardAndSave(discountRefusal, makeGuardContext({ offers, knowledgeHits }));
+        }
+        if (commercialActionState.selectionApplied || commercialActionState.preferenceApplied) {
+          const fallback = composeActionFallback({
+            language: assistant.language,
+            selectionOfferName: actionSelectionOfferRef
+              ? offers.find(offer => offer.offerRef === actionSelectionOfferRef)?.name ?? null
+              : null,
+            selectionApplied: commercialActionState.selectionApplied,
+            preference: actionPreferenceText,
+            preferenceApplied: commercialActionState.preferenceApplied,
+          });
+          const fallbackGuard = guardComposedResponse(fallback.text, finalGuardContext, fallback, localeTags);
+          if (fallbackGuard.ok) {
+            evaluation = { ok: true, composed: fallback };
+          } else {
+            return failTurn(tenantId, context, fallbackGuard.reasonCode, false);
+          }
+        } else {
+          return failTurn(tenantId, context, evaluation.reasonCode, false);
+        }
+      }
+
+      let composed = evaluation.composed;
+      let candidateText = composed.text;
       // A reaction to cost alone neither requests nor rules out a concession.
       if (!english && !turnActions.length && accepted.intents.length === 1 &&
           accepted.intents[0] === 'price_objection' && accepted.safetySignal === 'none' &&
@@ -1241,22 +1501,32 @@ export function createConversationEngine(
         candidateText = assistant.canRecommend && assistant.canQueryCatalog
           ? 'Entiendo, es una inversión importante. ¿Quieres que revisemos otras opciones?'
           : 'Entiendo que el precio te preocupe. Puedes tomarte tu tiempo para decidir.';
-      }
-      const guard = guardCandidateResponse(candidateText, finalGuardContext);
-      if (!guard.ok) {
-        if ((guard.reasonCode === 'guard_ungrounded_price' ||
-             guard.reasonCode === 'guard_discount_not_allowed') &&
-            accepted.intents.includes('discount') &&
-            !assistant.allowAuthorizedDiscount && turnActions.length === 0) {
-          // Discard the entire untrusted quote/promise. A refusal has no monetary claims or effects.
-          return guardAndSave(discountRefusal, makeGuardContext({ offers, knowledgeHits }));
-        }
-        return failTurn(tenantId, context, guard.reasonCode, false);
+        composed = { text: candidateText, facts: [], monetaryValues: [], communicatedOfferRefs: [] };
       }
 
-      const resolvedCurrentRef =
-        acceptedSelectionOfferRef ?? accepted.references.find((reference) => reference.offerRef !== null)?.offerRef ?? null;
-      const recentOfferRefs = deriveCommunicatedOfferRefs(candidateText, offers, 5);
+      const priceMigrated = composed.facts.length > 0 ||
+        finalGuardContext.coverage?.priceRequested === true || accepted.intents.includes('price');
+      if (priceMigrated) {
+        const legacy = guardCandidateResponse(candidateText, finalGuardContext);
+        if (!legacy.ok) {
+          logger?.warn('guard.shadow_price_discrepancy', {
+            route: 'commercial_blocks',
+            legacyReasonCode: legacy.reasonCode,
+            newBlocked: false,
+            quoteCount: composed.facts.length,
+          });
+        } else {
+          logger?.debug('guard.shadow_price_agreement', {
+            route: 'commercial_blocks',
+            quoteCount: composed.facts.length,
+          });
+        }
+      }
+
+      const resolvedCurrentRef = commercialActionState.selectionApplied
+        ? actionSelectionOfferRef
+        : accepted.references.find((reference) => reference.offerRef !== null)?.offerRef ?? null;
+      const recentOfferRefs = composed.communicatedOfferRefs.slice(0, 5);
 
       let workingMemoryResult:
         | { ok: true }
@@ -1265,13 +1535,15 @@ export function createConversationEngine(
         workingMemoryResult = await updateWorkingMemoryLocked(
           tenantId,
           commercialAuthorization,
-          (current) => {
-            const applied = turnActions.some(a=>a.actionType==='preference' && a.status==='applied');
-            const facts = applied ? accepted.facts : accepted.facts.filter(f=>f.kind!=='preference');
-            let next = applyAcceptedFacts(current, facts);
-            if (resolvedCurrentRef) next = { ...next, currentItemRef: resolvedCurrentRef };
-            return next;
-          },
+          (current) => reconcileWorkingMemory(current, {
+            facts: commercialActionState.preferenceApplied
+              ? accepted.facts
+              : accepted.facts.filter(fact => fact.kind !== 'preference'),
+            selectionApplied: commercialActionState.selectionApplied,
+            currentItemRef: resolvedCurrentRef,
+            preferenceApplied: commercialActionState.preferenceApplied,
+            preferenceText: actionPreferenceText,
+          }),
         );
       } catch (error) {
         if (isRunFenceConflictError(error)) return { kind: 'skipped', reasonCode: 'turn_fence_stale' };
@@ -1286,7 +1558,8 @@ export function createConversationEngine(
           : { kind: 'skipped', reasonCode: workingMemoryResult.reasonCode };
       }
 
-      return guardAndSave(candidateText, finalGuardContext, recentOfferRefs);
+      return savePendingResponse(tenantId, context, candidateText, recentOfferRefs);
+
     },
   };
   return engine;

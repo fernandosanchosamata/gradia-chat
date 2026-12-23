@@ -430,6 +430,24 @@ export function guardCandidateResponse(
   text: string,
   context: OutputGuardContext,
 ): OutputGuardResult {
+  return evaluateCandidateResponse(text, context, false);
+}
+
+// Fase 1: las rutas de precio ya migradas usan el compositor y una invariante
+// de literales monetarios. El resto de guardas heredadas siguen bloqueando
+// hasta que exista un sustituto equivalente.
+export function guardCandidateResponseWithoutPriceGrounding(
+  text: string,
+  context: OutputGuardContext,
+): OutputGuardResult {
+  return evaluateCandidateResponse(text, context, true);
+}
+
+function evaluateCandidateResponse(
+  text: string,
+  context: OutputGuardContext,
+  skipPriceGrounding: boolean,
+): OutputGuardResult {
   const trimmed = text.trim();
   if (trimmed.length === 0) return { ok: false, reasonCode: 'guard_empty_response' };
   if (trimmed.length > MAX_RESPONSE_LENGTH) {
@@ -486,15 +504,15 @@ export function guardCandidateResponse(
   // Only the complete server template may mention a rejected bid. Check the minimum as usual.
   const bid = context.rejectedAmount;
   const only = context.allowedPrices[0];
-  if (bid !== undefined && !(context.minimumVerified && context.allowedPrices.length === 1 &&
+  if (!skipPriceGrounding && bid !== undefined && !(context.minimumVerified && context.allowedPrices.length === 1 &&
       only?.currency === 'PEN' && bid > 0 && bid < only.amount &&
       trimmed === rejectedQuote(bid, only.amount, only.offerName))) {
     return { ok: false, reasonCode: 'guard_ungrounded_price' };
   }
   const priceText = normalize(bid === undefined ? monetaryText : monetaryText.slice(rejectedPrefix(bid).length));
-  const priceMentions = extractPriceMentions(priceText, allowedCurrencies);
-  const unlistedCurrency = hasUnlistedCurrencyCode(monetaryText, allowedCurrencies);
-  if (priceMentions.length > 0 || unlistedCurrency) {
+  const priceMentions = skipPriceGrounding ? [] : extractPriceMentions(priceText, allowedCurrencies);
+  const unlistedCurrency = skipPriceGrounding ? false : hasUnlistedCurrencyCode(monetaryText, allowedCurrencies);
+  if (!skipPriceGrounding && (priceMentions.length > 0 || unlistedCurrency)) {
     if (!context.priceInformationAllowed) {
       return { ok: false, reasonCode: 'guard_price_not_allowed' };
     }
@@ -518,7 +536,7 @@ export function guardCandidateResponse(
         !/\b(?:no (?:tengo|puedo confirmar|conozco|dispongo)|cannot confirm|do not know|don't know)\b[^.!?;]*\b(?:duracion|cuanto dura|duration|how long)\b/.test(normalizedText)) {
       return { ok: false, reasonCode: 'guard_missing_duration' };
     }
-    if (coverage.priceRequested && !priceMentions.length) {
+    if (!skipPriceGrounding && coverage.priceRequested && !priceMentions.length) {
       return { ok: false, reasonCode: 'guard_missing_price' };
     }
   }

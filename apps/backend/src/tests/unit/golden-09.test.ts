@@ -28,7 +28,7 @@ describe('Golden 09 offline',()=>{
     vi.stubEnv('OPENROUTER_API_KEY',undefined);
     try {
       const {openBatch} = await import('../helpers/a09-naturalidad-provider.js');
-      expect(()=>openBatch(1)).toThrow(approval==='GOLDEN-09'?'missing_key':'approval_or_version');
+      expect(()=>openBatch(1)).toThrow('approval_or_version');
     } finally { vi.unstubAllEnvs(); vi.resetModules(); }
   });
   it.each(['GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5'])('%s exige aprobación propia y amplía el límite de tokens del juez',async batch=>{

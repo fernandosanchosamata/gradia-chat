@@ -24,7 +24,7 @@ describe('Golden 08 offline',()=>{
       } finally { vi.unstubAllEnvs(); }
     },
   );
-  it('R4 exige la versión vigente y la credencial antes de crear registro',async()=>{
+  it('R4 rechaza una versión histórica antes de crear registro o abrir el proveedor',async()=>{
     vi.resetModules();
     vi.stubEnv('A09_PAID','GOLDEN-08-R4');
     vi.stubEnv('A09_APPROVED_BATCH','GOLDEN-08-R4');
@@ -32,7 +32,7 @@ describe('Golden 08 offline',()=>{
     vi.stubEnv('npm_command','exec');
     try {
       const {openBatch} = await import('../helpers/a09-naturalidad-provider.js');
-      expect(()=>openBatch(1)).toThrow('missing_key');
+      expect(()=>openBatch(1)).toThrow('approval_or_version');
     } finally { vi.unstubAllEnvs(); }
   });
   const output = (answer:string)=>({answer,selected:null,variant:null,actions:[]});

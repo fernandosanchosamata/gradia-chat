@@ -38,7 +38,7 @@ export function createSyntheticChannelTasks(config: AppConfig, options: LocalCha
       new Set(targets.map(t => JSON.stringify([t.tenantId, t.accountId, t.conversationId]))).size !== targets.length) {
     throw new Error('invalid_channel_targets');
   }
-  const executor = createChannelExecutor(config, options.models);
+  const executor = createChannelExecutor(config, options.models, logger);
 
   async function publish(destination: string, jobId: string, generation: string, scheduleTime: Date) {
     const name = createHash('sha256').update([destination, jobId, generation].join('/')).digest('hex');

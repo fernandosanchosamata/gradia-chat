@@ -4,6 +4,7 @@ import { dispatchMessage } from '../../modules/channels/send-gate.js';
 import { createConversationMemory, memoryClaim } from '../../modules/conversation-engine/native-memory.js';
 import { createChannelWorker } from '../../application/channel-worker.js';
 import { createDeterministicSemanticModel, createDeterministicCommercialModel } from '../../modules/conversation-engine/deterministic-models.js';
+import { extractTurnContextFromPrompt, type CommercialModelContext } from '../../modules/conversation-engine/agent-context.js';
 import { createDeterministicEmbeddingProvider } from '../../modules/knowledge/knowledge-embeddings.js';
 import { PostgresDatabase } from '../../infrastructure/postgres/database.js';
 import { checkpointTurn, claimChannelJob } from '../../modules/jobs/channel-job-repository.js';
@@ -381,15 +382,34 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
     const conversationId = 'p5-' + randomUUID();
     conversationKeys.push(conversationId);
     let candidate = '';
+    let quotePlanBasico = false;
     const worker = createChannelWorker(config, {
       embeddingProvider:createDeterministicEmbeddingProvider(),
       semanticModel:createDeterministicSemanticModel() as never,
       commercialModel:new MastraLanguageModelV2Mock({
         provider:'gradia-test',modelId:'p5-send',
-        doGenerate:async () => ({
-          content:[{type:'text',text:candidate}],finishReason:'stop',
-          usage:{inputTokens:1,outputTokens:1,totalTokens:2},warnings:[],
-        }),
+        doGenerate:async ({prompt}) => {
+          if (quotePlanBasico) {
+            const ctx = extractTurnContextFromPrompt(prompt) as CommercialModelContext;
+            const plan = ctx.offers.find(offer => offer.name === 'Plan Básico')!;
+            return {
+              content: [{ type: 'text', text: JSON.stringify({
+                blocks: [{ type: 'quote', offers: [plan.alias] }],
+              }) }],
+              finishReason: 'stop',
+              usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+              warnings: [],
+            };
+          }
+          return {
+            content: [{ type: 'text', text: JSON.stringify({
+              blocks: [{ type: 'prose', text: candidate }],
+            }) }],
+            finishReason: 'stop',
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+            warnings: [],
+          };
+        },
       }) as never,
     }, {
       tenantId:TENANT_ALPHA,accountId:testAccountId,conversationId,
@@ -407,6 +427,7 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
         ['Plan Básico: 49 PEN.',null],
       ] as const) {
         candidate = answer;
+        quotePlanBasico = reason === null;
         const raw = webhookPayload({eventId:randomUUID(),messageId:randomUUID(),text:'¿Qué planes ofrecen?',
           conversationId,accountId:testAccountId});
         expect((await postWebhook(raw)).status).toBe(200);
@@ -420,7 +441,8 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
           expect(await worker.runNext()).toBe('accepted');
           expect(await worker.runNext()).toBeNull();
           expect(sent).toHaveLength(1);
-          expect(sent[0]).toContain(answer);
+          expect(sent[0]).toContain('Plan Básico');
+          expect(sent[0]).toContain('49');
         }
       }
     } finally {

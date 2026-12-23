@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AppConfig } from '../config/config.js';
+import type { Logger } from '../infrastructure/observability/logger.js';
 import { PostgresDatabase } from '../infrastructure/postgres/database.js';
 import { createCatalogService } from '../modules/catalog/catalog-service.js';
 import { createCommercialControlService } from '../modules/commercial-control/commercial-service.js';
@@ -17,7 +18,7 @@ export type ChannelModels = Pick<ConversationEngineDependencies, 'semanticModel'
 
 // One durable step per invocation. The transport that wakes this worker is
 // independent of the webhook. No implicit polling or provider credentials.
-export function createChannelExecutor(config: AppConfig, models: ChannelModels) {
+export function createChannelExecutor(config: AppConfig, models: ChannelModels, logger?: Logger) {
   const worker = randomUUID();
   const db = new PostgresDatabase(config.database);
   // Native storage must not compete for the last connection held by a WM guard.
@@ -31,6 +32,7 @@ export function createChannelExecutor(config: AppConfig, models: ChannelModels) 
     catalogService: createCatalogService(db),
     commercialControl: createCommercialControlService(db),
     knowledgeService: createKnowledgeService({ db, vectorStore, embeddingProvider: models.embeddingProvider }),
+    ...(logger ? { logger } : {}),
   });
   return {
     head(target: ChannelTarget, includeFuture: boolean) {
