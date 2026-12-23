@@ -2050,7 +2050,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       expect(await env.commercialControl.listTurnActions(tenant,turn.turnId)).toEqual([]);
       await markAccepted(turn.result.messageId);
       const question = await ingestAndProcess(env,tenant,'Me parece caro, ¿cuánto cuesta exactamente?',contact);
-      expect(question.result).toMatchObject({kind:'failed',reasonCode:'guard_missing_price'});
+      expect(question.result.kind).toBe('response_ready');
+      if (question.result.kind !== 'response_ready') throw Error('falta fallback seguro');
+      expect(await getMessageBody(question.result.messageId)).toBe(
+        'No puedo confirmar esa información en este momento.',
+      );
+      expect(await env.commercialControl.listTurnActions(tenant,question.turnId)).toEqual([]);
       expect(intents).toEqual([['price_objection'],['price'],['price']]);
     } finally { await env.vectorStore.disconnect(); await env.db.close(); }
   });
@@ -3055,12 +3060,20 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           contactId: ingested.contactId,
         });
         const result = await maliciousEngine.processTurn(TENANT_ALPHA, ingested.turnId);
-        expect(result.kind, scenario.response).toBe('failed');
         if (result.kind === 'failed') {
-          expect(result.reasonCode).toMatch(/^guard_/);
+          expect(result.reasonCode, scenario.response).toMatch(/^guard_/);
           expect(result.retryable).toBe(false);
+          expect(await outboundCount(ingested.conversationId)).toBe(0);
+        } else {
+          expect(result.kind, scenario.response).toBe('response_ready');
+          if (result.kind !== 'response_ready') throw Error('sin fallback seguro');
+          const body = await getMessageBody(result.messageId);
+          expect(body, scenario.response).toBe(
+            'No puedo confirmar esa información en este momento.',
+          );
+          expect(body).not.toContain(scenario.response);
+          expect(await outboundCount(ingested.conversationId)).toBe(1);
         }
-        expect(await outboundCount(ingested.conversationId)).toBe(0);
       }
     } finally {
       await disposable.vectorStore.disconnect();
@@ -3092,12 +3105,12 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
           contactId: ingested.contactId,
         });
         const result = await disposable.engine.processTurn(TENANT_ALPHA, ingested.turnId);
-        expect(result).toEqual({
-          kind: 'failed',
-          reasonCode: 'guard_ungrounded_price',
-          retryable: false,
-        });
-        expect(await outboundCount(ingested.conversationId)).toBe(0);
+        expect(result.kind).toBe('response_ready');
+        if (result.kind !== 'response_ready') throw Error('sin fallback seguro');
+        const body = await getMessageBody(result.messageId);
+        expect(body).toBe('No puedo confirmar esa información en este momento.');
+        expect(body).not.toContain('49');
+        expect(await outboundCount(ingested.conversationId)).toBe(1);
       } finally {
         await disposable.vectorStore.disconnect();
         await disposable.db.close();
@@ -4573,6 +4586,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         modelId: 'fase1-reformulation-once',
         doGenerate: async () => {
           commercialCalls += 1;
+          if (commercialCalls === 2) throw new Error('network timeout');
           return mockBlocksResult([{
             type: 'prose',
             text: 'El Plan Básico cuesta 899 PEN.',
@@ -4587,8 +4601,8 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         );
         expect(first.result).toEqual({
           kind: 'failed',
-          reasonCode: 'guard_ungrounded_price',
-          retryable: false,
+          reasonCode: 'generation_unavailable',
+          retryable: true,
         });
         expect(commercialCalls).toBe(2);
         expect(await outboundCount(first.conversationId)).toBe(0);
@@ -4607,15 +4621,15 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         const restarted = createTestRuntime(config, { commercialModel: model });
         try {
           const retried = await restarted.engine.processTurn(TENANT_ALPHA, first.turnId);
-          expect(retried).toEqual({
-            kind: 'failed',
-            reasonCode: 'guard_ungrounded_price',
-            retryable: false,
-          });
+          expect(retried.kind).toBe('response_ready');
+          if (retried.kind !== 'response_ready') throw Error('sin fallback seguro tras reintento');
+          expect(await getMessageBody(retried.messageId)).toBe(
+            'No puedo confirmar esa información en este momento.',
+          );
           // Solo la generación inicial del reintento: el flag durable impide una
           // segunda reformulación aunque el proceso se haya reiniciado.
           expect(commercialCalls).toBe(3);
-          expect(await outboundCount(first.conversationId)).toBe(0);
+          expect(await outboundCount(first.conversationId)).toBe(1);
           expect(await readFlag()).toBe(true);
         } finally {
           await restarted.vectorStore.disconnect();
@@ -4772,12 +4786,13 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         );
         failClaim = false;
         const retried = await env.engine.processTurn(TENANT_ALPHA, first.turnId);
-        expect(retried).toEqual({
-          kind: 'failed',
-          reasonCode: 'guard_ungrounded_price',
-          retryable: false,
-        });
+        expect(retried.kind).toBe('response_ready');
+        if (retried.kind !== 'response_ready') throw Error('sin fallback seguro tras reintento');
+        expect(await getMessageBody(retried.messageId)).toBe(
+          'No puedo confirmar esa información en este momento.',
+        );
         expect(commercialCalls).toBe(3);
+        expect(await outboundCount(first.conversationId)).toBe(1);
         expect((await readTurn())?.used).toBe(true);
       } finally {
         await env.vectorStore.disconnect();
@@ -4785,35 +4800,154 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       }
     });
 
-    it('registra shadow de atribución de precio solo en rutas migradas sin bloquear la respuesta compuesta', async () => {
+    it('entrega fallback seguro tras acción aplicada con intención de precio y reformulación agotada', async () => {
+      const semanticModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test',
+        modelId: 'fase1-action-price-semantic',
+        doGenerate: async () => mockTextResult(JSON.stringify({
+          intents: ['selection', 'price'],
+          catalogQuery: 'Plan Básico',
+          facts: [],
+          references: [{ mention: 'Plan Básico', resolution: 'unknown', offerRef: null }],
+          ambiguities: [],
+          knowledgeQuery: null,
+          safetySignal: 'none',
+        })),
+      });
+      let calls = 0;
+      const commercialModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test',
+        modelId: 'fase1-action-price',
+        doGenerate: async () => {
+          calls += 1;
+          if (calls === 1) {
+            return mockToolCallResult('fase1-action-select', 'setCommercialSelection', {});
+          }
+          return mockBlocksResult([{
+            type: 'prose',
+            text: 'El Plan Básico cuesta 49 EUR.',
+          }]);
+        },
+      });
+      const env = createTestRuntime(config, { semanticModel, commercialModel });
+      try {
+        const turn = await ingestAndProcess(
+          env, TENANT_ALPHA,
+          'Elijo el Plan Básico y ¿cuánto cuesta?',
+          `fase1-action-price-${randomUUID().slice(0, 8)}`,
+        );
+        expect(turn.result.kind).toBe('response_ready');
+        if (turn.result.kind !== 'response_ready') throw Error('acción aplicada sin respuesta');
+        const body = await getMessageBody(turn.result.messageId);
+        expect(body).toContain('Plan Básico');
+        expect(body).toMatch(/quedó seleccionada/i);
+        expect(body).not.toContain('49 EUR');
+        expect(calls).toBe(3);
+        const actions = await env.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId);
+        expect(actions).toEqual([{ actionType: 'selection', status: 'applied', reasonCode: null }]);
+        const state = await env.commercialControl.getState(TENANT_ALPHA, turn.conversationId);
+        expect(state?.stateRevision).toBe('1');
+        expect(await outboundCount(turn.conversationId)).toBe(1);
+        const thread = await getThread(turn.conversationId);
+        const wm = parseWorkingMemory(await env.memory.getWorkingMemory({
+          threadId: thread.mastra_thread_id, resourceId: thread.mastra_resource_id,
+        }));
+        expect(wm.currentItemRef).toBeTruthy();
+      } finally {
+        await env.vectorStore.disconnect();
+        await env.db.close();
+      }
+    });
+
+    it('sin acciones y con reformulación agotada responde fallback seguro sin filtrar el contenido rechazado', async () => {
+      const semanticModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test',
+        modelId: 'fase1-safe-fallback-semantic',
+        doGenerate: async () => mockTextResult(JSON.stringify({
+          intents: ['price'],
+          catalogQuery: 'Plan Básico',
+          facts: [],
+          references: [],
+          ambiguities: [],
+          knowledgeQuery: null,
+          safetySignal: 'none',
+        })),
+      });
+      let calls = 0;
+      const commercialModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test',
+        modelId: 'fase1-safe-fallback',
+        doGenerate: async () => {
+          calls += 1;
+          return mockBlocksResult([{ type: 'prose', text: 'Claro, te ayudo con esa consulta.' }]);
+        },
+      });
+      const env = createTestRuntime(config, { semanticModel, commercialModel });
+      try {
+        const turn = await ingestAndProcess(
+          env, TENANT_ALPHA, '¿Cuánto cuesta el Plan Básico?',
+          `fase1-safe-fallback-${randomUUID().slice(0, 8)}`,
+        );
+        expect(turn.result.kind).toBe('response_ready');
+        if (turn.result.kind !== 'response_ready') throw Error('turno sin respuesta tras agotar reformulación');
+        expect(await getMessageBody(turn.result.messageId)).toBe(
+          'No puedo confirmar esa información en este momento.',
+        );
+        expect(calls).toBe(2);
+        expect(await env.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId)).toEqual([]);
+        expect(await outboundCount(turn.conversationId)).toBe(1);
+        const flag = await adminPool.query<{ used: boolean }>(
+          `select response_reformulation_used as used
+             from app.turns where tenant_id = $1::uuid and id = $2::uuid`,
+          [TENANT_ALPHA, turn.turnId],
+        );
+        expect(flag.rows[0]?.used).toBe(true);
+      } finally {
+        await env.vectorStore.disconnect();
+        await env.db.close();
+      }
+    });
+
+    it('registra shadow de precio en ruta migrada y entrega fallback seguro sin bloquear por cobertura', async () => {
       const logger = createRecordingLogger();
+      const semanticModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test',
+        modelId: 'fase1-shadow-semantic',
+        doGenerate: async () => mockTextResult(JSON.stringify({
+          intents: ['price'],
+          catalogQuery: 'Plan Básico',
+          facts: [],
+          references: [],
+          ambiguities: [],
+          knowledgeQuery: null,
+          safetySignal: 'none',
+        })),
+      });
       const commercialModel = new MastraLanguageModelV2Mock({
         provider: 'gradia-test',
         modelId: 'fase1-shadow',
-        doGenerate: async options => {
-          const ctx = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext;
-          const plan = ctx.offers.find(offer => offer.name === 'Plan Básico')!;
-          return mockBlocksResult([
-            { type: 'prose', text: 'La sesión de 50 minutos cuesta 49 PEN.' },
-            { type: 'quote', offers: [plan.alias] },
-          ]);
-        },
+        doGenerate: async () => mockBlocksResult([
+          { type: 'prose', text: 'Claro, te ayudo con esa consulta.' },
+        ]),
       });
-      const env = createTestRuntime(config, { commercialModel, logger });
+      const env = createTestRuntime(config, { semanticModel, commercialModel, logger });
       try {
         const turn = await ingestAndProcess(
-          env, TENANT_ALPHA, '¿Qué planes ofrecen?', `fase1-shadow-${randomUUID().slice(0, 8)}`,
+          env, TENANT_ALPHA, '¿Cuánto cuesta el Plan Básico?', `fase1-shadow-${randomUUID().slice(0, 8)}`,
         );
         expect(turn.result.kind).toBe('response_ready');
-        if (turn.result.kind !== 'response_ready') throw Error('sin respuesta en shadow');
-        expect(await getMessageBody(turn.result.messageId)).toContain('Plan Básico');
+        if (turn.result.kind !== 'response_ready') throw Error('sin fallback seguro en shadow');
+        expect(await getMessageBody(turn.result.messageId)).toBe(
+          'No puedo confirmar esa información en este momento.',
+        );
         const discrepancies = logger.entries.filter(entry =>
           entry.event === 'guard.shadow_price_discrepancy');
         expect(discrepancies).toHaveLength(1);
         expect(discrepancies[0]?.fields).toMatchObject({
           route: 'commercial_blocks',
-          legacyReasonCode: 'guard_ungrounded_price',
+          legacyReasonCode: 'guard_missing_price',
           newBlocked: false,
+          quoteCount: 0,
         });
       } finally {
         await env.vectorStore.disconnect();

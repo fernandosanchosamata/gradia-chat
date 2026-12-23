@@ -1,4 +1,5 @@
 import { guardCandidateResponseWithoutPriceGrounding, type OutputGuardContext, type OutputGuardResult } from './output-guard.js';
+import type { CommercialResponse } from './commercial-blocks.js';
 import type { ComposedCommercialResponse } from './response-composer.js';
 
 const ISO_CURRENCIES = Intl.supportedValuesOf('currency');
@@ -67,11 +68,27 @@ export function findMonetaryLiterals(text: string, locales: readonly string[]): 
   return matches;
 }
 
+export function guardResponseProseBlocks(
+  response: CommercialResponse,
+  localeTags: readonly string[],
+  priceAllowed = true,
+): OutputGuardResult {
+  for (const block of response.blocks) {
+    if (block.type !== 'prose') continue;
+    if (findMonetaryLiterals(block.text, localeTags).length > 0) {
+      return {
+        ok: false,
+        reasonCode: priceAllowed ? 'guard_ungrounded_price' : 'guard_price_not_allowed',
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export function guardComposedResponse(
   text: string,
   context: OutputGuardContext,
   composed: ComposedCommercialResponse,
-  localeTags: readonly string[],
 ): OutputGuardResult {
   const common = guardCandidateResponseWithoutPriceGrounding(text, context);
   if (!common.ok) return common;
@@ -87,12 +104,6 @@ export function guardComposedResponse(
     if (!match) return { ok: false, reasonCode: 'guard_ungrounded_price' };
   }
 
-  const allowedMonetary = new Set(composed.monetaryValues.map(normalizeSpaces));
-  for (const literal of findMonetaryLiterals(text, localeTags)) {
-    if (!context.priceInformationAllowed) return { ok: false, reasonCode: 'guard_price_not_allowed' };
-    if (!allowedMonetary.has(literal)) return { ok: false, reasonCode: 'guard_ungrounded_price' };
-  }
-
   if (context.coverage?.priceRequested) {
     if (!context.priceInformationAllowed) return { ok: false, reasonCode: 'guard_price_not_allowed' };
     if (!composed.facts.some(fact => fact.amount !== null)) {
@@ -100,4 +111,18 @@ export function guardComposedResponse(
     }
   }
   return { ok: true };
+}
+
+/**
+ * Un fallback de servidor no es una cotización ni responde cobertura de datos:
+ * se valida con las invariantes de seguridad comunes sin exigir precio o
+ * duración. Así una acción aplicada nunca queda sin respuesta por cobertura.
+ */
+export function guardServerFallback(
+  text: string,
+  context: OutputGuardContext,
+): OutputGuardResult {
+  const fallbackContext: OutputGuardContext = { ...context };
+  delete fallbackContext.coverage;
+  return guardCandidateResponseWithoutPriceGrounding(text, fallbackContext);
 }

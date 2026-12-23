@@ -3,7 +3,7 @@ import { MastraLanguageModelV2Mock } from '@mastra/core/test-utils/llm-mock';
 import { performance } from 'node:perf_hooks';
 import type { CatalogOffer } from '../../apps/backend/src/modules/catalog/catalog-contracts.js';
 import { commercialResponseSchema, validateCommercialResponseBlocks } from '../../apps/backend/src/modules/conversation-engine/commercial-blocks.js';
-import { guardComposedResponse } from '../../apps/backend/src/modules/conversation-engine/commercial-guard.js';
+import { guardComposedResponse, guardResponseProseBlocks } from '../../apps/backend/src/modules/conversation-engine/commercial-guard.js';
 import { composeCommercialResponse } from '../../apps/backend/src/modules/conversation-engine/response-composer.js';
 import type { OutputGuardContext } from '../../apps/backend/src/modules/conversation-engine/output-guard.js';
 
@@ -135,8 +135,11 @@ async function runOnce(mode: 'baseline' | 'normal' | 'recovery') {
     });
     if (!validation.ok) { outcome = validation.reasonCode; }
     else {
+      const proseGuard = guardResponseProseBlocks(validation.response, ['es'], true);
       const composed = composeCommercialResponse(validation.response, offersByAlias, 'es');
-      const guard = guardComposedResponse(composed.text, guardContext, composed, ['es']);
+      const guard = proseGuard.ok
+        ? guardComposedResponse(composed.text, guardContext, composed)
+        : proseGuard;
       if (!guard.ok && mode === 'recovery') {
         const recovery = await agent.generate(
           [{ role: 'user', content: 'Corrige la respuesta anterior sin inventar precios.' }],
@@ -156,10 +159,11 @@ async function runOnce(mode: 'baseline' | 'normal' | 'recovery') {
         });
         if (!recovered.ok) outcome = recovered.reasonCode;
         else {
+          const recoveredProse = guardResponseProseBlocks(recovered.response, ['es'], true);
           const recoveredComposed = composeCommercialResponse(recovered.response, offersByAlias, 'es');
-          const recoveredGuard = guardComposedResponse(
-            recoveredComposed.text, guardContext, recoveredComposed, ['es'],
-          );
+          const recoveredGuard = recoveredProse.ok
+            ? guardComposedResponse(recoveredComposed.text, guardContext, recoveredComposed)
+            : recoveredProse;
           outcome = recoveredGuard.ok ? 'recovered' : recoveredGuard.reasonCode;
         }
       } else {

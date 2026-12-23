@@ -1,11 +1,23 @@
 # Handoff de desarrollo — gradIA chat
 
-- **Actualizado:** 2026-12-22
-- **Agente / sesión:** OpenCode · BL-A09 · Fase 1 del refactor del motor (bloques comerciales, compositor, recuperación durable y shadow) en local; sin validación con LLM real, staging ni despliegue.
+- **Actualizado:** 2026-12-23
+- **Agente / sesión:** OpenCode · BL-A09 · Revisión técnica de Fase 1 en local (invariante monetaria en bloques `prose`, fallback seguro con cobertura y sin acciones); **cambios de revisión sin commit**. Sin validación con LLM real, staging ni despliegue.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` en `a7f39d0`; cambios de producción/tests/docs de esta fase y artefactos de Fase 0 **sin commit**. Migración `20261222000001_a09_response_reformulation.sql` aplicada solo en local. Sin migraciones remotas, despliegue ni pasadas pagadas.
+- **Rama y base:** `main` en `f8f48f4` (Fase 0 y Fase 1 publicadas en `origin/main`); revisión del 2026-12-23 en el árbol de trabajo **sin commit**. Migración `20261222000001_a09_response_reformulation.sql` aplicada solo en local. Sin migraciones remotas, despliegue ni pasadas pagadas.
 
-## Estado vigente · Fase 1 del refactor del motor · 2026-12-22
+## Estado vigente · Revisión técnica de Fase 1 · 2026-12-23
+
+**Alcance ejecutado.** Se atendieron solo los dos puntos de la revisión independiente de `f8f48f4`:
+
+1. **Invariante monetaria:** `guardResponseProseBlocks` rechaza cualquier literal monetario en bloques `prose` antes de componer, incluso si coincide con el importe de un `quote`; `guardComposedResponse` ya no compara literales del texto final contra `monetaryValues`. Sin heurísticas para precios en palabras.
+2. **Recuperación y fallback:** `guardServerFallback` valida fallbacks de servidor con invariantes comunes sin cobertura de precio/duración. Acción aplicada + intención de precio + reformulación agotada → fallback accionario seguro (y fallback genérico si el específico falla una invariante), con acción/WM consistentes. Sin acciones + error recuperable agotado → límite seguro localizado reutilizando `composeActionFallback`, guardado bajo fence. Las violaciones de seguridad no recuperables sin acciones siguen fallando cerradas sin respuesta.
+
+- **Evidencia:** [informe de Fase 1 §7](../validation/BL-A09_FASE_1_REFACTOR_MOTOR.md), [D-06 addendum](../decisions/D-06-bloques-comerciales-y-recuperacion-fase-1.md), `commercial-blocks-fase1.test.ts` y pruebas de integración de fallback/durabilidad/shadow/Zernio.
+- **Validación local (sin pagos):** `npm.cmd test` **212 aprobadas en 23 archivos**; `npm.cmd run test:integration` **165 aprobadas y 1 omitida** (ejecutar integración aislada de unitarias por la interferencia conocida del test A04); `npm.cmd run typecheck` correcto; `node --import tsx scripts/check/a09-fase-1-metrics.ts` reproducible (camino normal 1 ejecución/1 llamada/1 paso comercial; reformulación 2/2/2; tokens/latencia locales simulados).
+- **Riesgo residual/deuda:** precios escritos completamente en palabras, contradicciones cualitativas sin literal monetario, plantillas deterministas heredadas de familia/mínimo/descuento (`S/`), y guards de disponibilidad/descuento/confirmación pendientes de Fases 2/3. La cobertura directa de precio sigue acotada a turnos sin acciones; el fallback de servidor ya no depende de ella.
+- **Límites/estado:** revisión local **sin commit**; Fase 1 continúa **Pendiente de validación** con modelos reales y no se inició Fase 2. Siguiente acción: revisar esta revisión y autorizar validación pagada nueva con `a09.v19` (lote/registro propios), sin reutilizar R3/R4/R5; staging/despliegue solo tras autorización.
+
+## Histórico · Publicación inicial Fase 1 · 2026-12-22
 
 **Alcance ejecutado.** Implementación local de Fase 1 aprobada: contrato de bloques `prose`/`quote` con schema estricto y validador determinista, Response Composer localizado (`a09.locale.v1`, BCP-47, `Intl.NumberFormat`), invariante bloqueante de literales monetarios, guarda heredada de atribución de precios solo en shadow para rutas migradas con logger, recuperación con una única reformulación durable sin tools, fallback seguro desde estado/acciones aplicadas, reconciliación idempotente de Working Memory y métricas `semantic.generation`/`commercial.generation`. No se avanzó a Fase 2. Prompt protegido actualizado a `a09.v19`; datasets y criterios `check08`/`check09` no se modificaron.
 

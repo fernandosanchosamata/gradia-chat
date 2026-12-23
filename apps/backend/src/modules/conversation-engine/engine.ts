@@ -55,7 +55,7 @@ import { AGENT_MEMORY_OPTIONS, ensureFencedThread, memoryClaim, updateFencedThre
 import { createCommercialControlTools } from './commercial-tools.js';
 import { commercialResponseSchema, validateCommercialResponseBlocks } from './commercial-blocks.js';
 import { composeActionFallback, composeCommercialResponse, type ComposedCommercialResponse } from './response-composer.js';
-import { guardComposedResponse } from './commercial-guard.js';
+import { guardComposedResponse, guardResponseProseBlocks, guardServerFallback } from './commercial-guard.js';
 import { guardCandidateResponse, type OutputGuardContext } from './output-guard.js';
 import {
   isStandalonePriceObjection,
@@ -1365,6 +1365,17 @@ export function createConversationEngine(
             recoverable: validation.reasonCode !== 'guard_price_not_allowed',
           };
         }
+        const proseGuard = guardResponseProseBlocks(
+          validation.response, localeTags, assistant.allowPriceInformation,
+        );
+        if (!proseGuard.ok) {
+          return {
+            ok: false,
+            reasonCode: proseGuard.reasonCode,
+            feedback: 'No escribas importes ni monedas en bloques prose; usa un bloque quote para cotizar.',
+            recoverable: proseGuard.reasonCode !== 'guard_price_not_allowed',
+          };
+        }
         let composed: ComposedCommercialResponse;
         try {
           composed = composeCommercialResponse(validation.response, offersByAlias, assistant.language);
@@ -1376,7 +1387,7 @@ export function createConversationEngine(
             recoverable: true,
           };
         }
-        const guard = guardComposedResponse(composed.text, finalGuardContext, composed, localeTags);
+        const guard = guardComposedResponse(composed.text, finalGuardContext, composed);
         if (!guard.ok) {
           return {
             ok: false,
@@ -1480,12 +1491,32 @@ export function createConversationEngine(
             preference: actionPreferenceText,
             preferenceApplied: commercialActionState.preferenceApplied,
           });
-          const fallbackGuard = guardComposedResponse(fallback.text, finalGuardContext, fallback, localeTags);
-          if (fallbackGuard.ok) {
-            evaluation = { ok: true, composed: fallback };
+          let fallbackGuard = guardServerFallback(fallback.text, finalGuardContext);
+          if (!fallbackGuard.ok) {
+            const generic = composeActionFallback({
+              language: assistant.language,
+              selectionOfferName: null,
+              selectionApplied: commercialActionState.selectionApplied,
+              preference: null,
+              preferenceApplied: commercialActionState.preferenceApplied,
+            });
+            const genericGuard = guardServerFallback(generic.text, finalGuardContext);
+            if (genericGuard.ok) evaluation = { ok: true, composed: generic };
+            else return failTurn(tenantId, context, genericGuard.reasonCode, false);
           } else {
-            return failTurn(tenantId, context, fallbackGuard.reasonCode, false);
+            evaluation = { ok: true, composed: fallback };
           }
+        } else if (evaluation.recoverable) {
+          const fallback = composeActionFallback({
+            language: assistant.language,
+            selectionOfferName: null,
+            selectionApplied: false,
+            preference: null,
+            preferenceApplied: false,
+          });
+          const fallbackGuard = guardServerFallback(fallback.text, finalGuardContext);
+          if (fallbackGuard.ok) evaluation = { ok: true, composed: fallback };
+          else return failTurn(tenantId, context, fallbackGuard.reasonCode, false);
         } else {
           return failTurn(tenantId, context, evaluation.reasonCode, false);
         }

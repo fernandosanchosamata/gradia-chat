@@ -37,3 +37,12 @@ Las guardas por heurísticas lingüísticas acumulaban falsos positivos/negativo
 - Las plantillas deterministas heredadas de familia/mínimo/descuento (`familyPriceQuote`, `minimumQuote`, `rejectedQuote`) no se migraron a bloques en esta fase y mantienen deuda de localización/moneda para Fases 2/3.
 - La entrega `failed`/`uncertain` y la reconciliación externa de Send Gate se mantienen fuera de Fase 1 hasta Fase 2.
 - La aceptación final de Fase 1 requiere revisión, validación con LLM real y Evals autorizadas, medición real de tokens/latencia y verificación de staging; no se declara aceptada por el cierre local.
+
+## Addendum - Revisión técnica del 2026-12-23
+
+Se revisaron dos puntos sobre `f8f48f4` sin ampliar alcance ni introducir subsistemas:
+
+1. La invariante monetaria se evalúa directamente sobre los bloques `prose` antes de la composición; cualquier literal monetario en prosa se rechaza aunque coincida con un importe renderizado por `quote`. Se elimina así la comparación de literales del texto final contra `monetaryValues`. No se añadieron heurísticas para precios escritos completamente en palabras.
+2. Los fallbacks de servidor se validan con las invariantes comunes sin exigir cobertura de precio/duración (`guardServerFallback`). Si hay acciones aplicadas, el fallback seguro compone confirmaciones locales y, si el específico falla una invariante, recurre al genérico de la misma acción. Si no hay acciones y un error recuperable agota su reformulación, se compone y guarda el límite seguro localizado reutilizando `composeActionFallback`; las violaciones no recuperables de seguridad sin acciones siguen fallando cerradas. Con ello no quedan turnos sin respuesta por cobertura de precio en el fallback ni por error recuperable agotado sin acciones.
+
+El riesgo residual se limita a precios escritos completamente en palabras y contradicciones cualitativas sin literal monetario, además de las guardas de disponibilidad/descuento/confirmación pendientes de Fases 2/3. Evidencia y resultados en el informe de Fase 1 (sección 7). Cambios locales de esta revisión sin commit al cierre.

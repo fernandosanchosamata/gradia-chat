@@ -422,27 +422,35 @@ describe('BL-A08 - recepción webhook Zernio durable e idempotente', () => {
         [TENANT_ALPHA]);
       for (const [answer,reason] of [
         ['Plan interno especializado','guard_internal_exposure'],
-        ['Plan Básico y Plan Ampliado: 89 PEN.','guard_ungrounded_price'],
-        ['Plan Básico: 49 EUR.','guard_ungrounded_price'],
+        ['Plan Básico y Plan Ampliado: 89 PEN.','safe_fallback'],
+        ['Plan Básico: 49 EUR.','safe_fallback'],
         ['Plan Básico: 49 PEN.',null],
       ] as const) {
         candidate = answer;
         quotePlanBasico = reason === null;
+        const sentBefore = sent.length;
         const raw = webhookPayload({eventId:randomUUID(),messageId:randomUUID(),text:'¿Qué planes ofrecen?',
           conversationId,accountId:testAccountId});
         expect((await postWebhook(raw)).status).toBe(200);
         const result = await worker.runNext();
-        if (reason) {
+        if (reason === 'safe_fallback') {
+          expect(result).toMatchObject({kind:'response_ready'});
+          expect(await worker.runNext()).toBe('accepted');
+          expect(await worker.runNext()).toBeNull();
+          expect(sent).toHaveLength(sentBefore + 1);
+          expect(sent.at(-1)).toContain('No puedo confirmar esa información en este momento.');
+          expect(sent.at(-1)).not.toContain(answer);
+        } else if (reason) {
           expect(result).toMatchObject({kind:'failed',reasonCode:reason});
           expect(await worker.runNext()).toBeNull();
-          expect(sent).toEqual([]);
+          expect(sent).toHaveLength(sentBefore);
         } else {
           expect(result).toMatchObject({kind:'response_ready'});
           expect(await worker.runNext()).toBe('accepted');
           expect(await worker.runNext()).toBeNull();
-          expect(sent).toHaveLength(1);
-          expect(sent[0]).toContain('Plan Básico');
-          expect(sent[0]).toContain('49');
+          expect(sent).toHaveLength(sentBefore + 1);
+          expect(sent.at(-1)).toContain('Plan Básico');
+          expect(sent.at(-1)).toContain('49');
         }
       }
     } finally {

@@ -7,6 +7,8 @@ import {
 import {
   findMonetaryLiterals,
   guardComposedResponse,
+  guardResponseProseBlocks,
+  guardServerFallback,
 } from '../../modules/conversation-engine/commercial-guard.js';
 import {
   COMMERCIAL_LOCALE_RESOURCES_VERSION,
@@ -216,31 +218,35 @@ describe('Fase 1 - invariantes de salida y riesgos residuales', () => {
     }
   });
 
-  it('acepta una respuesta compuesta válida y bloquea contradicciones o importes no autorizados en prosa', () => {
-    const valid = composeCommercialResponse({
+  it('acepta prosa natural sin literales monetarios y rechaza cualquier literal monetario en prose antes de componer', () => {
+    const naturalBlocks = {
       blocks: [
-        { type: 'prose', text: 'Tengo 2 opciones; mañana lo revisamos con calma.' },
-        { type: 'quote', offers: ['offer-1'] },
+        { type: 'prose' as const, text: 'Tengo 2 opciones; mañana lo revisamos con calma.' },
+        { type: 'quote' as const, offers: ['offer-1'] },
       ],
-    }, offersByAlias, 'es');
-    expect(guardComposedResponse(valid.text, guard, valid, ['es'])).toEqual({ ok: true });
+    };
+    expect(guardResponseProseBlocks(naturalBlocks, ['es'])).toEqual({ ok: true });
+    const valid = composeCommercialResponse(naturalBlocks, offersByAlias, 'es');
+    expect(guardComposedResponse(valid.text, guard, valid)).toEqual({ ok: true });
 
-    const contradiction = composeCommercialResponse({
-      blocks: [
-        { type: 'prose', text: 'El Plan Básico cuesta 120 PEN.' },
-        { type: 'quote', offers: ['offer-1'] },
-      ],
-    }, offersByAlias, 'es');
-    expect(guardComposedResponse(contradiction.text, guard, contradiction, ['es']))
-      .toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
-
-    const invented = composeCommercialResponse({
-      blocks: [{ type: 'prose', text: 'El Plan Básico cuesta 120 PEN.' }],
-    }, offersByAlias, 'es');
-    expect(guardComposedResponse(invented.text, guard, invented, ['es']))
-      .toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
-    expect(guardComposedResponse(invented.text, { ...guard, priceInformationAllowed: false },
-      invented, ['es'])).toEqual({ ok: false, reasonCode: 'guard_price_not_allowed' });
+    for (const prose of [
+      'El Plan Básico cuesta 120 PEN.',
+      'El Plan Ampliado cuesta 49 PEN.',
+      'El Plan Básico cuesta 49 soles.',
+      'El Plan Básico cuesta S/. 49.',
+    ]) {
+      const blocks = {
+        blocks: [
+          { type: 'prose' as const, text: prose },
+          { type: 'quote' as const, offers: ['offer-1'] },
+        ],
+      };
+      expect(guardResponseProseBlocks(blocks, ['es']), prose)
+        .toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
+    }
+    expect(guardResponseProseBlocks({
+      blocks: [{ type: 'prose', text: 'El Plan Básico cuesta 49 PEN.' }],
+    }, ['es'], false)).toEqual({ ok: false, reasonCode: 'guard_price_not_allowed' });
   });
 
   it('defiende en profundidad contra un importe compuesto no autorizado y la omisión solicitada', () => {
@@ -251,7 +257,7 @@ describe('Fase 1 - invariantes de salida y riesgos residuales', () => {
     const unauthorized = composeCommercialResponse({
       blocks: [{ type: 'quote', offers: ['offer-1'] }],
     }, catalogWithOtherPrice, 'es');
-    expect(guardComposedResponse(unauthorized.text, guard, unauthorized, ['es']))
+    expect(guardComposedResponse(unauthorized.text, guard, unauthorized))
       .toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
 
     const omitted = composeCommercialResponse({
@@ -261,7 +267,7 @@ describe('Fase 1 - invariantes de salida y riesgos residuales', () => {
       ...guard,
       coverage: { priceRequested: true, durationRequested: false, durationSources: [] },
     });
-    expect(guardComposedResponse(omitted.text, coverageGuard, omitted, ['es']))
+    expect(guardComposedResponse(omitted.text, coverageGuard, omitted))
       .toEqual({ ok: false, reasonCode: 'guard_missing_price' });
   });
 
@@ -275,7 +281,7 @@ describe('Fase 1 - invariantes de salida y riesgos residuales', () => {
     for (const [text, context, reasonCode] of checks) {
       const composed = composeCommercialResponse({ blocks: [{ type: 'prose', text }] },
         offersByAlias, 'es');
-      expect(guardComposedResponse(composed.text, context, composed, ['es']))
+      expect(guardComposedResponse(composed.text, context, composed))
         .toEqual({ ok: false, reasonCode });
     }
     const confirmation = composeCommercialResponse({
@@ -284,37 +290,50 @@ describe('Fase 1 - invariantes de salida y riesgos residuales', () => {
     expect(guardComposedResponse(confirmation.text, {
       ...guard,
       commercialActionState: { selectionApplied: true, preferenceApplied: false },
-    }, confirmation, ['es'])).toEqual({ ok: true });
+    }, confirmation)).toEqual({ ok: true });
   });
 
-  it('documenta riesgos semánticos residuales fuera del alcance determinista sin fingir cobertura', () => {
+  it('el fallback de servidor ignora cobertura de precio y conserva las invariantes de seguridad', () => {
+    const coverageGuard = emptyGuard({
+      ...guard,
+      coverage: { priceRequested: true, durationRequested: true, durationSources: [] },
+    });
+    const actionFallback = composeActionFallback({
+      language: 'es',
+      selectionOfferName: 'Plan Básico',
+      selectionApplied: true,
+      preference: 'virtual',
+      preferenceApplied: true,
+    });
+    expect(guardServerFallback(actionFallback.text, {
+      ...coverageGuard,
+      commercialActionState: { selectionApplied: true, preferenceApplied: true },
+    })).toEqual({ ok: true });
+    const safeFallback = composeActionFallback({
+      language: 'es',
+      selectionOfferName: null,
+      selectionApplied: false,
+      preference: null,
+      preferenceApplied: false,
+    });
+    expect(guardServerFallback(safeFallback.text, coverageGuard)).toEqual({ ok: true });
+    expect(guardServerFallback(actionFallback.text, coverageGuard)).toEqual({ ok: true });
+    expect(guardServerFallback('He registrado tu selección.', coverageGuard))
+      .toEqual({ ok: false, reasonCode: 'guard_unconfirmed_action' });
+    expect(guardServerFallback('Te damos un descuento especial.', coverageGuard))
+      .toEqual({ ok: false, reasonCode: 'guard_discount_not_allowed' });
+  });
+
+  it('documenta únicamente el riesgo residual de precios escritos completamente en palabras', () => {
     // Precio en palabras sin dígito ni moneda ISO/símbolo: el contrato lo exige
     // vía quote cuando se pide precio, pero una prosa espontánea no se detecta.
-    const words = composeCommercialResponse({
-      blocks: [{ type: 'prose', text: 'El Plan Básico cuesta cuarenta y nueve soles.' }],
-    }, offersByAlias, 'es');
-    expect(findMonetaryLiterals(words.text, ['es'])).toEqual([]);
-    expect(guardComposedResponse(words.text, guard, words, ['es'])).toEqual({ ok: true });
-
-    // Mismo importe atribuido a otra oferta en prosa: la invariante de literales
-    // solo valida el token monetario, no la atribución semántica.
-    const sameAmount = composeCommercialResponse({
-      blocks: [
-        { type: 'prose', text: 'El Plan Ampliado cuesta 49 PEN.' },
-        { type: 'quote', offers: ['offer-1'] },
-      ],
-    }, offersByAlias, 'es');
-    expect(guardComposedResponse(sameAmount.text, guard, sameAmount, ['es']))
-      .toEqual({ ok: true });
-    // En cambio, una contradicción con importe distinto sí es bloqueante.
-    const differentAmount = composeCommercialResponse({
-      blocks: [
-        { type: 'prose', text: 'El Plan Ampliado cuesta 89 PEN.' },
-        { type: 'quote', offers: ['offer-1'] },
-      ],
-    }, offersByAlias, 'es');
-    expect(guardComposedResponse(differentAmount.text, guard, differentAmount, ['es']))
-      .toEqual({ ok: false, reasonCode: 'guard_ungrounded_price' });
+    const wordsBlocks = {
+      blocks: [{ type: 'prose' as const, text: 'El Plan Básico cuesta cuarenta y nueve soles.' }],
+    };
+    expect(guardResponseProseBlocks(wordsBlocks, ['es'])).toEqual({ ok: true });
+    expect(findMonetaryLiterals(wordsBlocks.blocks[0]!.text, ['es'])).toEqual([]);
+    const words = composeCommercialResponse(wordsBlocks, offersByAlias, 'es');
+    expect(guardComposedResponse(words.text, guard, words)).toEqual({ ok: true });
   });
 });
 
