@@ -15,6 +15,7 @@ const businessSchema = z.strictObject({
   description: requiredText(1000),
   activity: requiredText(200),
   goal: requiredText(400),
+  defaultOfferRef: z.string().trim().min(1).max(200).nullable().optional(),
 });
 
 const communicationSchema = z.strictObject({

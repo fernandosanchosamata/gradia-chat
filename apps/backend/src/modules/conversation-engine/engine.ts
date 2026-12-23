@@ -51,10 +51,11 @@ import {
   type AcceptedInterpretation,
   type AcceptedReference,
   type CommercialModelContext,
+  type CommercialOfferContext,
   type SemanticModelContext,
 } from './agent-context.js';
 import { AGENT_MEMORY_OPTIONS, ensureFencedThread, memoryClaim, updateFencedThread } from './native-memory.js';
-import { createCommercialControlTools } from './commercial-tools.js';
+import { createCommercialControlTools, createSearchCatalogTool } from './commercial-tools.js';
 import { commercialResponseSchema, validateCommercialResponseBlocks } from './commercial-blocks.js';
 import { composeActionFallback, composeCommercialResponse, type ComposedCommercialResponse } from './response-composer.js';
 import { guardComposedResponse, guardResponseProseBlocks, guardServerFallback } from './commercial-guard.js';
@@ -710,6 +711,18 @@ export function createConversationEngine(
         preferences: visibilityUnavailable ? [] : workingMemory.preferences.filter(value => !hidden(value)),
         relevantDetails: visibilityUnavailable ? [] : workingMemory.relevantDetails.filter(value => !hidden(value)),
       };
+      let defaultOffer: CatalogOffer | null = null;
+      if (policySnapshot.capabilities.queryCatalog && assistant.defaultOfferRef) {
+        try {
+          const resolvedDefault = await catalogService.getOffer(tenantId, assistant.defaultOfferRef);
+          if (resolvedDefault.status === 'found' &&
+              !hidden(resolvedDefault.offer.name) && !hidden(resolvedDefault.offer.itemName)) {
+            defaultOffer = resolvedDefault.offer;
+          }
+        } catch {
+          defaultOffer = null;
+        }
+      }
       const semanticContext: SemanticModelContext = {
         language: assistant.language,
         workingMemory: visibleMemory,
@@ -718,6 +731,8 @@ export function createConversationEngine(
           role: message.role,
           content: message.content,
         })),
+        businessGoal: assistant.businessGoal ?? null,
+        defaultOfferName: defaultOffer?.name ?? null,
       };
       const semanticAgent = new Agent({
         id: 'gradia-semantic-agent',
@@ -926,15 +941,17 @@ export function createConversationEngine(
             accepted.facts.length === 0 && accepted.ambiguities.length === 0 &&
             accepted.safetySignal === 'none' && accepted.intents.length === 1 && accepted.intents[0] === 'price' &&
             offersForTurn.size === 0 ? familyPriceQuery(context.inboundText) : null;
-          for (const term of pair.length ? pair : [query || familyQuery || '']) {
-            let { items } = await catalogService.searchCatalog(tenantId, { query: term, limit: pair.length ? 2 : 5 });
+          const catalogTerms = pair.length ? pair : familyQuery ? [familyQuery] : query ? [query] : [];
+          for (const term of catalogTerms) {
+            let items: CatalogItemSummary[] = [];
+            if (term !== '') {
+              ({ items } = await catalogService.searchCatalog(tenantId, { query: term, limit: pair.length ? 2 : 5 }));
+            }
             if (familyQuery && !pair.length && query === '') {
               if (items.length === 1 && items[0]!.offers.length > 1 &&
                   normalizeForMatch(items[0]!.name) === normalizeForMatch(familyQuery)) {
                 familyItem = items[0];
                 accepted.catalogQuery = familyItem!.name;
-              } else if (term !== query) {
-                ({ items } = await catalogService.searchCatalog(tenantId, { query, limit: 5 }));
               }
             }
             if (!familyQuery && !constraint && !pair.length && !hidden(context.inboundText) && !accepted.ambiguities.length &&
@@ -1025,6 +1042,13 @@ export function createConversationEngine(
         }
       }
 
+      if (policySnapshot.capabilities.queryCatalog && defaultOffer &&
+          offersForTurn.size === 0 && accepted.references.length === 0 &&
+          accepted.ambiguities.length === 0 && accepted.safetySignal === 'none' &&
+          accepted.intents.some(intent => intent === 'orientation' || intent === 'recommendation' || intent === 'price')) {
+        offersForTurn.set(defaultOffer.offerRef, defaultOffer);
+        accepted.catalogQuery = defaultOffer.name;
+      }
       traceState.catalog = {
         status: catalogStatus,
         query: accepted.catalogQuery,
@@ -1295,6 +1319,39 @@ export function createConversationEngine(
         offersByAlias.set(alias, offer);
         return toCommercialOfferContext(offer, assistant.allowPriceInformation, alias);
       });
+      const MAX_TOOL_OFFERS = 16;
+      const registerCatalogItems = (items: CatalogItemSummary[]): CommercialOfferContext[] => {
+        const registered: CommercialOfferContext[] = [];
+        for (const item of items) {
+          for (const offer of presentationOffers(item)) {
+            let alias = aliasByOfferRef.get(offer.offerRef);
+            if (!alias) {
+              if (offers.length >= MAX_TOOL_OFFERS) continue;
+              alias = `offer-${aliasByOfferRef.size + 1}`;
+              aliasByOfferRef.set(offer.offerRef, alias);
+              offersByAlias.set(alias, offer);
+              offers.push(offer);
+              const context = toCommercialOfferContext(offer, assistant.allowPriceInformation, alias);
+              offerContexts.push(context);
+              registered.push(context);
+            } else {
+              let context = offerContexts.find(candidate => candidate.alias === alias);
+              if (!context) {
+                context = toCommercialOfferContext(offer, assistant.allowPriceInformation, alias);
+                offerContexts.push(context);
+              }
+              registered.push(context);
+            }
+          }
+        }
+        return registered;
+      };
+      const searchCatalog = createSearchCatalogTool({
+        catalogService,
+        tenantId,
+        enabled: policySnapshot.capabilities.queryCatalog,
+        registerItems: registerCatalogItems,
+      });
       const acceptedForModel: AcceptedInterpretation = {
         ...accepted,
         references: accepted.references.map((reference) => ({
@@ -1302,6 +1359,9 @@ export function createConversationEngine(
           offerRef: reference.offerRef ? aliasByOfferRef.get(reference.offerRef) ?? null : null,
         })),
       };
+      const defaultOfferAlias = defaultOffer
+        ? aliasByOfferRef.get(defaultOffer.offerRef) ?? null
+        : null;
       const commercialContext: CommercialModelContext = {
         language: assistant.language,
         workingMemory: visibleMemory,
@@ -1319,6 +1379,7 @@ export function createConversationEngine(
         catalogStatus,
         commercialActions,
         policySnapshot,
+        defaultOfferAlias,
       };
 
       const commercialInstructions = `${assistantInstructions.systemPrompt}\n\n${TURN_DATA_AUTHORITY}`;
@@ -1327,7 +1388,7 @@ export function createConversationEngine(
         name: 'gradia-commercial-agent',
         instructions: commercialInstructions,
         model: commercialModel,
-        tools: { setCommercialSelection, recordPreference },
+        tools: { setCommercialSelection, recordPreference, searchCatalog },
         memory,
       });
       const recoveryAgent = new Agent({
@@ -1395,10 +1456,10 @@ export function createConversationEngine(
               errorStrategy: 'strict',
               jsonPromptInjection: 'inline',
             },
-            maxSteps: 2,
+            maxSteps: 3,
             prepareStep: ({ stepNumber }: { stepNumber: number }) => needsSelectionTool && stepNumber === 0
               ? { activeTools: ['setCommercialSelection'], toolChoice: 'required' }
-              : { activeTools: [], toolChoice: 'none' },
+              : { activeTools: ['searchCatalog'], toolChoice: 'auto' },
           } as any,
         );
         abortSignal?.throwIfAborted();
@@ -1447,6 +1508,13 @@ export function createConversationEngine(
 
       if (needsSelectionTool && !commercialActionState.selectionApplied) {
         return failTurn(tenantId, context, 'selection_not_applied', false);
+      }
+      if (traceState.catalog) {
+        traceState.catalog.offers = offers.map(offer => ({
+          name: offer.name,
+          price: offer.priceAmount,
+          currency: offer.currency,
+        }));
       }
       const finalGuardContext = makeGuardContext({
         offers, knowledgeHits, commercialActionState, selectedRef: acceptedSelectionOfferRef,

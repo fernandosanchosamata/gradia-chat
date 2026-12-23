@@ -111,6 +111,8 @@ export interface SemanticModelContext {
   workingMemory: SemanticWorkingMemory;
   recentOfferAliases: readonly { alias:string; name:string|null; recent:boolean }[];
   recentHistory: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>;
+  businessGoal?: string | null;
+  defaultOfferName?: string | null;
 }
 
 export interface AcceptedReference {
@@ -158,6 +160,7 @@ export interface CommercialModelContext {
   catalogStatus: 'ok' | 'disabled' | 'unavailable';
   commercialActions: readonly CommercialActionSummary[];
   policySnapshot: AssistantPolicySnapshot;
+  defaultOfferAlias?: string | null;
   recovery?: CommercialRecoveryContext;
 }
 

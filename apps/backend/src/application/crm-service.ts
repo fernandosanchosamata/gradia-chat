@@ -9,6 +9,7 @@ import {
 import type { AssistantConfigUpdate } from '../modules/assistant-config/assistant-schema.js';
 import type { ConnectionProfile } from '../modules/channels/connection-repository.js';
 import { getConnectionForTenant } from '../modules/channels/connection-repository.js';
+import { createCatalogService } from '../modules/catalog/catalog-service.js';
 import {
   authorize,
   requireMemberActor,
@@ -62,6 +63,7 @@ export interface CrmService {
 export function createCrmService(db: PostgresDatabase): CrmService {
   const conversations: ConversationService = createConversationService(db);
   const traces = createTurnTraceStore(db);
+  const catalog = createCatalogService(db);
 
   return {
     async getTenantProfile(actor: Actor): Promise<TenantProfile> {
@@ -90,6 +92,12 @@ export function createCrmService(db: PostgresDatabase): CrmService {
     ): Promise<AssistantProfile> {
       authorize(actor, 'assistant.manage');
       const member = requireMemberActor(actor);
+      if (input.business.defaultOfferRef) {
+        const offer = await catalog.getOffer(member.tenantId, input.business.defaultOfferRef);
+        if (offer.status !== 'found') {
+          throw new AppError('invalid_request', 400, 'Servicio recomendado no disponible en el catálogo');
+        }
+      }
       return db.withTenant(member.tenantId, async (client) => {
         const assistant = await updateAssistantConfigRecord(client, member.tenantId, input);
         if (!assistant) throw new AppError('not_found', 404, 'Asistente no encontrado');

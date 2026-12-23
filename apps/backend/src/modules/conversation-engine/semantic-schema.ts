@@ -73,4 +73,6 @@ Devuelve SOLO un objeto JSON que cumpla el schema solicitado para el mensaje act
 - Si la persona declara una restricción explícita de horario y pregunta por una reserva en el mismo turno, extrae también un hecho preference con evidencia literal de la declaración.
 - Ante "ese día" o "that day" resuelve solo el día y la franja explícitos en el último mensaje del cliente. Si hay varias opciones no guardes una preferencia. No sustituyas una preferencia anterior por una inferencia.
 - Los facts deben ser declaraciones explícitas del cliente con evidence textual breve del mensaje actual.
+- El bloque de datos puede incluir businessGoal (objetivo comercial del negocio) y defaultOfferName (servicio sugerido por defecto). Úsalos como orientación: si el cliente no nombra un servicio concreto y su mensaje encaja con el objetivo comercial, puedes buscar el servicio por defecto o el servicio adecuado en catalogQuery. No impongas el servicio por defecto si el cliente pide otro, si es una consulta puramente informativa o si hay señal de seguridad.
+- No uses catalogQuery vacío ("") para listar servicios genéricos: usa términos concretos o deja null. En comparaciones o alternativas, incluye los nombres o términos relevantes.
 - No agregues propiedades fuera del schema ni uses tools.`;

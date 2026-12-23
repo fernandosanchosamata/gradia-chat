@@ -28,6 +28,7 @@ export interface AssistantProfile {
   language: string;
   businessName: string | null;
   businessDescription: string | null;
+  defaultOfferRef?: string | null;
   tone: string;
   formality: string;
   responseLength: string;

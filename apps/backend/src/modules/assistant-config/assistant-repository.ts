@@ -10,6 +10,7 @@ export interface AssistantProfile {
   businessDescription: string | null;
   businessActivity: string | null;
   businessGoal: string | null;
+  defaultOfferRef?: string | null;
   tone: string;
   formality: string;
   responseLength: string;
@@ -42,6 +43,7 @@ interface AssistantRow {
   business_description: string | null;
   business_activity: string | null;
   business_goal: string | null;
+  default_offer_ref: string | null;
   tone: string;
   formality: string;
   response_length: string;
@@ -66,7 +68,7 @@ interface AssistantRow {
 }
 
 const ASSISTANT_COLUMNS = `id, tenant_id, name, language, business_name, business_description,
-  business_activity, business_goal, tone, formality, response_length, use_emojis,
+  business_activity, business_goal, default_offer_ref, tone, formality, response_length, use_emojis,
   custom_instructions, enabled, config_revision, activation_epoch, can_query_catalog,
   can_query_knowledge, can_record_preferences, can_recommend, allow_price_information,
   allow_authorized_discount, discount_response, allow_known_availability, handoff_on_purchase_intent,
@@ -86,6 +88,7 @@ function mapAssistantRow(row: AssistantRow): AssistantProfile {
     businessDescription: row.business_description,
     businessActivity: row.business_activity,
     businessGoal: row.business_goal,
+    defaultOfferRef: row.default_offer_ref,
     tone: row.tone,
     formality: row.formality,
     responseLength: row.response_length,
@@ -153,6 +156,7 @@ export async function updateAssistantConfigRecord(
             handoff_on_unauthorized_discount = $21,
             handoff_on_unknown_information = $22,
             discount_response = coalesce($23, discount_response),
+            default_offer_ref = case when $24::boolean then $25::text else default_offer_ref end,
             config_revision = config_revision + 1
       where tenant_id = $1::uuid
       returning ${ASSISTANT_COLUMNS}`,
@@ -180,6 +184,8 @@ export async function updateAssistantConfigRecord(
       input.policies.handoffOnUnauthorizedDiscount,
       input.policies.handoffOnUnknownInformation,
       input.policies.discountResponse ?? null,
+      input.business.defaultOfferRef !== undefined,
+      input.business.defaultOfferRef ?? null,
     ],
   );
   const row = result.rows[0];

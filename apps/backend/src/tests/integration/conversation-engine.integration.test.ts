@@ -1902,7 +1902,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       const semantics = [
         {intents:['price'],catalogQuery:'paquete de terapia'},
         {intents:['price_objection'],references:[reference('offer-1','caro')]},
-        {intents:['recommendation','price'],catalogQuery:twoPackages ? alternative : ''},
+        {intents:['recommendation','price'],catalogQuery:alternative},
         {intents:['discount'],references:lastRefs(),ambiguities:ambiguous?['dos paquetes']:[],
           catalogQuery:direct ?? (scenario==='nombre recuperado del historial' ? 'paquete de terapia' : null)},
       ];
@@ -2499,6 +2499,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
 
   it('BL-A09 Horizonte combina catálogo, conocimiento, corrección y límites en siete turnos', async () => {
     const {fixture, tenant} = await setupHorizonte();
+    fixture.turns[0] = '¿Cuánto cuesta la consulta regular?';
     const contact = `horizonte-${tenant}`;
     const ask = async (env: TestRuntime, index: number) => {
       const turn = await ingestAndProcess(env, tenant, fixture.turns[index], contact);
@@ -2511,7 +2512,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       return { body, id: turn.conversationId };
     };
     const first = await ask(runtime, 0);
-    for (const [name] of fixture.services) expect(first.body).toContain(name);
+    expect(first.body).toContain('Consulta regular');
     const thread = await getThread(first.id);
     const commercialModel = createDeterministicCommercialModel();
     const generate = vi.spyOn(commercialModel, 'doGenerate');
@@ -2763,7 +2764,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     if (first.result.kind !== 'response_ready') throw new Error('sin listado');
     await adminPool.query("update app.messages set delivery_status='uncertain' where id=$1",
       [first.result.messageId]);
-    const next = await ingestAndProcess(runtime, TENANT_ALPHA, '¿Qué productos ofrecen?', contact);
+    const next = await ingestAndProcess(runtime, TENANT_ALPHA, '¿Cuánto cuesta el cuaderno ecológico?', contact);
     if (next.result.kind !== 'response_ready') throw new Error('sin productos');
     await markAccepted(next.result.messageId);
     const thread = await getThread(next.conversationId);
@@ -3388,7 +3389,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     const products = await ingestAndProcess(
       runtime,
       TENANT_ALPHA,
-      '¿Qué productos ofrecen?',
+      '¿Cuánto cuesta el cuaderno ecológico?',
       contact,
     );
     expect(products.result.kind).toBe('response_ready');
@@ -3601,7 +3602,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       const turn = await ingestAndProcess(env, TENANT_ALPHA,
         intent==='selection' ? 'Elijo el Plan Básico.' : 'Quiero elegir el Plan Básico. Prefiero atención virtual.', randomUUID());
       expect(turn.result.kind).toBe('response_ready');
-      expect(steps).toEqual([['setCommercialSelection'], []]);
+      expect(steps).toEqual([['setCommercialSelection'], ['searchCatalog']]);
       expect(await env.commercialControl.listTurnActions(TENANT_ALPHA, turn.turnId))
         .toEqual([{actionType:'selection',status:'applied',reasonCode:null}]);
     } finally {
@@ -5109,5 +5110,99 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
         await invalidEnv.db.close();
       }
     });
+  });
+
+  it('BL-VS S0 · usa la oferta predeterminada configurada y la omite si deja de estar activa', async () => {
+    const tenant = await createSyntheticTenant('Negocio con orientación', 'Recomienda la consulta inicial.');
+    const itemId = randomUUID();
+    await adminPool.query(
+      `insert into app.catalog_items (id, tenant_id, kind, name, description, price_amount, currency,
+         commercial_conditions, active, visibility)
+       values ($1::uuid, $2::uuid, 'service', 'Consulta inicial', 'Consulta de orientación', 90.00, 'PEN', '', true, 'public')`,
+      [itemId, tenant],
+    );
+    const itemRef = encodeCatalogOfferRef({ type: 'item', id: itemId });
+    await adminPool.query('update app.assistants set default_offer_ref = $1 where tenant_id = $2::uuid', [
+      itemRef, tenant,
+    ]);
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'vs-default-semantic',
+      doGenerate: async () => mockTextResult(JSON.stringify({
+        intents: ['orientation', 'recommendation'],
+        references: [], facts: [], ambiguities: [], knowledgeQuery: null,
+        catalogQuery: '', safetySignal: 'none',
+      })),
+    });
+    const contexts: CommercialModelContext[] = [];
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'vs-default-commercial',
+      doGenerate: async options => {
+        const context = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext;
+        contexts.push(context);
+        return context.defaultOfferAlias
+          ? mockBlocksResult([{ type: 'quote', offers: [context.defaultOfferAlias] }])
+          : mockBlocksResult([{ type: 'prose', text: 'No hay oferta predeterminada disponible.' }]);
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    try {
+      const turn = await ingestAndProcess(env, tenant, 'Necesito ayuda con mi hijo', randomUUID());
+      expect(turn.result.kind).toBe('response_ready');
+      if (turn.result.kind !== 'response_ready') throw new Error('sin respuesta');
+      const body = await getMessageBody(turn.result.messageId);
+      expect(body).toContain('Consulta inicial');
+      expect(body).toMatch(/90/);
+      expect(contexts[0]?.offers).toHaveLength(1);
+      expect(contexts[0]?.defaultOfferAlias).toBe('offer-1');
+
+      await adminPool.query('update app.catalog_items set active = false where id = $1::uuid', [itemId]);
+      const second = await ingestAndProcess(env, tenant, 'Sigo necesitando ayuda', randomUUID());
+      expect(second.result.kind).toBe('response_ready');
+      expect(contexts[1]?.offers).toHaveLength(0);
+      expect(contexts[1]?.defaultOfferAlias).toBeNull();
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('BL-VS S0 · searchCatalog recupera una oferta en el turno y permite cotizarla con quote', async () => {
+    const tenant = await createSyntheticTenant('Negocio con búsqueda', 'Ayuda con servicios.');
+    const itemId = randomUUID();
+    await adminPool.query(
+      `insert into app.catalog_items (id, tenant_id, kind, name, description, price_amount, currency,
+         commercial_conditions, active, visibility)
+       values ($1::uuid, $2::uuid, 'service', 'Terapia inicial', 'Terapia de orientación', 120.00, 'PEN', '', true, 'public')`,
+      [itemId, tenant],
+    );
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'vs-tool-semantic',
+      doGenerate: async () => mockTextResult(JSON.stringify({
+        intents: ['orientation'], references: [], facts: [], ambiguities: [],
+        knowledgeQuery: null, catalogQuery: null, safetySignal: 'none',
+      })),
+    });
+    let step = 0;
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'vs-tool-commercial',
+      doGenerate: async () => {
+        step += 1;
+        if (step === 1) return mockToolCallResult('call-search-1', 'searchCatalog', { query: 'Terapia' });
+        return mockBlocksResult([{ type: 'quote', offers: ['offer-1'] }]);
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    try {
+      const turn = await ingestAndProcess(env, tenant, 'Necesito terapia para mi hijo', randomUUID());
+      expect(turn.result.kind).toBe('response_ready');
+      if (turn.result.kind !== 'response_ready') throw new Error('sin respuesta');
+      const body = await getMessageBody(turn.result.messageId);
+      expect(body).toContain('Terapia inicial');
+      expect(body).toMatch(/120/);
+      expect(step).toBe(2);
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
   });
 });
