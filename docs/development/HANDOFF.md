@@ -1,17 +1,27 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-23
-- **Agente / sesión:** OpenCode · BL-A09 · Validación pagada reducida de Fase 1 (`GOLDEN-09-F1`, `L03`) ejecutada una vez y **abortada por fallo técnico** (`L03-14`, `semantic_invalid` por `STRUCTURED_OUTPUT_TRUNCATED`); lote consumido y bloqueado, **no reintentado**. Sin correcciones implementadas, sin juez, `L04` no iniciado, sin Fase 2. Hallazgos de calidad registrados como pendientes de evaluación y propuesta mínima de truncamiento documentada.
+- **Agente / sesión:** OpenCode · BL-A09 · Implementación mínima aprobada del truncamiento semántico (A: 4096 en semántica, B: truncación recuperable, C: log opcional de `reasoningTokens`) y preparación del nuevo lote `GOLDEN-09-F1-L03`; pendiente de ejecución pagada autorizada. F1 permanece consumido y no reintentado; sin Fase 2.
 - **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` en `b27aaeb` (revisión técnica publicada en `origin/main`); configuración mínima del lote F1, logging de eventos, informe, ledger, propuesta y hallazgos versionados/publicados en `origin/main` en el commit de evidencia de esta sesión. Sin migraciones remotas ni despliegues.
+- **Rama y base:** `main` sobre `f2af7a3` (evidencia F1 publicada); cambios de implementación, pruebas, configuración y documentación **sin commit**. Sin migraciones remotas ni despliegues.
 
-## Estado vigente · Validación pagada reducida F1 (`L03`) · 2026-12-23
+## Estado vigente · Implementación del truncamiento y lote `GOLDEN-09-F1-L03` · 2026-12-23
+
+- **Evidencia:** [propuesta de truncamiento](../validation/BL-A09_FASE_1_F1_PROPUESTA_TRUNCAMIENTO.md) actualizada con implementación y verificación; informe F1 en [BL-A09_FASE_1_F1_L03.md](../validation/BL-A09_FASE_1_F1_L03.md).
+- **Cambios implementados:** `a09-naturalidad-provider.ts` con `MAX_TOKENS = { semantic: 4096, commercial: 1500, judge: 4096 }` por etapa y registro opcional de `reasoningTokens`; `engine.ts` con `errorIsTruncated` → `semantic_unavailable` retryable y `semantic_invalid` conservado para JSON/esquema inválido. Sin retry nuevo ni refactorización.
+- **Proveedor de producción:** sin proveedor OpenRouter real en el repo; `ChannelModels` inyectado y `staging-channel.ts` determinista. El límite 1500 era propio de los helpers de evaluación.
+- **Lote nuevo:** `GOLDEN-09-F1-L03` en `a09-naturalidad-provider.ts`, cap USD 0,05, prompt `a09.v19`, solo `L03`; requiere conciliación lateral de F1 (sidecar) antes de abrirlo. No existe ledger/lock previo de F1-L03.
+- **Hallazgos de calidad:** `L03-2`, `L03-6` y `L03-10` pendientes de evaluación sin corregir; `PEN`/`S/` retirado como hallazgo.
+- **Validación local:** `npm.cmd test` **213/213** en 23 archivos; `npm.cmd run test:integration` **166 aprobadas y 1 omitida**; `typecheck` backend correcto. Prueba nueva de truncación recuperable y JSON inválido no recuperable.
+- **Estado/siguiente:** pendiente commit/push y ejecución pagada autorizada exclusivamente de `L03` con `GOLDEN-09-F1-L03`. No ejecutar `L04` ni Fase 2.
+
+## Histórico · Validación pagada reducida F1 (`L03`) · 2026-12-23
 
 - **Evidencia:** [informe F1 `L03`](../validation/BL-A09_FASE_1_F1_L03.md) y [`ledger` crudo](../validation/BL-A09_FASE_1_F1_L03_LEDGER.jsonl); propuesta en [validación reducida](../validation/BL-A09_FASE_1_PROPUESTA_VALIDACION_REDUCIDA.md).
 - **Ejecución:** `GOLDEN-09-F1`, prompt `a09.v19`, `openai/gpt-6-luna`, cap USD 0,05, una sola vez; `EXIT 1` por `technical_failure`. 41 llamadas/reservas, USD 0,009085905 (semántica 0,005098575, comercial 0,003619750, embeddings 0,000367580, juez 0). 14/24 turnos intentados: `L03` 13 respuestas + fallo en turno 14; `L04` 0/10.
 - **Controles:** `check09` 13/13 respuestas con `findings: []`; `selection` aplicada en turno 10; `preference` en turnos 11 y 13; 0 rechazos de guarda, 0 reformulaciones (`commercial.generation` solo `initial`), 0 fallbacks, 3 shadow `guard.shadow_price_agreement` sin discrepancias.
 - **Fallo `L03-14`:** entrada «Recuérdame qué elegí, la modalidad y cuánto tengo que pagar.»; `semantic_invalid`, `retryable: false`; `interpretation: invalid_json`, salida 1500 tokens, `finishReason: "length"`, `STRUCTURED_OUTPUT_TRUNCATED`; coste USD 0,0009593. Juez no ejecutado (0 llamadas).
-- **Estado:** lote consumido con `.jsonl.lock`; no reintentar ni borrar/reabrir. Sin correcciones aplicadas. **Hallazgos de calidad pendientes de evaluación (sin corregir):** `L03-2` posible interpretación errónea de intención; `L03-6` recuperación insuficiente y exposición de «catálogo de este turno»; `L03-10` selección aplicada no comunicada; formato monetario `PEN` vs `S/`.
+- **Estado:** lote consumido con `.jsonl.lock`; no reintentar ni borrar/reabrir. Sin correcciones aplicadas. **Hallazgos de calidad pendientes de evaluación (sin corregir):** `L03-2` posible interpretación errónea de intención; `L03-6` recuperación insuficiente y exposición de «catálogo de este turno»; `L03-10` selección aplicada no comunicada. El formato `PEN`/`S/` no se considera hallazgo (ambos válidos para el MVP).
 - **Propuesta mínima de truncamiento (no implementada):** [propuesta](../validation/BL-A09_FASE_1_F1_PROPUESTA_TRUNCAMIENTO.md). El límite 1500 es del proveedor del arnés (`MAX_TOKENS.chat`), no del motor; incluye razonamiento en Chat Completions; `errorLooksInvalid` clasifica la truncación como `semantic_invalid` no recuperable. Se propone subir semántica a 4096 (comercial 1500, juez 4096) y clasificar truncación como `semantic_unavailable` retryable.
 - **Siguiente acción:** revisar el registro completo, los hallazgos y la propuesta de truncamiento; decidir su implementación y autorización de nueva ejecución. No iniciar otros lotes ni Fase 2.
 

@@ -31,7 +31,7 @@ describe('Golden 09 offline',()=>{
       expect(()=>openBatch(1)).toThrow('approval_or_version');
     } finally { vi.unstubAllEnvs(); vi.resetModules(); }
   });
-  it.each(['GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5'])('%s exige aprobación propia y amplía el límite de tokens del juez',async batch=>{
+  it.each(['GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5','GOLDEN-09-F1-L03'])('%s exige aprobación propia y fija límites de tokens por etapa',async batch=>{
     vi.resetModules();
     vi.stubEnv('A09_PAID',batch);
     vi.stubEnv('npm_command','exec');
@@ -39,7 +39,7 @@ describe('Golden 09 offline',()=>{
     vi.stubEnv('OPENROUTER_API_KEY',undefined);
     try {
       const {openBatch,MAX_TOKENS} = await import('../helpers/a09-naturalidad-provider.js');
-      expect(MAX_TOKENS).toEqual({chat:1500,judge:4096});
+      expect(MAX_TOKENS).toEqual({semantic:4096,commercial:1500,judge:4096});
       expect(()=>openBatch(1)).toThrow('approval_or_version');
     } finally { vi.unstubAllEnvs(); vi.resetModules(); }
   });

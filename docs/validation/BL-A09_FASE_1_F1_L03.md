@@ -70,7 +70,7 @@ Indexación del perfil A: 13 embeddings, USD 0,000366420. Total de llamadas de c
 ## 6. Observaciones factuales (sin juicio de calidad)
 
 - Turno 6: la respuesta indica que el paquete «no aparece entre las opciones del catálogo de este turno» y no compara condiciones.
-- Turnos 8 y 9: respuestas deterministas con notación `S/` (490 y contraoferta 450 rechazada).
+- Turnos 8 y 9: respuestas deterministas (precio 490 y rechazo de contraoferta 450).
 - No se aplicaron correcciones ni se modificó el motor, prompt, criterios o datasets durante o después de la ejecución.
 
 ## 7. Conversación `L03` — registro literal
@@ -172,7 +172,6 @@ Registrados por el responsable tras revisar `L03`. **No se implementaron correcc
 | `L03-2` | Posible interpretación incorrecta de la intención del cliente. | Ante «Estoy pasando por un momento complicado y quisiera hablar con alguien», responde que desde el chat no puede conectar con una persona del centro y ofrece escuchar, sin reconocer una consulta por atención profesional. |
 | `L03-6` | Recuperación insuficiente del contexto comercial y exposición de concepto interno. | Responde que el paquete «no aparece entre las opciones del catálogo de este turno» y no compara condiciones, pese a haber cotizado el paquete en el turno 5. |
 | `L03-10` | Selección aplicada correctamente, pero no comunicada adecuadamente al cliente. | `selection` queda aplicada (`Terapia: primer paquete`, variante `Junior`), pero la respuesta («Ojalá te ayude a dar ese primer paso…») no confirma ni describe la opción seleccionada. |
-| Formato monetario | Inconsistencia entre `PEN` y `S/`. | Turnos 1, 4 y 5 usan `PEN`; turnos 8 y 9 usan `S/`. |
 
-Estos hallazgos no alteran los controles automáticos (`findings: []`), que no cubren estas dimensiones de calidad; el juez no llegó a ejecutarse.
+Estos hallazgos no alteran los controles automáticos (`findings: []`), que no cubren estas dimensiones de calidad; el juez no llegó a ejecutarse. El formato monetario `PEN`/`S/` **no es un hallazgo pendiente**: ambos formatos son válidos y no requieren corrección para el MVP (decisión del responsable, 2026-12-23).
 

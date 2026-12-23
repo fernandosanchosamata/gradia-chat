@@ -1,8 +1,8 @@
 # BL-A09 — Propuesta mínima para el bloqueo por truncamiento semántico (`L03-14`, `GOLDEN-09-F1`)
 
-**Estado:** Propuesta para revisión; **no implementada y no ejecutada**.  
+**Estado:** A, B y C implementados en local y verificados con pruebas deterministas; **pendiente de ejecución pagada autorizada**.  
 **Fecha:** 2026-12-23  
-**Base:** `main` en `b27aaeb` + evidencia del lote `GOLDEN-09-F1`.  
+**Base:** `main` en `b27aaeb` + evidencia del lote `GOLDEN-09-F1`; implementación local sobre `f2af7a3`.  
 **Evidencia de origen:** [`BL-A09_FASE_1_F1_L03.md`](BL-A09_FASE_1_F1_L03.md) y [`BL-A09_FASE_1_F1_L03_LEDGER.jsonl`](BL-A09_FASE_1_F1_L03_LEDGER.jsonl).
 
 ## 1. Objetivo
@@ -62,7 +62,17 @@ Desbloquear el fallo técnico de `L03-14` con el cambio mínimo posible, sin ref
 - No se reabre, borra ni reintenta `GOLDEN-09-F1`.
 - No se ejecutan pruebas pagadas ni se inicia Fase 2.
 
-## 7. Verificación prevista tras autorización
+## 7. Implementación y verificación local (2026-12-23)
+
+- **Aprobado por el responsable:** cambios A y B, más C solo si es sencillo y el proveedor aporta el dato.
+- **A implementado:** `a09-naturalidad-provider.ts` usa `MAX_TOKENS = { semantic: 4096, commercial: 1500, judge: 4096 }` y elige el tope por etapa (`semantic`, `commercial`, `judge`). `a09-provider.ts` (helper anterior) no se modificó porque no lo usa el lote.
+- **B implementado:** `engine.ts` añade `errorIsTruncated` (id `STRUCTURED_OUTPUT_TRUNCATED`, texto `structured_output_truncated` o mensaje `truncated` + `reason "length"`) y el `catch` semántico devuelve `semantic_unavailable` con `retryable: true`; `semantic_invalid` no recuperable se conserva para JSON/esquema inválido. No se añadieron mecanismos de retry nuevos; se reutiliza `checkpointTurn` existente.
+- **C implementado:** el proveedor registra `reasoningTokens` en el ledger solo cuando `usage.completion_tokens_details.reasoning_tokens` es numérico.
+- **Proveedor de producción:** verificado que no existe en el repositorio un proveedor OpenRouter de producción con límite equivalente. `ChannelModels` se inyecta en `createChannelExecutor`; `staging-channel.ts` usa modelos deterministas (`createDeterministicSemanticModel`/`createDeterministicCommercialModel`). El tope de 1500 estaba solo en los helpers de evaluación (`a09-naturalidad-provider.ts` y el antiguo `a09-provider.ts`). Si en el futuro se conecta un proveedor real, deberá configurar los límites por etapa; no se amplió el alcance.
+- **Pruebas locales:** `npm.cmd test` 213/213 en 23 archivos; `npm.cmd run test:integration` 166 aprobadas y 1 omitida en 10 archivos; `npm.cmd run typecheck --workspace @gradia/backend` correcto. Prueba determinista nueva: truncación semántica (`finishReason: "length"`) → `semantic_unavailable` retryable; JSON inválido completo → `semantic_invalid` no retryable.
+- **Hallazgos de calidad:** `PEN`/`S/` retirado de pendientes por decisión del responsable (ambos formatos válidos para el MVP). `L03-2`, `L03-6` y `L03-10` siguen pendientes de evaluación sin corrección.
+
+## 8. Verificación prevista tras autorización
 
 1. Revisar y aceptar esta propuesta.
 2. Implementar solo A y B (y C si se acepta), con pruebas deterministas focalizadas y `typecheck`; sin llamadas pagadas.

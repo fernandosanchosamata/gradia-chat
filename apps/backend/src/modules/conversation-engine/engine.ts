@@ -304,6 +304,13 @@ function errorLooksInvalid(error: unknown): boolean {
   return /schema|validation|json|structured|parse|invalid/i.test(text);
 }
 
+function errorIsTruncated(error: unknown): boolean {
+  const text = `${error instanceof Error ? error.name : ''} ${error instanceof Error ? error.message : String(error)}`;
+  const id = error instanceof Error ? (error as Error & { id?: unknown }).id : undefined;
+  return id === 'STRUCTURED_OUTPUT_TRUNCATED' || /structured_output_truncated/i.test(text) ||
+    (/truncated/i.test(text) && /reason\s*["']?length["']?/i.test(text));
+}
+
 export function createConversationEngine(
   deps: ConversationEngineDependencies,
 ): ConversationEngine {
@@ -686,6 +693,9 @@ export function createConversationEngine(
           durationMs: Date.now() - semanticStarted,
         });
         if (abortSignal?.aborted) return failTurn(tenantId, context, 'turn_timeout', true);
+        if (errorIsTruncated(error)) {
+          return failTurn(tenantId, context, 'semantic_unavailable', true);
+        }
         return failTurn(
           tenantId,
           context,

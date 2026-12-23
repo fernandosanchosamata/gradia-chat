@@ -2131,12 +2131,14 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
 
   const tail09 = process.env.A09_PAID==='GOLDEN-09-TAIL';
   const f1 = process.env.A09_PAID==='GOLDEN-09-F1';
+  const f1l03 = process.env.A09_PAID==='GOLDEN-09-F1-L03';
   const r3 = process.env.A09_PAID==='GOLDEN-09-R3';
   const r4 = process.env.A09_PAID==='GOLDEN-09-R4';
   const r5 = process.env.A09_PAID==='GOLDEN-09-R5';
-  if ((tail09 || f1 || process.env.A09_PAID==='GOLDEN-09-R2' || r3 || r4 || r5) && process.env.npm_command==='exec') {
-    it('A09-paid Golden 09 '+(f1?'F1':tail09?'TAIL':r5?'R5':r4?'R4':r3?'R3':'R2'),async()=>{
-      const plans = f1 ? plans09.filter(p=>['L03','L04'].includes(p.id)) :
+  if ((tail09 || f1 || f1l03 || process.env.A09_PAID==='GOLDEN-09-R2' || r3 || r4 || r5) && process.env.npm_command==='exec') {
+    it('A09-paid Golden 09 '+(f1l03?'F1-L03':f1?'F1':tail09?'TAIL':r5?'R5':r4?'R4':r3?'R3':'R2'),async()=>{
+      const plans = f1l03 ? plans09.filter(p=>['L03'].includes(p.id)) :
+        f1 ? plans09.filter(p=>['L03','L04'].includes(p.id)) :
         tail09 ? plans09.filter(p=>['L05','L06','L07','L08'].includes(p.id)) : plans09;
       const {model,openBatch,logEval} = await import('../helpers/a09-naturalidad-provider.js');
       const {D05_VECTOR_INDEX} = await import('../../modules/knowledge/knowledge-contracts.js');
@@ -2147,10 +2149,11 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       const docs:{tenantId:string;documentId:string}[] = [];
       const rows:Result09[] = [];
       const shared = randomUUID();
-      const logger = f1 ? createRecordingLogger() : undefined;
+      const logged = f1 || f1l03;
+      const logger = logged ? createRecordingLogger() : undefined;
       let eventCursor = 0;
       const flushEvents = (turnLabel:string, extra?: Record<string, unknown>) => {
-        if (!f1 || !logger) return;
+        if (!logged || !logger) return;
         const events = logger.entries.slice(eventCursor);
         eventCursor = logger.entries.length;
         if (events.length) logEval({ label: turnLabel, events, ...extra });
@@ -5050,6 +5053,58 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
       } finally {
         await recoveryEnv.vectorStore.disconnect();
         await recoveryEnv.db.close();
+      }
+    });
+
+    it('clasifica la truncación semántica como recuperable y conserva semantic_invalid para JSON inválido', async () => {
+      const truncatedLogger = createRecordingLogger();
+      const truncatedModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test', modelId: 'fase1-semantic-truncated',
+        doGenerate: async () => ({
+          ...mockTextResult('{"intents":["information"],"catalogQuery":"Plan'),
+          finishReason: 'length' as const,
+        }),
+      });
+      const unusedCommercial = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test', modelId: 'fase1-unused-commercial',
+        doGenerate: async () => { throw Error('commercial_should_not_run'); },
+      });
+      const truncatedEnv = createTestRuntime(config, {
+        semanticModel: truncatedModel, commercialModel: unusedCommercial, logger: truncatedLogger,
+      });
+      try {
+        const truncated = await ingestAndProcess(
+          truncatedEnv, TENANT_ALPHA, '¿Qué planes ofrecen?', `fase1-truncated-${randomUUID().slice(0, 8)}`,
+        );
+        expect(truncated.result).toEqual({
+          kind: 'failed', reasonCode: 'semantic_unavailable', retryable: true,
+        });
+        expect(truncatedLogger.entries.find(entry => entry.event === 'semantic.generation')?.fields)
+          .toMatchObject({ mode: 'initial', outcome: 'error' });
+        expect(await outboundCount(truncated.conversationId)).toBe(0);
+      } finally {
+        await truncatedEnv.vectorStore.disconnect();
+        await truncatedEnv.db.close();
+      }
+
+      const invalidModel = new MastraLanguageModelV2Mock({
+        provider: 'gradia-test', modelId: 'fase1-semantic-invalid',
+        doGenerate: async () => mockTextResult('{"intents":'),
+      });
+      const invalidEnv = createTestRuntime(config, {
+        semanticModel: invalidModel, commercialModel: unusedCommercial,
+      });
+      try {
+        const invalid = await ingestAndProcess(
+          invalidEnv, TENANT_ALPHA, '¿Qué planes ofrecen?', `fase1-invalid-${randomUUID().slice(0, 8)}`,
+        );
+        expect(invalid.result).toEqual({
+          kind: 'failed', reasonCode: 'semantic_invalid', retryable: false,
+        });
+        expect(await outboundCount(invalid.conversationId)).toBe(0);
+      } finally {
+        await invalidEnv.vectorStore.disconnect();
+        await invalidEnv.db.close();
       }
     });
   });

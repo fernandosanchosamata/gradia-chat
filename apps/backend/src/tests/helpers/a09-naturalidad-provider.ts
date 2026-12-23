@@ -26,6 +26,7 @@ const batches = {
   'GOLDEN-09-R4': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09-R5': { cap: 3, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v18' },
   'GOLDEN-09-F1': { cap: 0.05, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v19' },
+  'GOLDEN-09-F1-L03': { cap: 0.05, prior: 0.269508895, embeddings: 0.002655800, prompt: 'a09.v19' },
   'GOLDEN-09': { cap: 3, prior: 0.251075280, embeddings: 0.002286060, prompt: 'a09.v18' },
 } as const;
 const BATCH = process.env.A09_PAID as keyof typeof batches;
@@ -41,7 +42,7 @@ const EMBEDDING_CAP = 0.10;
 // Reserva conservadora por llamada (32 KB, hasta 4096 tokens en el juez) y por embedding.
 const CALL_RESERVE = golden08 ? 0.008 : 0.004;
 const EMBED_RESERVE = 0.001;
-export const MAX_TOKENS = { chat: 1500, judge: 4096 } as const;
+export const MAX_TOKENS = { semantic: 4096, commercial: 1500, judge: 4096 } as const;
 
 export const logEval = (row: object) => appendFileSync(ledger, JSON.stringify(row) + '\n');
 
@@ -93,7 +94,7 @@ export function openBatch(round: number) {
   // advance this sequence. A failed test can still have fully verified costs.
   let PRIOR_A09:number = batches[BATCH].prior;
   let PRIOR_EMBEDDINGS:number = batches[BATCH].embeddings;
-  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5','GOLDEN-09-F1','GOLDEN-08-R4'];
+  const sequence = ['GOLDEN-09-TAIL','GOLDEN-09-R2','GOLDEN-09-R3','GOLDEN-09-R4','GOLDEN-09-R5','GOLDEN-09-F1','GOLDEN-09-F1-L03','GOLDEN-08-R4'];
   for (const prior of sequence.slice(0,Math.max(0,sequence.indexOf(BATCH)))) {
     const path = join(tmpdir(),'gradia-a09-'+prior.toLowerCase()+'.jsonl');
     const totals = priorTotals(path, prior, PRIOR_A09);
@@ -136,7 +137,8 @@ export function openBatch(round: number) {
     countAttempt(stage,stage==='commercial'?2:1);
     const payload = JSON.stringify({
       ...body, model: grading ? judge : model.modelId,
-      max_tokens: grading ? MAX_TOKENS.judge : MAX_TOKENS.chat,
+      max_tokens: grading ? MAX_TOKENS.judge
+        : stage === 'semantic' ? MAX_TOKENS.semantic : MAX_TOKENS.commercial,
       provider: { max_price: { prompt: 0.2, completion: 0.5 }, allow_fallbacks: false },
       ...(body.stream ? { stream_options: { include_usage: true } } : {}),
     });
@@ -166,9 +168,13 @@ export function openBatch(round: number) {
       unverified = true;
       throw Error('provider_' + res.status);
     }
-    let chunks: { usage?: { cost?: number | null; prompt_tokens?: number; completion_tokens?: number }; model?: string; choices?: { delta?: Record<string, unknown>; message?: Record<string, unknown> }[] }[];
+    type Usage = {
+      cost?: number | null; prompt_tokens?: number; completion_tokens?: number;
+      completion_tokens_details?: { reasoning_tokens?: number };
+    };
+    let chunks: { usage?: Usage; model?: string; choices?: { delta?: Record<string, unknown>; message?: Record<string, unknown> }[] }[];
     let answer: string;
-    let usage: { cost?: number | null; prompt_tokens?: number; completion_tokens?: number } | undefined;
+    let usage: Usage | undefined;
     try {
       chunks = body.stream
         ? raw.split('\n').filter(x => x.startsWith('data:') && !x.includes('[DONE]')).map(x => JSON.parse(x.slice(5)))
@@ -202,6 +208,8 @@ export function openBatch(round: number) {
     logEval({
       round, label, interpretation, stage, model: chunks[0]?.model, ms: Date.now() - start, cost: usage.cost,
       input: usage.prompt_tokens, output: usage.completion_tokens,
+      ...(typeof usage.completion_tokens_details?.reasoning_tokens === 'number'
+        ? { reasoningTokens: usage.completion_tokens_details.reasoning_tokens } : {}),
       offered: (body.tools as { function: { name: string } }[] | undefined)?.map(t => t.function.name) ?? [],
       tools: (chunks.map(c => c.choices?.[0]?.message).filter(Boolean) as { tool_calls?: { function?: { name?: string } }[] }[])
         .flatMap(p => p.tool_calls ?? []).map(t => t.function?.name).filter(Boolean),
