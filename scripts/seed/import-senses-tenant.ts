@@ -9,6 +9,7 @@ import { createKnowledgeService } from '../../apps/backend/src/modules/knowledge
 import { createPgVectorKnowledgeStore } from '../../apps/backend/src/modules/knowledge/knowledge-vector-store.js';
 import { createOpenRouterEmbeddings } from '../../apps/backend/src/modules/knowledge/openrouter-embeddings.js';
 import { createLlmBudgetService } from '../../apps/backend/src/modules/tracing/llm-budget.js';
+import { encodeCatalogOfferRef } from '../../apps/backend/src/modules/catalog/catalog-contracts.js';
 
 const TENANT_ID = '33333333-3333-4333-8333-333333333333';
 const ASSISTANT_ID = 'a3333333-3333-4333-8333-333333333333';
@@ -111,17 +112,25 @@ export function buildCatalogPlan(offers: D1Offer[]) {
   });
 }
 
+const SENSES_COMMERCIAL_GUIDANCE = 'Objetivo comercial: cuando la persona pida ayuda o no indique un servicio concreto, recomienda y facilita la contratación de una consulta psicológica inicial. Identifica primero, con una sola pregunta útil si hace falta, si es primera atención, continuidad con Senses o atención previa externa. Recoge solo lo necesario para orientar comercialmente; no hagas entrevista clínica ni diagnóstico. Explica el servicio antes de mencionar el precio, comparte precio y condiciones del catálogo y haz una invitación natural a continuar. Respeta si pide un servicio específico, si prefiere pensarlo o si hay una señal de seguridad. No prometas pagos, comprobantes, tickets ni confirmación de citas.';
+const SENSES_DEFAULT_OFFER_REF = encodeCatalogOfferRef({
+  type: 'variant',
+  id: stableUuid('senses:variant:Consulta o sesión regular:Senior'),
+});
+
 function adaptAssistant(settings: Map<string, string>) {
   const businessName = settings.get('business_name')?.trim() || 'Senses psicólogos';
   const businessContext = settings.get('business_context')?.trim() || '';
-  const custom = settings.get('custom_instructions')?.trim() || '';
+  const originalCustom = settings.get('custom_instructions')?.trim() || '';
+  const custom = `${originalCustom}\n\n${SENSES_COMMERCIAL_GUIDANCE}`.trim();
   return {
     name: 'Asistente Senses',
     language: 'es',
     businessName,
     businessDescription: businessContext,
     businessActivity: 'Centro de atención psicológica',
-    businessGoal: 'Brindar información, orientación y cotizaciones de servicios psicológicos según el catálogo vigente.',
+    businessGoal: 'Recomendar y facilitar la contratación de una consulta psicológica inicial cuando el cliente no solicite un servicio específico, identificando si es primera atención, continuidad con Senses o atención previa externa, sin entrevistas clínicas prolongadas ni prometer operaciones no implementadas.',
+    defaultOfferRef: SENSES_DEFAULT_OFFER_REF,
     tone: 'cercano',
     formality: 'informal',
     responseLength: 'breve',
@@ -172,6 +181,7 @@ async function main() {
       name: assistant.name,
       businessName: assistant.businessName,
       customInstructionsChars: assistant.customInstructions.length,
+      defaultOfferRef: assistant.defaultOfferRef,
       capabilities: {
         catalog: assistant.canQueryCatalog,
         knowledge: assistant.canQueryKnowledge,
@@ -226,18 +236,19 @@ async function main() {
       `insert into app.assistants (
          id, tenant_id, name, language, business_name, business_description,
          business_activity, business_goal, tone, formality, response_length, use_emojis,
-         custom_instructions, can_query_catalog, can_query_knowledge, can_record_preferences,
-         can_recommend, allow_price_information, allow_authorized_discount,
+         default_offer_ref, custom_instructions, can_query_catalog, can_query_knowledge,
+         can_record_preferences, can_recommend, allow_price_information, allow_authorized_discount,
          allow_known_availability, handoff_on_purchase_intent, handoff_on_unauthorized_discount,
          handoff_on_unknown_information, enabled
        ) values (
-         $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+         $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $24, $13,
          $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, false
        )
        on conflict (tenant_id) do update set
          name = excluded.name, language = excluded.language,
          business_name = excluded.business_name, business_description = excluded.business_description,
          business_activity = excluded.business_activity, business_goal = excluded.business_goal,
+         default_offer_ref = excluded.default_offer_ref,
          tone = excluded.tone, formality = excluded.formality,
          response_length = excluded.response_length, use_emojis = excluded.use_emojis,
          custom_instructions = excluded.custom_instructions,
@@ -251,7 +262,7 @@ async function main() {
          handoff_on_purchase_intent = excluded.handoff_on_purchase_intent,
          handoff_on_unauthorized_discount = excluded.handoff_on_unauthorized_discount,
          handoff_on_unknown_information = excluded.handoff_on_unknown_information,
-         enabled = false, config_revision = app.assistants.config_revision + 1`,
+         config_revision = app.assistants.config_revision + 1`,
       [
         ASSISTANT_ID, TENANT_ID, assistant.name, assistant.language, assistant.businessName,
         assistant.businessDescription, assistant.businessActivity, assistant.businessGoal,
@@ -260,7 +271,7 @@ async function main() {
         assistant.canRecordPreferences, assistant.canRecommend, assistant.allowPriceInformation,
         assistant.allowAuthorizedDiscount, assistant.allowKnownAvailability,
         assistant.handoffOnPurchaseIntent, assistant.handoffOnUnauthorizedDiscount,
-        assistant.handoffOnUnknownInformation,
+        assistant.handoffOnUnknownInformation, assistant.defaultOfferRef,
       ],
     );
     await admin.query(
@@ -273,7 +284,6 @@ async function main() {
          external_account_id = excluded.external_account_id,
          phone_e164 = excluded.phone_e164,
          credential_ref = excluded.credential_ref,
-         status = 'disabled',
          config_revision = app.channel_connections.config_revision + 1`,
       [CONNECTION_ID, TENANT_ID, ASSISTANT_ID, `zernio-${ZERNIO_ACCOUNT_ID}`, ZERNIO_ACCOUNT_ID, AUTHORIZED_PHONE_E164],
     );
