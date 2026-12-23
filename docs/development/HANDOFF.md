@@ -1,9 +1,17 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-23
-- **Agente / sesión:** OpenCode · BL-VS/S0 y BL-A09 · Implementación local de S0 (canal real, allowlist, modelos configurables, transporte/worker real, trazabilidad por turno) y correcciones A09. Sin despliegues, sin servicios pagados y sin activar el canal real.
-- **Etapa / BL actual:** BL-VS/S0 implementado en local y **Pendiente de validación** con Zernio/LLM reales. A08 en curso (no cerrado por S0). A09 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` (commits `0a902ba` A09, `81f43ec` canal real S0, `a121832` trazabilidad S0); migraciones locales `20261223000001`/`20261223000002` aplicadas solo en local; sin despliegues.
+- **Agente / sesión:** OpenCode · BL-VS/S0 · Inventario staging completado y plan de carga real de Senses/administración. Sin cambios remotos, despliegues ni consumos pagados.
+- **Etapa / BL actual:** BL-VS/S0 implementado en local y **Pendiente de validación** con Zernio/LLM reales; preparación de staging en curso. A08 en curso (no cerrado por S0). A09 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
+- **Rama y base:** `main` (commits `0a902ba`, `81f43ec`, `a121832`, `cfdbaf3`); migraciones locales `20261223000001`/`00002` aplicadas solo en local; sin despliegues. Inventario staging en `INVENTARIO_STAGING_S0.md` y procedencia/modelos/admin en `docs/development/BL-VS_SENSES_DATOS_ADMIN.md`.
+
+## Estado vigente · Procedencia Senses y admin pendiente · 2026-12-23
+
+- **Procedencia confirmada:** datos de Senses leídos de `senses_bot_db` (Cloudflare D1) en solo lectura; H13 conserva precios/nombres/sesiones originales de 19 ofertas activas, mientras descripciones/condiciones y los 13 documentos H13 son sintéticos. D1 sigue accesible en solo lectura (`kb_docs`=13, `commercial_offers`=23, `settings`=21 claves). No hay datos originales suficientes en el repositorio; se requiere autorización para extraer whitelist e importar a tenant Senses independiente sin conversaciones/ datos clínicos.
+- **Infra staging inventariada:** Cloud Run v12 (`00017-duy`), cola `gradia-a08-channel` us-east4, scheduler `gradia-a08-sweep`, secretos `database-url`/`zernio-api-key`/`zernio-webhook-secret` (sin secreto LLM); migraciones hasta `00009`; sin tenant Senses (solo Alfa/Beta sintéticos); Cloudflare Pages `gradia-chat-web` existente. Detalle en `INVENTARIO_STAGING_S0.md`.
+- **Modelos de evaluación:** OpenRouter `openai/gpt-6-luna`, juez `anthropic/claude-haiku-5.5`, `max_tokens` 4096 semántica/1500 comercial, `provider.max_price {prompt:0.2, completion:0.5}` y `allow_fallbacks:false`; sin parámetro explícito de razonamiento; embeddings D-05 `openai/text-embedding-3-small`. Brecha runtime S0: falta aplicar límites y routing OpenRouter en `model-factory` y observabilidad de costo de embeddings.
+- **Admin pendiente:** A02 backend existe (falta UI de formulario); A03 catálogo solo lectura (faltan escritura/API/UI); A04 KnowledgeService completo (faltan API/UI, listado/estado y procesamiento de index jobs con embeddings reales). Plan incremental D0–D4 en `docs/development/BL-VS_SENSES_DATOS_ADMIN.md`.
+- **Deuda técnica:** la ampliación de `comparisonQueries` (regex A09) queda registrada; no ampliar más expresiones regulares para interpretaciones conversacionales.
 
 ## Estado vigente · BL-VS S0 local · 2026-12-23
 
