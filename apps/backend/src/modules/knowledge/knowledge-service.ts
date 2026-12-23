@@ -102,6 +102,22 @@ function parseChunkMetadata(metadata: Record<string, unknown>): {
   return { tenantId, documentId, revision, position, title, content, model };
 }
 
+export function batchEmbeddingInputs(inputs: readonly string[], maxBytes = 6000): string[][] {
+  const batches: string[][] = [];
+  let current: string[] = [];
+  for (const input of inputs) {
+    const candidate = [...current, input];
+    if (current.length > 0 && Buffer.byteLength(JSON.stringify(candidate), 'utf8') > maxBytes) {
+      batches.push(current);
+      current = [input];
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
 export function createKnowledgeService(deps: KnowledgeServiceDependencies): KnowledgeService {
   const { db, vectorStore, embeddingProvider } = deps;
 
@@ -318,11 +334,14 @@ export function createKnowledgeService(deps: KnowledgeServiceDependencies): Know
         return failJob(tenantId, job, worker, 'empty_document');
       }
 
-      let embeddings: number[][];
+      let embeddings: number[][] = [];
       try {
-        embeddings = await embeddingProvider.embedBatch(
+        const batches = batchEmbeddingInputs(
           chunks.map((chunk) => `${document.title}\n${chunk.text}`),
         );
+        for (const batch of batches) {
+          embeddings.push(...await embeddingProvider.embedBatch(batch));
+        }
         if (
           embeddings.length !== chunks.length ||
           embeddings.some((vector) => !isFiniteEmbedding(vector, embeddingProvider.dimensions))

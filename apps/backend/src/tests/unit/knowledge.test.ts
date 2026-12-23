@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isAppError } from '../../infrastructure/errors.js';
 import { chunkKnowledgeDocument } from '../../modules/knowledge/knowledge-chunking.js';
+import { batchEmbeddingInputs } from '../../modules/knowledge/knowledge-service.js';
 import {
   KNOWLEDGE_EMBEDDING_DIMENSIONS,
   parseKnowledgeDocumentInput,
@@ -24,6 +25,18 @@ function cosine(left: number[], right: number[]): number {
   }
   return dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm));
 }
+
+describe('BL-A04 - lotes de embeddings', () => {
+  it('divide documentos largos en lotes bajo el límite de bytes del proveedor', () => {
+    const inputs = Array.from({ length: 10 }, (_, index) => `Documento\nCuerpo ${index} ${'x'.repeat(900)}`);
+    const batches = batchEmbeddingInputs(inputs, 6000);
+    expect(batches.length).toBeGreaterThan(1);
+    expect(batches.flat()).toEqual(inputs);
+    for (const batch of batches) {
+      expect(Buffer.byteLength(JSON.stringify(batch), 'utf8')).toBeLessThanOrEqual(6000);
+    }
+  });
+});
 
 describe('BL-A04 - fragmentación de documentos', () => {
   it('conserva encabezados, preguntas/respuestas juntas y posiciones contiguas', () => {
