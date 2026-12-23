@@ -1,9 +1,16 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-23
-- **Agente / sesión:** OpenCode · BL-VS/S0 · Inventario staging completado y plan de carga real de Senses/administración. Sin cambios remotos, despliegues ni consumos pagados.
-- **Etapa / BL actual:** BL-VS/S0 implementado en local y **Pendiente de validación** con Zernio/LLM reales; preparación de staging en curso. A08 en curso (no cerrado por S0). A09 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` (commits `0a902ba`, `81f43ec`, `a121832`, `cfdbaf3`); migraciones locales `20261223000001`/`00002` aplicadas solo en local; sin despliegues. Inventario staging en `INVENTARIO_STAGING_S0.md` y procedencia/modelos/admin en `docs/development/BL-VS_SENSES_DATOS_ADMIN.md`.
+- **Agente / sesión:** OpenCode · BL-VS/S0 · D0 ejecutado en staging: migraciones, tenant Senses real con catálogo/conocimiento reales e indexación D-05, paridad LLM y límite duro de USD 1, despliegue backend/frontend, conexión Zernio real y activación temporal controlada. Pendiente primer mensaje E2E real.
+- **Etapa / BL actual:** BL-VS/S0 **Pendiente de validación E2E** en staging con Zernio/LLM reales. A08 en curso (no cerrado por S0). A09 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
+- **Rama y base:** `main` (últimos commits `f605234` A04 batching, `4f04505` paridad/presupuesto, `9a9881f` importación, `b7ad847` allowlist teléfono); staging backend `v13` revisión `gradia-chat-backend-00019-wol`, frontend Pages `e9cee617`. Detalle D0 en `docs/development/BL-VS_SENSES_DATOS_ADMIN.md`.
+
+## Estado vigente · D0 desplegado en staging · 2026-12-23
+
+- **Senses real cargado:** tenant `33333333-3333-4333-8333-333333333333`; catálogo 9 ítems/16 variantes/19 ofertas reales; 13 documentos originales D1 activos `ready`; 154 vectores D-05 `openai/text-embedding-3-small`; aislamiento y recuperación verificados (`Modalidades de atención` Top-1 0.6215). Admin CRM `admin.senses@gradia.test` (password en `SEED_SYNTHETIC_PASSWORD` local).
+- **Infra:** 16 migraciones aplicadas en staging (6 pendientes + `20261223000003_vs_llm_budget.sql`); reparado checksum CRLF→LF de `20261219000001` en ledger sin cambiar SQL. Backend `v13` con `A08_CHANNEL_MODE=live`, modelos `openai/gpt-6-luna`, `max_tokens` 4096/1500, `provider.max_price 0.2/0.5`, `allow_fallbacks=false`, `LLM_BUDGET_MAX_USD=1`, `maxScale=1` temporal; frontend publicado. Gasto embeddings USD 0,000591; sin chat aún.
+- **Conexión y activación:** Zernio account `6ad0e26189d4b73baaf2fdcb`, teléfono `+51924332770`, `credential_ref=env:ZERNIO_API_KEY`; allowlist activa por teléfono; conexión `active` y asistente `enabled=true` (activation_epoch 1) temporalmente. Secreto `llm-api-key` validado con OpenRouter (`/api/v1/key` 200).
+- **Siguiente:** enviar mensaje desde `+51 924 332 770`, verificar Inbox/trazas/dedupe; después desactivar asistente/conexión y registrar evidencia. Mantener `maxScale=1` y allowlist única; fencing/aislamiento A08 siguen abiertos.
 
 ## Estado vigente · Procedencia Senses y admin pendiente · 2026-12-23
 

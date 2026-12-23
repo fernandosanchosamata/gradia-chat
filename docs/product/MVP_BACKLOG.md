@@ -460,7 +460,7 @@ Para cada entregable:
 | BL-C05 | Bandeja y contactos | P2 | B05, C01 | Pendiente |
 | BL-C06 | Conexión y ventana WhatsApp | P2 | A08, B01, C01 | Pendiente |
 | BL-C07 | Correos | P2 | B02, C01, autorización | Pendiente |
-| BL-VS | Vertical Slice CRM operativo (S0 canal real, S1 comercial/pipeline, S3 atención humana, S2 comprobantes, S4 consolidación) | P0/P1 | A08, A09 y decisiones aprobadas 2026-12-23 | S0 Pendiente de validación (local; staging pendiente de carga Senses y deploy) |
+| BL-VS | Vertical Slice CRM operativo (S0 canal real, S1 comercial/pipeline, S3 atención humana, S2 comprobantes, S4 consolidación) | P0/P1 | A08, A09 y decisiones aprobadas 2026-12-23 | S0 Pendiente de validación E2E (staging desplegado con Senses real y Zernio activo temporalmente) |
 | BL-C08 | Aceptación integral | P2 | C01–C07, puertas A/B, RNF | Pendiente |
 
 Los estados se actualizarán al iniciar la implementación. Las puertas se cierran por evidencia, no por número de tareas completadas.
