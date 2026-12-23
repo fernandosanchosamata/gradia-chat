@@ -1,11 +1,29 @@
 # Handoff de desarrollo — gradIA chat
 
 - **Actualizado:** 2026-12-23
-- **Agente / sesión:** OpenCode · BL-A09 · Hallazgos por componentes de `L03` R2 registrados (evidencia vs hipótesis, sin correcciones) y ejecución pagada `GOLDEN-09-F1-L04` (solo `L04`): 10/10 turnos completos, juez válido, aserción final fallida por calidad (`passed: false`). Ambos lotes `F1-L03` y `F1-L04` consumidos, no reintentados; sin Fase 2.
-- **Etapa / BL actual:** A09 y A08 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
-- **Rama y base:** `main` en `4fc7fef` (implementación y documentación publicadas en `origin/main`); informes/ledgers de `F1-L03` y `F1-L04`, configuración local de L04 y actualización de handoff/backlog **sin commit**. Sin migraciones remotas ni despliegues.
+- **Agente / sesión:** OpenCode · BL-VS/S0 y BL-A09 · Estrategia de Vertical Slice aprobada por el responsable; inicio de implementación local de S0 (canal real) y de las correcciones A09 no bloqueantes. Sin despliegues, sin servicios pagados y sin activar el canal real.
+- **Etapa / BL actual:** BL-VS/S0 en curso. A08 en curso (no cerrado por S0). A09 en curso. A01 aceptado. A02–A07 pendientes de validación. Puerta A abierta.
+- **Rama y base:** `main` en `8a31434`; sin migraciones remotas ni despliegues.
 
-## Estado vigente · `L03` R2 análisis por componentes y ejecución `GOLDEN-09-F1-L04` · 2026-12-23
+## Decisiones aprobadas del Vertical Slice · 2026-12-23
+
+- Se amplía selectivamente el MVP con **BL-VS** (CRM operativo y capacidades comerciales) manteniendo A09 abierto y sin cerrar A08 por S0.
+- Orden de fases aprobado: **S0** canal real mínimo → **S1** núcleo comercial y pipeline → **S3** atención humana y tickets → **S2** comprobantes y cierre comercial manual → **S4** consolidación. Trazabilidad y configuración se desarrollan incrementalmente desde S0.
+- Proveedor y modelos LLM configurables; credenciales en Secret Manager; Zernio real en staging con contactos autorizados y datos sintéticos de identidad.
+- Adjuntos en Supabase Storage privado cuando corresponda; pagos por solicitud y verificación manual sin pasarela; pipeline derivado de entidades persistidas; múltiples episodios por conversación.
+- Tickets: `open` permite atención automática salvo suspensión protegida; `in_progress` (atención humana) bloquea respuestas automáticas con un único mecanismo de control de conversación.
+- Resend solo para notificaciones de soporte. Verificación de pagos y confirmación de citas exclusivamente humanas.
+- S0 se valida localmente con el motor, catálogo, conocimiento, instrucciones y memoria reales de Senses; sin flujos conversacionales especiales ni mocks que sustituyan configuración real.
+- Diagnóstico y plan: `VERTICAL_SLICE_DIAGNOSTICO_Y_PLAN.md`; escenarios históricos: `docs/validation/SENSES_ACCEPTANCE_REFERENCE.md`.
+
+## Estado vigente · Diagnóstico focalizado de hallazgos `L03` R2 y `L04` · 2026-12-23
+
+- **Informe:** [diagnóstico por componentes](../validation/BL-A09_DIAGNOSTICO_COMPONENTES_L03_L04.md). Pruebas locales deterministas: reproducción directa de Catalog Service con `fixture08('A')` (test temporal eliminado); análisis de regex/`knowledgeQueries`/`comparisonQueries`; análisis de chunks H13; atribución de `L04` desde ledgers crudos. `npm.cmd test` no afectado; sin llamadas pagadas.
+- **Causas confirmadas:** (1) contradicción `assistant-instructions` (prohíbe confirmaciones de acciones en `prose` atribuyéndolas al servidor) vs `composeCommercialResponse`, que no compone acciones; (2) búsqueda de catálogo por subcadena literal (`paquetes` vs `paquete`) y fallback de tokens que exige unicidad global; (3) `comparisonQueries` no reconoce «diferencia hay entre» y cae en `catalogQuery: ""` limit 5; `knowledgeQueries` no divide comparaciones con nombres parciales; (4) en `L03-12` el documento/chunk relevante existe (`Modalidades de atención` §5) pero no entra en top 3; scores no registrados en ledger; (5) en `L04` T1/T4/T10 llevan plantilla determinista de precio, pero la claridad que suspende (`L04-5`) y el estilo/continuidad/pertinencia provienen de `prose` del LLM.
+- **Componentes responsables:** `assistant-instructions.ts` + `response-composer.ts`/`engine.ts`; `catalog-repository.ts` + fallback `uniqueCatalogItemByTokens`; `comparisonQueries`/`knowledgeQueries` en `engine.ts`; `KnowledgeService`/PgVector D05 + consulta semántica; composer de precios vs LLM.
+- **Estado/siguiente:** presentar resultados y esperar decisión de soluciones mínimas; no implementar aún. Informe y cambios de handoff/backlog **sin commit**. No ejecutar `L01P`/`L08` ni Fase 2 sin autorización.
+
+## Histórico · `L03` R2 análisis por componentes y ejecución `GOLDEN-09-F1-L04` · 2026-12-23
 
 - **Evidencia L03 R2:** [informe y §7 de componentes](../validation/BL-A09_FASE_1_F1_L03_R2.md) + [`ledger` crudo](../validation/BL-A09_FASE_1_F1_L03_R2_LEDGER.jsonl). Hallazgos nuevos registrados como evidencia + posible causa (sin implementar soluciones): `L03-2` `human_request` pese a recuperar consulta regular; `L03-5` `catalog: "paquetes de terapia"` con 0 ofertas frente a `L03-7` singular que recupera el paquete; `L03-6` `catalog` vacío y consulta de conocimiento comparativa; `L03-12` interpretación adecuada pero docs recuperados poco relevantes (`Intervención`, `Primera consulta`, `Pareja y familia`). Se suman a `L03-2`, `L03-6`, `L03-10` pendientes previos.
 - **Evidencia L04:** [informe L04](../validation/BL-A09_FASE_1_F1_L04.md) y [`ledger` crudo](../validation/BL-A09_FASE_1_F1_L04_LEDGER.jsonl). Ejecución `GOLDEN-09-F1-L04` (10 turnos, cap USD 0,05, `a09.v19`, `sha 4fc7fef` + configuración local): 38 llamadas/reservas, USD 0,007026575 (semántica 0,002887750, comercial 0,002981205, embeddings 0,000367020, juez 0,000790600). `L04` 10/10, `complete: true`, 0 fallos. Acumulado A09 USD 0,417994320; embeddings USD 0,006707500.
