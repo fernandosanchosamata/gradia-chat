@@ -156,7 +156,7 @@ export async function searchCatalogRepository(
           $3::text = ''
           or position(lower($3::text) in lower(i.name || ' ' || i.description || ' ' || i.commercial_conditions)) > 0
           or to_tsvector($4::regconfig, coalesce(i.name, '') || ' ' || coalesce(i.description, '') || ' ' || coalesce(i.commercial_conditions, ''))
-             @@ plainto_tsquery($4::regconfig, $3::text)
+             @@ phraseto_tsquery($4::regconfig, $3::text)
           or exists (
             select 1
               from app.catalog_variants v
@@ -177,7 +177,7 @@ export async function searchCatalogRepository(
                  or to_tsvector($4::regconfig,
                      coalesce(nullif(btrim(v.public_label), ''), case when v.visibility = 'public' then v.name else '' end)
                      || case when v.visibility = 'public' then ' ' || v.description else '' end
-                   ) @@ plainto_tsquery($4::regconfig, $3::text)
+                   ) @@ phraseto_tsquery($4::regconfig, $3::text)
                )
           )
         )
