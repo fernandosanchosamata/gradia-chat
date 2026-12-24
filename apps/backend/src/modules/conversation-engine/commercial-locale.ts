@@ -4,6 +4,7 @@ export interface CommercialLocale {
   readonly tag: string;
   formatMoney(amount: number, currency: string): string;
   quoteSentence(offerName: string, price: string): string;
+  lowerPriceAlternative(offerName: string, price: string): string;
   noInformedPrice(offerName: string): string;
   selectionFallback(offerName: string | null): string;
   preferenceFallback(preference: string | null): string;
@@ -12,6 +13,7 @@ export interface CommercialLocale {
 
 interface LocaleResource {
   quoteSentence(offerName: string, price: string): string;
+  lowerPriceAlternative(offerName: string, price: string): string;
   noInformedPrice(offerName: string): string;
   selectionFallback(offerName: string | null): string;
   preferenceFallback(preference: string | null): string;
@@ -23,6 +25,8 @@ interface LocaleResource {
 const RESOURCES: Readonly<Record<'es' | 'en', LocaleResource>> = {
   es: {
     quoteSentence: (offerName, price) => `${offerName} cuesta ${price}.`,
+    lowerPriceAlternative: (offerName, price) =>
+      `Si te resulta más cómodo, hay una opción de ${offerName} por ${price}.`,
     noInformedPrice: (offerName) => `${offerName} no tiene un precio informado.`,
     selectionFallback: (offerName) => offerName
       ? `De acuerdo, la opción ${offerName} quedó seleccionada.`
@@ -34,6 +38,8 @@ const RESOURCES: Readonly<Record<'es' | 'en', LocaleResource>> = {
   },
   en: {
     quoteSentence: (offerName, price) => `${offerName} costs ${price}.`,
+    lowerPriceAlternative: (offerName, price) =>
+      `If that helps, there is an option for ${offerName} at ${price}.`,
     noInformedPrice: (offerName) => `${offerName} does not have an informed price.`,
     selectionFallback: (offerName) => offerName
       ? `Alright, ${offerName} is now selected.`

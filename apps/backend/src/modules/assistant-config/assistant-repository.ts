@@ -30,6 +30,11 @@ export interface AssistantProfile {
   handoffOnPurchaseIntent: boolean;
   handoffOnUnauthorizedDiscount: boolean;
   handoffOnUnknownInformation: boolean;
+  priceObjectionAlternative?: boolean;
+  conversationDebounce?: {
+    windowMs: number;
+    maxWaitMs: number;
+  };
   createdAt: string;
   updatedAt: string;
 }
@@ -63,6 +68,9 @@ interface AssistantRow {
   handoff_on_purchase_intent: boolean;
   handoff_on_unauthorized_discount: boolean;
   handoff_on_unknown_information: boolean;
+  price_objection_alternative: boolean;
+  inbound_debounce_window_ms: number;
+  inbound_debounce_max_wait_ms: number;
   created_at: Date;
   updated_at: Date;
 }
@@ -72,7 +80,8 @@ const ASSISTANT_COLUMNS = `id, tenant_id, name, language, business_name, busines
   custom_instructions, enabled, config_revision, activation_epoch, can_query_catalog,
   can_query_knowledge, can_record_preferences, can_recommend, allow_price_information,
   allow_authorized_discount, discount_response, allow_known_availability, handoff_on_purchase_intent,
-  handoff_on_unauthorized_discount, handoff_on_unknown_information, created_at, updated_at`;
+  handoff_on_unauthorized_discount, handoff_on_unknown_information, price_objection_alternative,
+  inbound_debounce_window_ms, inbound_debounce_max_wait_ms, created_at, updated_at`;
 
 function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
@@ -108,6 +117,11 @@ function mapAssistantRow(row: AssistantRow): AssistantProfile {
     handoffOnPurchaseIntent: row.handoff_on_purchase_intent,
     handoffOnUnauthorizedDiscount: row.handoff_on_unauthorized_discount,
     handoffOnUnknownInformation: row.handoff_on_unknown_information,
+    priceObjectionAlternative: row.price_objection_alternative,
+    conversationDebounce: {
+      windowMs: Number(row.inbound_debounce_window_ms ?? 0),
+      maxWaitMs: Number(row.inbound_debounce_max_wait_ms ?? 0),
+    },
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
@@ -157,6 +171,9 @@ export async function updateAssistantConfigRecord(
             handoff_on_unknown_information = $22,
             discount_response = coalesce($23, discount_response),
             default_offer_ref = case when $24::boolean then $25::text else default_offer_ref end,
+            price_objection_alternative = coalesce($26::boolean, price_objection_alternative),
+            inbound_debounce_window_ms = coalesce($27::int, inbound_debounce_window_ms),
+            inbound_debounce_max_wait_ms = coalesce($28::int, inbound_debounce_max_wait_ms),
             config_revision = config_revision + 1
       where tenant_id = $1::uuid
       returning ${ASSISTANT_COLUMNS}`,
@@ -186,6 +203,9 @@ export async function updateAssistantConfigRecord(
       input.policies.discountResponse ?? null,
       input.business.defaultOfferRef !== undefined,
       input.business.defaultOfferRef ?? null,
+      input.policies.priceObjectionAlternative ?? null,
+      input.conversationDebounce?.windowMs ?? null,
+      input.conversationDebounce?.maxWaitMs ?? null,
     ],
   );
   const row = result.rows[0];

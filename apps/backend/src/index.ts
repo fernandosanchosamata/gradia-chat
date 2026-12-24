@@ -16,8 +16,8 @@ async function main(): Promise<void> {
   }
 
   const channelMode = config.channel.mode;
-  if (channelMode === 'live' && (!config.channel.allowlist.length || config.llm.budgetMaxUsd === null)) {
-    console.error('No se pudo iniciar la API: A08_ALLOWED_CONTACTS y LLM_BUDGET_MAX_USD son obligatorios en modo live');
+  if (channelMode === 'live' && !config.channel.allowlist.length) {
+    console.error('No se pudo iniciar la API: A08_ALLOWED_CONTACTS es obligatorio en modo live');
     process.exit(1);
   }
   const channelFactory = channelMode === 'staging-synthetic'

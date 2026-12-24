@@ -65,6 +65,7 @@ export function createLiveChannelTasks(
              on c.tenant_id = ch.tenant_id and c.connection_id = ch.id and c.contact_id = ct.id
           where ch.tenant_id = $1::uuid and ch.provider = 'zernio' and ch.channel = 'whatsapp'
             and ch.status = 'active' and ch.external_account_id = $2
+            and c.archived_at is null
             and (ct.external_contact_key = $3 or ($4::text is not null and ct.phone_e164 = $4))
           limit 1`,
         [entry.tenantId, entry.accountId, entry.contactKey, phone],
@@ -109,7 +110,13 @@ export function createLiveChannelTasks(
 
   return {
     authorize: options.transport.authorize,
-    async afterCommit(tenantId: string, accountId: string, contactKey: string, jobId: string) {
+    async afterCommit(
+      tenantId: string,
+      accountId: string,
+      contactKey: string,
+      jobId: string,
+      scheduledAt: Date = new Date(),
+    ) {
       const candidates = allowlist.filter((candidate) =>
         candidate.tenantId === tenantId && candidate.accountId === accountId);
       for (const entry of candidates) {
@@ -117,7 +124,7 @@ export function createLiveChannelTasks(
         if (!target) continue;
         await publish(
           destinationFor(entry.tenantId, entry.accountId, entry.contactKey),
-          jobId, 'initial', new Date(),
+          jobId, 'initial/' + scheduledAt.toISOString(), scheduledAt,
         );
         return;
       }
@@ -169,7 +176,6 @@ export function createLiveChannel(config: AppConfig, logger: Logger) {
       !channelTransport.executeSubject || !channelTransport.sweepSubject) {
     throw new Error('live_channel_transport_not_configured');
   }
-  if (llm.budgetMaxUsd === null) throw new Error('live_budget_not_configured');
   const transport = createGoogleChannelTransport({
     queue: channelTransport.queue,
     origin: channelTransport.origin,

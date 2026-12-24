@@ -2,7 +2,12 @@ import type { PostgresDatabase } from '../../infrastructure/postgres/database.js
 import { isUuid } from '../../infrastructure/postgres/database.js';
 
 export interface TurnTraceData {
-  inbound: { text: string; messageId: string; seq: string };
+  inbound: {
+    text: string;
+    messageId: string;
+    seq: string;
+    messages?: ReadonlyArray<{ messageId: string; seq: string; text: string }>;
+  };
   models: { semanticModel: string; commercialModel: string } | null;
   semantic: {
     status: 'ok' | 'error' | 'not_reached';

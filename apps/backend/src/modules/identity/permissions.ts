@@ -12,6 +12,7 @@ export const PERMISSIONS = [
   'catalog.manage',
   'knowledge.manage',
   'conversations.read',
+  'conversations.manage',
   'platform.tenants.read',
 ] as const;
 
@@ -32,6 +33,7 @@ const ADMIN_PERMISSIONS: readonly Permission[] = [
   'catalog.manage',
   'knowledge.manage',
   'conversations.read',
+  'conversations.manage',
 ];
 
 // El operador atiende conversaciones y consulta contexto, pero no administra
@@ -40,6 +42,7 @@ const OPERATOR_PERMISSIONS: readonly Permission[] = [
   'tenant.read',
   'assistant.read',
   'conversations.read',
+  'conversations.manage',
 ];
 
 // El superadministrador solo gestiona metadatos de plataforma; no recibe acceso

@@ -45,6 +45,7 @@ export interface AssistantPolicySnapshot {
     readonly handoffOnPurchaseIntent: boolean;
     readonly handoffOnUnauthorizedDiscount: boolean;
     readonly handoffOnUnknownInformation: boolean;
+    readonly priceObjectionAlternative: boolean;
   };
   readonly nonDisableable: readonly string[];
 }
@@ -78,6 +79,7 @@ export function buildAssistantPolicySnapshot(profile: AssistantProfile): Assista
       handoffOnPurchaseIntent: profile.handoffOnPurchaseIntent === true,
       handoffOnUnauthorizedDiscount: profile.handoffOnUnauthorizedDiscount === true,
       handoffOnUnknownInformation: profile.handoffOnUnknownInformation === true,
+      priceObjectionAlternative: profile.priceObjectionAlternative === true,
     },
     nonDisableable: NON_DISABLEABLE_PROTECTIONS,
   };

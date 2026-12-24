@@ -58,6 +58,7 @@ export interface CrmService {
     conversationId: string,
     query: unknown,
   ): Promise<{ traces: TurnTraceRecord[] }>;
+  archiveConversation(actor: Actor, conversationId: string): Promise<{ conversation: unknown }>;
 }
 
 export function createCrmService(db: PostgresDatabase): CrmService {
@@ -179,6 +180,17 @@ export function createCrmService(db: PostgresDatabase): CrmService {
       const history = await conversations.getConversationHistory(member.tenantId, conversationId, {});
       if (!history) throw new AppError('not_found', 404, 'Conversación no encontrada');
       return { traces: await traces.list(member.tenantId, conversationId, parsed) };
+    },
+
+    async archiveConversation(actor: Actor, conversationId: string): Promise<{ conversation: unknown }> {
+      authorize(actor, 'conversations.manage');
+      const member = requireMemberActor(actor);
+      const conversation = await conversations.archiveConversation(
+        member.tenantId,
+        conversationId,
+        member.userId,
+      );
+      return { conversation };
     },
   };
 }

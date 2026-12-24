@@ -172,9 +172,10 @@ describe('S0 · configuración de canal real, credenciales y modelos', () => {
       embeddingReserveUsd: 0.001,
     });
     expect(await budget.reserveChat('semantic')).toBe(true);
-    await budget.settleEmbedding(0.00001);
+    await budget.settleEmbedding(0.00001, 3);
     expect(calls[0]).toEqual(['test', 0.01, 1]);
-    expect(calls[1]).toEqual(['test', 0.001, 0.00001]);
+    expect(calls[1]).toEqual(['test', 'embedding', 'embedding', 0.00001, 3, 0]);
+    expect(calls[2]).toEqual(['test', 0.001, 0.00001]);
     const tight = createLlmBudgetService(fakeDb, {
       budgetKey: 'test',
       maxUsd: 0.005,
@@ -182,6 +183,23 @@ describe('S0 · configuración de canal real, credenciales y modelos', () => {
       embeddingReserveUsd: 0.001,
     });
     expect(await tight.reserveChat('commercial')).toBe(false);
+
+    const unlimitedCalls: unknown[][] = [];
+    const unlimitedDb = {
+      pool: {
+        query: async (_sql: string, params: unknown[]) => {
+          unlimitedCalls.push(params);
+          return { rowCount: 1, rows: [] };
+        },
+      },
+    } as unknown as PostgresDatabase;
+    const unlimited = createLlmBudgetService(unlimitedDb, {
+      budgetKey: 'test', maxUsd: null, chatReserveUsd: 0.01, embeddingReserveUsd: 0.001,
+    });
+    expect(await unlimited.reserveChat('semantic')).toBe(true);
+    expect(await unlimited.reserveEmbedding()).toBe(true);
+    await unlimited.settleChat!('semantic', { reportedCostUsd: 0.0004, inputTokens: 10, outputTokens: 5 });
+    expect(unlimitedCalls).toEqual([['test', 'chat', 'semantic', 0.0004, 10, 5]]);
   });
 
   it('ignora en el webhook a un contacto fuera de la allowlist antes de persistir', async () => {

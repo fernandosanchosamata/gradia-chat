@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseAssistantConfigUpdate } from '../../modules/assistant-config/assistant-schema.js';
 import { createSearchCatalogTool } from '../../modules/conversation-engine/commercial-tools.js';
-import type { CatalogService } from '../../modules/catalog/catalog-service.js';
+import { projectPublicOffers, type CatalogService } from '../../modules/catalog/catalog-service.js';
 
 const baseConfig = {
   identity: { name: 'Asistente', language: 'es' },
@@ -43,6 +43,39 @@ describe('BL-VS · orientación comercial configurable y herramienta de catálog
       business: { ...baseConfig.business, defaultOfferRef: null },
     });
     expect(cleared.business.defaultOfferRef).toBeNull();
+  });
+
+  it('colapsa variantes con la misma denominación pública en la oferta predeterminada', () => {
+    const base = {
+      kind: 'service' as const,
+      name: 'Consulta',
+      description: '',
+      currency: 'PEN',
+      commercialConditions: '',
+      updatedAt: new Date().toISOString(),
+    };
+    const offer = (ref: string, name: string, price: string, isDefault = false) => ({
+      ...base,
+      offerRef: ref,
+      name,
+      itemName: 'Consulta',
+      priceAmount: price,
+      ...(isDefault ? { isDefault: true } : {}),
+    });
+    const projected = projectPublicOffers({
+      ...base,
+      offers: [
+        offer('v1', 'Consulta', '80.0000'),
+        offer('v2', 'Consulta', '90.0000', true),
+        offer('v3', 'Consulta', '90.0000'),
+      ],
+    });
+    expect(projected.offers.map((item) => item.offerRef)).toEqual(['v2']);
+    const distinct = projectPublicOffers({
+      ...base,
+      offers: [offer('v1', 'Básico', '50.0000'), offer('v2', 'Premium', '80.0000', true)],
+    });
+    expect(distinct.offers).toHaveLength(2);
   });
 
   it('searchCatalog registra ofertas del tenant y evita consultas duplicadas en el mismo turno', async () => {

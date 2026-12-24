@@ -49,6 +49,7 @@ const policiesSchema = z.strictObject({
   handoffOnPurchaseIntent: z.boolean(),
   handoffOnUnauthorizedDiscount: z.boolean(),
   handoffOnUnknownInformation: z.boolean(),
+  priceObjectionAlternative: z.boolean().optional(),
 });
 
 /**
@@ -56,6 +57,14 @@ const policiesSchema = z.strictObject({
  * una operación separada (activation_epoch) y los controles protegidos del
  * sistema no forman parte de este contrato.
  */
+const conversationDebounceSchema = z.strictObject({
+  windowMs: z.number().int().min(0).max(60_000),
+  maxWaitMs: z.number().int().min(0).max(120_000),
+}).refine(
+  (value) => value.windowMs === 0 ? value.maxWaitMs === 0 : value.maxWaitMs >= value.windowMs,
+  'maxWaitMs debe ser mayor o igual que windowMs',
+);
+
 export const assistantConfigUpdateSchema = z.strictObject({
   identity: identitySchema,
   business: businessSchema,
@@ -63,6 +72,7 @@ export const assistantConfigUpdateSchema = z.strictObject({
   customInstructions: customInstructionsSchema,
   capabilities: capabilitiesSchema,
   policies: policiesSchema,
+  conversationDebounce: conversationDebounceSchema.optional(),
 });
 
 export const assistantActivationUpdateSchema = z.strictObject({

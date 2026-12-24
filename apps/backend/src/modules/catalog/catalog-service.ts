@@ -1,7 +1,7 @@
 import type { PostgresDatabase } from '../../infrastructure/postgres/database.js';
 import { isUuid } from '../../infrastructure/postgres/database.js';
 import { protectedText, publicFields } from './catalog-visibility.js';
-import type { CatalogOffer } from './catalog-contracts.js';
+import type { CatalogItemSummary, CatalogOffer } from './catalog-contracts.js';
 import type pg from 'pg';
 import {
   decodeCatalogOfferRef,
@@ -22,6 +22,30 @@ async function publicOffer(client: pg.PoolClient, tenantId: string, offer: Catal
   const hidden = protectedText(await listProtectedTermsRepository(client,tenantId));
   if (hidden(offer.name) || hidden(offer.itemName)) return {status:'not_found'};
   return {status:'found', offer:publicFields(offer,hidden)};
+}
+
+function normalizedPublicName(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Variantes con la misma denominación pública se presentan como el default. */
+export function projectPublicOffers(item: CatalogItemSummary): CatalogItemSummary {
+  const preferred = item.offers.find((offer) => offer.isDefault);
+  if (
+    preferred &&
+    item.offers.length > 1 &&
+    item.offers.every(
+      (offer) => normalizedPublicName(offer.name) === normalizedPublicName(preferred.name),
+    )
+  ) {
+    return { ...item, offers: [preferred] };
+  }
+  return item;
 }
 
 export interface CatalogService {
@@ -84,7 +108,8 @@ export function createCatalogService(db: PostgresDatabase): CatalogService {
         const rows = await searchCatalogRepository(client,tenantId,query,language);
         const items = rows.filter(item => !hidden(item.name)).flatMap(item => {
           const offers = item.offers.filter(o => !hidden(o.name)).map(o => publicFields(o,hidden));
-          return offers.length ? [{...publicFields(item,hidden), offers}] : [];
+          if (!offers.length) return [];
+          return [projectPublicOffers({ ...publicFields(item, hidden), offers })];
         });
         return {status:'found' as const, items};
       });

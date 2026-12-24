@@ -14,14 +14,13 @@ import {
   type IngestInboundResult,
 } from './conversation-contracts.js';
 import {
-  allocateConversationMessageSeqRepository,
+  appendInboundWithTurnRepository,
+  archiveConversationRepository,
   findInboundByProviderMessageRepository,
   getConnectionForTenantRepository,
   getConversationSummaryRepository,
   getOrCreateContactRepository,
   getOrCreateConversationRepository,
-  insertInboundMessageRepository,
-  insertPendingTurnRepository,
   listConversationMessagesRepository,
   listConversationSummariesRepository,
   type ConversationMessageRecord,
@@ -36,6 +35,7 @@ export interface ConversationService {
     conversationId: string,
     query: unknown,
   ): Promise<ConversationHistoryResponse | null>;
+  archiveConversation(tenantId: string, conversationId: string, actorUserId: string): Promise<ConversationSummary>;
 }
 
 function toConversationSummary(record: ConversationSummaryRecord): ConversationSummary {
@@ -48,6 +48,7 @@ function toConversationSummary(record: ConversationSummaryRecord): ConversationS
     },
     lastActivityAt: record.lastActivityAt,
     createdAt: record.createdAt,
+    archivedAt: record.archivedAt,
   };
 }
 
@@ -107,35 +108,25 @@ export function createConversationService(db: PostgresDatabase): ConversationSer
           }
         }
 
-        const seq = await allocateConversationMessageSeqRepository(
-          client,
-          tenantId,
-          conversation.id,
-          true,
-        );
-        const messageId = await insertInboundMessageRepository(client, {
+        const appended = await appendInboundWithTurnRepository(client, {
           tenantId,
           conversationId: conversation.id,
           connectionId: connection.id,
-          seq,
-          body: parsed.text,
+          text: parsed.text,
           ...(parsed.providerMessageId !== undefined
             ? { providerMessageId: parsed.providerMessageId }
             : {}),
-        });
-        const turnId = await insertPendingTurnRepository(client, {
-          tenantId,
-          conversationId: conversation.id,
-          inboundMessageId: messageId,
           configRevision: assistant.configRevision,
           attentionEpoch: conversation.attentionEpoch,
           activationEpoch: assistant.activationEpoch,
+          debounceWindowMs: assistant.conversationDebounce?.windowMs ?? 0,
+          debounceMaxWaitMs: assistant.conversationDebounce?.maxWaitMs ?? 0,
         });
         return {
           contactId: contact.id,
           conversationId: conversation.id,
-          messageId,
-          turnId,
+          messageId: appended.messageId,
+          turnId: appended.turnId,
         };
       });
     },
@@ -162,6 +153,25 @@ export function createConversationService(db: PostgresDatabase): ConversationSer
               })
             : null,
       };
+    },
+
+    async archiveConversation(tenantId, conversationId, actorUserId): Promise<ConversationSummary> {
+      if (!isUuid(tenantId)) throw new Error('tenant_id inválido');
+      if (!isUuid(conversationId)) {
+        throw new AppError('invalid_request', 400, 'Conversación inválida');
+      }
+      try {
+        const archived = await db.withTenant(tenantId, (client) =>
+          archiveConversationRepository(client, tenantId, conversationId, actorUserId),
+        );
+        if (!archived) throw new AppError('not_found', 404, 'Conversación no encontrada');
+        return toConversationSummary(archived);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'conversation_active_turn') {
+          throw new AppError('conflict', 409, 'La conversación tiene un turno activo');
+        }
+        throw error;
+      }
     },
 
     async getConversationHistory(

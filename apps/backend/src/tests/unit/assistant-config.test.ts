@@ -192,6 +192,7 @@ describe('BL-A02 - instrucciones protegidas y políticas estructuradas', () => {
         handoffOnPurchaseIntent: false,
         handoffOnUnauthorizedDiscount: false,
         handoffOnUnknownInformation: false,
+        priceObjectionAlternative: false,
       },
       nonDisableable: ['explicit_human_request', 'critical_safety'],
     });
@@ -239,6 +240,7 @@ describe('BL-A02 - instrucciones protegidas y políticas estructuradas', () => {
       handoffOnPurchaseIntent: true,
       handoffOnUnauthorizedDiscount: false,
       handoffOnUnknownInformation: false,
+      priceObjectionAlternative: false,
     });
     expect(isCapabilityAllowed(current, 'recommendAlternatives')).toBe(true);
     expect(isCapabilityAllowed(current, 'queryKnowledge')).toBe(false);

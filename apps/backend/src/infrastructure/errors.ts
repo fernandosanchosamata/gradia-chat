@@ -6,6 +6,7 @@ export type ErrorCode =
   | 'tenant_disabled'
   | 'inconsistent_identity'
   | 'not_found'
+  | 'conflict'
   | 'invalid_request'
   | 'auth_unavailable'
   | 'service_unavailable'

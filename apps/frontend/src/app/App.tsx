@@ -272,7 +272,7 @@ export function App() {
         </section>
       ) : null}
 
-      {session.kind === 'member' ? <Inbox accessToken={accessToken} /> : null}
+      {session.kind === 'member' ? <Inbox accessToken={accessToken} canArchive /> : null}
     </main>
   );
 }

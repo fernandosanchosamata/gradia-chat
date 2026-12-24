@@ -1,6 +1,7 @@
 import type {
   AssistantProfile,
   ConnectionProfile,
+  ConversationSummary,
   ConversationHistoryResponse,
   ConversationListResponse,
   PlatformTenantSummary,
@@ -133,6 +134,31 @@ export async function updateAssistantActivation(
     );
   }
   return (payload as { assistant: AssistantProfile }).assistant;
+}
+
+export async function archiveConversation(
+  accessToken: string,
+  conversationId: string,
+): Promise<ConversationSummary> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/api/conversations/${encodeURIComponent(conversationId)}/archive`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+    });
+  } catch {
+    throw new ApiError(0, 'network_error', 'No se pudo contactar con la API.');
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = (payload as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    throw new ApiError(
+      response.status,
+      typeof error?.code === 'string' ? error.code : 'request_failed',
+      typeof error?.message === 'string' ? error.message : 'No se pudo archivar la conversación.',
+    );
+  }
+  return (payload as { conversation: ConversationSummary }).conversation;
 }
 
 export async function fetchConversationTraces(

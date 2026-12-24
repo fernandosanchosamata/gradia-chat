@@ -25,6 +25,7 @@ const CHANNEL_HEAD = `
        join app.messages m on m.tenant_id=j.tenant_id and m.conversation_id=c.id
          and m.connection_id=c.connection_id and m.id=coalesce(j.message_id,t.inbound_message_id)
       where j.tenant_id=$1
+        and c.archived_at is null
         and ($2::text is null or exists (
           select 1 from app.contacts ct where ct.tenant_id=c.tenant_id
            and ct.id=c.contact_id and ct.connection_id=c.connection_id and ct.external_contact_key=$2))

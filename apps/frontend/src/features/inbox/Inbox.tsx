@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ApiError,
+  archiveConversation,
   fetchConversationHistory,
   fetchConversationTraces,
   fetchConversations,
@@ -54,9 +55,10 @@ function contactLabel(conversation: ConversationSummary): string {
 
 interface InboxProps {
   accessToken: string;
+  canArchive?: boolean;
 }
 
-export function Inbox({ accessToken }: InboxProps) {
+export function Inbox({ accessToken, canArchive = false }: InboxProps) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(true);
@@ -70,6 +72,8 @@ export function Inbox({ accessToken }: InboxProps) {
   const [traces, setTraces] = useState<TurnTrace[] | null>(null);
   const [tracesError, setTracesError] = useState<string | null>(null);
   const [loadingTraces, setLoadingTraces] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
 
   async function loadConversations(cursor: string | null): Promise<void> {
     setLoadingList(true);
@@ -139,6 +143,27 @@ export function Inbox({ accessToken }: InboxProps) {
     }
   }
 
+  async function handleArchive(): Promise<void> {
+    if (!selectedId || archiving) return;
+    setArchiving(true);
+    setArchiveError(null);
+    try {
+      const archived = await archiveConversation(accessToken, selectedId);
+      setConversations((current) =>
+        current.map((item) => (item.id === archived.id ? archived : item)),
+      );
+      setHistory((current) =>
+        current && current.conversation.id === archived.id
+          ? { ...current, conversation: archived }
+          : current,
+      );
+    } catch (error) {
+      setArchiveError(errorMessage(error));
+    } finally {
+      setArchiving(false);
+    }
+  }
+
   async function loadOlderMessages(): Promise<void> {
     if (!selectedId || !history?.nextBeforeSeq || loadingOlder) return;
     setLoadingOlder(true);
@@ -200,7 +225,10 @@ export function Inbox({ accessToken }: InboxProps) {
                     aria-pressed={selectedId === conversation.id}
                     onClick={() => selectConversation(conversation.id)}
                   >
-                    <span className="conversation-contact">{contactLabel(conversation)}</span>
+                    <span className="conversation-contact">
+                      {contactLabel(conversation)}
+                      {conversation.archivedAt ? ' · Archivada' : ''}
+                    </span>
                     <span className="conversation-time">
                       {formatDate(conversation.lastActivityAt)}
                     </span>
@@ -232,7 +260,20 @@ export function Inbox({ accessToken }: InboxProps) {
           ) : null}
           {selectedId && !loadingHistory && history ? (
             <>
-              <h3>{contactLabel(history.conversation)}</h3>
+              <h3>
+                {contactLabel(history.conversation)}
+                {history.conversation.archivedAt ? ' (Archivada)' : ''}
+              </h3>
+              {canArchive && !history.conversation.archivedAt ? (
+                <button type="button" disabled={archiving} onClick={() => void handleArchive()}>
+                  {archiving ? 'Archivando…' : 'Archivar conversación'}
+                </button>
+              ) : null}
+              {archiveError ? (
+                <p className="error" role="alert">
+                  {archiveError}
+                </p>
+              ) : null}
               {history.hasMore && history.nextBeforeSeq ? (
                 <button
                   type="button"

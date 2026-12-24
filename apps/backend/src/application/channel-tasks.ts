@@ -60,10 +60,18 @@ export function createSyntheticChannelTasks(config: AppConfig, options: LocalCha
 
   return {
     authorize: options.authorize,
-    async afterCommit(tenantId: string, accountId: string, contact: string, jobId: string) {
+    async afterCommit(
+      tenantId: string,
+      accountId: string,
+      contact: string,
+      jobId: string,
+      scheduledAt: Date = new Date(),
+    ) {
       const target = targets.find(t => t.tenantId === tenantId && t.accountId === accountId &&
         t.conversationId === contact);
-      if (target) await publish(target.key, jobId, 'initial', new Date());
+      if (target) {
+        await publish(target.key, jobId, 'initial/' + scheduledAt.toISOString(), scheduledAt);
+      }
     },
     async execute(destination: string, jobId: string) {
       const target = targets.find(t => t.key === destination);

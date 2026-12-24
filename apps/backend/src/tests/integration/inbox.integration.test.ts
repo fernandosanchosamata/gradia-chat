@@ -297,7 +297,7 @@ describe('BL-A07 - bandeja mínima, historial y aislamiento', () => {
     expect(firstBody.conversations).toHaveLength(1);
     expect(firstBody.conversations[0]?.id).toBe(alphaOne.conversationId);
     expect(Object.keys(firstBody.conversations[0] ?? {}).sort()).toEqual(
-      ['contact', 'createdAt', 'id', 'lastActivityAt'].sort(),
+      ['archivedAt', 'contact', 'createdAt', 'id', 'lastActivityAt'].sort(),
     );
     expect(Object.keys(firstBody.conversations[0]?.contact ?? {}).sort()).toEqual(
       ['displayName', 'externalContactKey', 'phoneE164'].sort(),

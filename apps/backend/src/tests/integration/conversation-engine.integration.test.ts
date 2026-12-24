@@ -933,7 +933,7 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     try {
       const catalog = await env.catalog.searchCatalog(tenant, {query:'Sesión individual'});
       const offers = catalog.items[0]!.offers;
-      expect(offers).toHaveLength(3);
+      expect(offers).toHaveLength(1);
       expect(offers.filter(o => o.isDefault)).toHaveLength(1);
       const ref = offers.find(o => o.isDefault)!.offerRef;
       expect((await env.catalog.getOffer(TENANT_ALPHA, ref)).status).toBe('not_found');
@@ -5203,6 +5203,229 @@ describe('Conversation Engine (BL-A05) y Control Plane comercial (BL-A06)', () =
     } finally {
       await env.vectorStore.disconnect();
       await env.db.close();
+    }
+  });
+
+  it('BL-VS A · oculta categorías internas, ofrece alternativa por objeción y conserva continuidad y condiciones reales', async () => {
+    const tenant = await createSyntheticTenant('Negocio con variantes internas', 'Recomienda la consulta inicial.');
+    const itemId = randomUUID();
+    await adminPool.query(
+      `insert into app.catalog_items (id, tenant_id, kind, name, description, price_amount, currency,
+         commercial_conditions, active, visibility)
+       values ($1::uuid, $2::uuid, 'service', 'Consulta neutra', 'Consulta de orientación', null, 'PEN', '', true, 'public')`,
+      [itemId, tenant],
+    );
+    const variants = [
+      { name: 'Junior', price: '80.0000', conditions: 'Adelanto S/ 8', isDefault: false },
+      { name: 'Máster', price: '90.0000', conditions: 'Adelanto S/ 50', isDefault: false },
+      { name: 'Senior', price: '90.0000', conditions: 'Adelanto S/ 50', isDefault: true },
+    ];
+    const variantIds = new Map<string, string>();
+    for (const variant of variants) {
+      const id = randomUUID();
+      variantIds.set(variant.name, id);
+      await adminPool.query(
+        `insert into app.catalog_variants (id, tenant_id, item_id, name, public_label, description,
+           commercial_conditions, price_amount, active, visibility, is_default)
+         values ($1::uuid, $2::uuid, $3::uuid, $4, 'Consulta neutra', $5, $6, $7::numeric, true, 'internal', $8)`,
+        [id, tenant, itemId, variant.name, `Descripción interna ${variant.name}`, variant.conditions,
+          variant.price, variant.isDefault],
+      );
+    }
+    const defaultRef = encodeCatalogOfferRef({
+      type: 'variant',
+      id: variantIds.get('Senior')!,
+    });
+    await adminPool.query(
+      'update app.assistants set default_offer_ref = $1, price_objection_alternative = true where tenant_id = $2::uuid',
+      [defaultRef, tenant],
+    );
+    const semantics = [
+      { intents: ['orientation', 'recommendation'], references: [], facts: [], ambiguities: [],
+        knowledgeQuery: null, catalogQuery: '', safetySignal: 'none' },
+      { intents: ['price_objection'], references: [], facts: [], ambiguities: [],
+        knowledgeQuery: null, catalogQuery: null, safetySignal: 'none' },
+      { intents: ['price', 'purchase_intent'], references: [], facts: [], ambiguities: [],
+        knowledgeQuery: null, catalogQuery: null, safetySignal: 'none' },
+    ];
+    let semanticStep = 0;
+    const semanticModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'vs-a-semantic',
+      doGenerate: async () => mockTextResult(JSON.stringify(semantics[semanticStep++]!)),
+    });
+    const commercialContexts: CommercialModelContext[] = [];
+    const commercialModel = new MastraLanguageModelV2Mock({
+      provider: 'gradia-test', modelId: 'vs-a-commercial',
+      doGenerate: async options => {
+        const context = extractTurnContextFromPrompt(options.prompt) as CommercialModelContext;
+        commercialContexts.push(context);
+        const offer = context.offers[0];
+        return offer
+          ? mockBlocksResult([{ type: 'quote', offers: [offer.alias] }])
+          : mockBlocksResult([{ type: 'prose', text: 'Sin oferta.' }]);
+      },
+    });
+    const env = createTestRuntime(config, { semanticModel, commercialModel });
+    const contact = randomUUID();
+    try {
+      const resolvedDefault = await env.catalog.getOffer(tenant, defaultRef);
+      expect(resolvedDefault.status).toBe('found');
+      if (resolvedDefault.status === 'found') {
+        expect(resolvedDefault.offer.name).toBe('Consulta neutra');
+        expect(JSON.stringify(resolvedDefault.offer)).not.toMatch(/Junior|Senior|Máster/);
+      }
+      const searched = await env.catalog.searchCatalog(tenant, { query: 'Consulta neutra' });
+      expect(searched.items[0]?.offers).toHaveLength(1);
+      expect(JSON.stringify(searched)).not.toMatch(/Junior|Senior|Máster/);
+      const first = await ingestAndProcess(env, tenant, 'Necesito ayuda', contact);
+      expect(first.result.kind).toBe('response_ready');
+      if (first.result.kind !== 'response_ready') throw new Error('sin respuesta 1');
+      const firstBody = await getMessageBody(first.result.messageId);
+      expect(firstBody).toContain('Consulta neutra');
+      expect(firstBody).toMatch(/90/);
+      expect(firstBody).not.toMatch(/Junior|Senior|Máster|Máster/);
+      expect(commercialContexts[0]?.offers).toHaveLength(1);
+      expect(commercialContexts[0]?.offers[0]?.commercialConditions).toBe('Adelanto S/ 50');
+      const acceptEnv = async (messageId: string, conversationId: string) => {
+        await adminPool.query(
+          "update app.messages set delivery_status = 'accepted', accepted_at = now() where id = $1::uuid",
+          [messageId],
+        );
+        await projectAcceptedOffers(env.db, env.memory, tenant, conversationId);
+      };
+      await acceptEnv(first.result.messageId, first.conversationId);
+
+      const second = await ingestAndProcess(env, tenant, 'Me parece un poco caro', contact);
+      expect(second.result.kind).toBe('response_ready');
+      if (second.result.kind !== 'response_ready') throw new Error('sin respuesta 2');
+      const secondBody = await getMessageBody(second.result.messageId);
+      expect(secondBody).toContain('Consulta neutra');
+      expect(secondBody).toMatch(/80/);
+      expect(secondBody).not.toMatch(/Junior|Senior|Máster|descuento/i);
+      expect(secondBody).not.toMatch(/90/);
+      await acceptEnv(second.result.messageId, second.conversationId);
+
+      const third = await ingestAndProcess(env, tenant, 'Quiero esa opción', contact);
+      expect(third.result.kind).toBe('response_ready');
+      if (third.result.kind !== 'response_ready') throw new Error('sin respuesta 3');
+      const thirdBody = await getMessageBody(third.result.messageId);
+      expect(thirdBody).toMatch(/80/);
+      expect(thirdBody).not.toMatch(/90/);
+      expect(commercialContexts[1]?.offers[0]?.priceAmount).toBe('80');
+      expect(commercialContexts[1]?.offers[0]?.commercialConditions).toBe('Adelanto S/ 8');
+      expect(commercialContexts[1]?.offers[0]?.name).toBe('Consulta neutra');
+    } finally {
+      await env.vectorStore.disconnect();
+      await env.db.close();
+    }
+  });
+
+  it('BL-VS C · archivar conserva identidad y evidencia, y el siguiente mensaje crea conversación y thread nuevos', async () => {
+    const tenant = await createSyntheticTenant('Negocio de archivo', 'Atiende con claridad.');
+    const contactKey = randomUUID();
+    try {
+      const first = await ingestAndProcess(runtime, tenant, 'Hola', contactKey);
+      expect(first.result.kind).toBe('response_ready');
+      const oldThread = await getThread(first.conversationId);
+      await runtime.conversations.archiveConversation(tenant, first.conversationId, TENANT_ALPHA);
+      const archivedHistory = await runtime.conversations.getConversationHistory(
+        tenant, first.conversationId, {},
+      );
+      expect(archivedHistory?.messages.length).toBeGreaterThan(0);
+      expect(archivedHistory?.conversation.archivedAt).not.toBeNull();
+
+      const pending = await runtime.conversations.ingestInbound(tenant, {
+        externalContactKey: contactKey,
+        text: 'Mensaje nuevo',
+      });
+      trackConversation(tenant, pending);
+      expect(pending.contactId).toBe(first.contactId);
+      expect(pending.conversationId).not.toBe(first.conversationId);
+      const newThread = await getThread(pending.conversationId);
+      expect(newThread.mastra_thread_id).not.toBe(oldThread.mastra_thread_id);
+      expect(newThread.mastra_resource_id).toBe(oldThread.mastra_resource_id);
+      const processed = await runtime.engine.processTurn(tenant, pending.turnId);
+      expect(processed.kind).toBe('response_ready');
+
+      const oldPending = await runtime.conversations.ingestInbound(tenant, {
+        externalContactKey: randomUUID(),
+        text: 'Pendiente antiguo',
+      });
+      trackConversation(tenant, oldPending);
+      await runtime.conversations.archiveConversation(tenant, oldPending.conversationId, TENANT_ALPHA);
+      const blocked = await runtime.engine.processTurn(tenant, oldPending.turnId);
+      expect(blocked.kind).toBe('skipped');
+
+      const list = await runtime.conversations.listConversations(tenant, { limit: '20' });
+      expect(list.conversations.filter((c) => c.contact.externalContactKey === contactKey)).toHaveLength(2);
+      expect(list.conversations.some((c) => c.id === first.conversationId && c.archivedAt !== null)).toBe(true);
+      expect(list.conversations.some((c) => c.id === pending.conversationId && c.archivedAt === null)).toBe(true);
+    } finally {
+      // El cleanup global elimina los tenants sintéticos creados por la prueba.
+    }
+  });
+
+  it('BL-VS B · agrupa mensajes en un turno con ventana configurable y respeta el maxWait', async () => {
+    const tenant = await createSyntheticTenant('Negocio con debounce', 'Atiende con claridad.');
+    await adminPool.query(
+      `update app.assistants
+          set inbound_debounce_window_ms = 5000, inbound_debounce_max_wait_ms = 20000
+        where tenant_id = $1::uuid`, [tenant],
+    );
+    const contactKey = randomUUID();
+    try {
+      const first = await runtime.conversations.ingestInbound(tenant, {
+        externalContactKey: contactKey, text: 'Hola',
+      });
+      trackConversation(tenant, first);
+      const second = await runtime.conversations.ingestInbound(tenant, {
+        externalContactKey: contactKey, text: 'Necesito información',
+      });
+      const third = await runtime.conversations.ingestInbound(tenant, {
+        externalContactKey: contactKey, text: 'Sobre una consulta',
+      });
+      expect(second.conversationId).toBe(first.conversationId);
+      expect(third.conversationId).toBe(first.conversationId);
+      expect(second.turnId).toBe(first.turnId);
+      expect(third.turnId).toBe(first.turnId);
+      expect(new Set([first.messageId, second.messageId, third.messageId]).size).toBe(3);
+      const joined = await adminPool.query<{ count: string }>(
+        'select count(*)::text as count from app.turn_inbound_messages where tenant_id=$1::uuid and turn_id=$2::uuid',
+        [tenant, first.turnId],
+      );
+      expect(joined.rows[0]?.count).toBe('3');
+      const jobOne = await adminPool.query<{ available_at: Date }>(
+        `select j.available_at from app.jobs j
+          where j.tenant_id=$1::uuid and j.turn_id=$2::uuid and j.kind='process_turn'`,
+        [tenant, first.turnId],
+      );
+      expect(jobOne.rows[0]).toBeDefined();
+
+      await adminPool.query(
+        `update app.turns set debounce_opened_at = clock_timestamp() - interval '18 seconds'
+          where tenant_id=$1::uuid and id=$2::uuid`, [tenant, first.turnId],
+      );
+      const fourth = await runtime.conversations.ingestInbound(tenant, {
+        externalContactKey: contactKey, text: 'Gracias',
+      });
+      expect(fourth.turnId).toBe(first.turnId);
+      const capped = await adminPool.query<{ due_in_ms: string }>(
+        `select extract(epoch from (j.available_at - clock_timestamp())) * 1000 as due_in_ms
+           from app.jobs j where j.tenant_id=$1::uuid and j.turn_id=$2::uuid and j.kind='process_turn'`,
+        [tenant, first.turnId],
+      );
+      expect(Number(capped.rows[0]?.due_in_ms)).toBeLessThanOrEqual(2500);
+
+      const processed = await runtime.engine.processTurn(tenant, first.turnId);
+      expect(processed.kind).toBe('response_ready');
+      const outbound = await adminPool.query<{ count: string }>(
+        `select count(*)::text as count from app.messages
+          where tenant_id=$1::uuid and conversation_id=$2::uuid and direction='outbound'`,
+        [tenant, first.conversationId],
+      );
+      expect(outbound.rows[0]?.count).toBe('1');
+    } finally {
+      // El cleanup global elimina el tenant y las conversaciones de la prueba.
     }
   });
 });

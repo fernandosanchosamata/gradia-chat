@@ -168,6 +168,7 @@ const sampleConversation: ConversationSummary = {
   },
   lastActivityAt: '2026-12-18T12:00:00.000Z',
   createdAt: '2026-12-18T11:00:00.000Z',
+  archivedAt: null,
 };
 
 const sampleMessage: ConversationMessageSummary = {
@@ -309,6 +310,14 @@ function buildTestApp(options?: {
         throw new AppError('not_found', 404, 'Conversación no encontrada');
       }
       return { traces: [] };
+    },
+    async archiveConversation(actor, conversationId) {
+      authorize(actor, 'conversations.manage');
+      requireMemberActor(actor);
+      if (conversationId !== sampleConversation.id) {
+        throw new AppError('not_found', 404, 'Conversación no encontrada');
+      }
+      return { conversation: { ...sampleConversation, archivedAt: new Date().toISOString() } };
     },
   };
 

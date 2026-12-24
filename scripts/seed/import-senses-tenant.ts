@@ -82,6 +82,8 @@ function variantDescription(offer: D1Offer): string {
   return [offer.description.trim(), conditions].filter(Boolean).join(' ');
 }
 
+const SENSES_INTERNAL_CATEGORIES = new Set(['Junior', 'Senior', 'Máster']);
+
 export function buildCatalogPlan(offers: D1Offer[]) {
   const active = offers.filter((offer) => offer.active === 1);
   const groups = new Map<string, D1Offer[]>();
@@ -99,14 +101,20 @@ export function buildCatalogPlan(offers: D1Offer[]) {
       description: hasVariants ? '' : (group[0]?.description.trim() ?? ''),
       commercialConditions: hasVariants ? '' : offerConditions(group[0]!),
       priceAmount: hasVariants ? null : moneyFromMinor(group[0]?.price_minor ?? null),
-      variants: hasVariants ? withCategory.map((offer) => ({
-        id: stableUuid(`senses:variant:${name}:${offer.category}`),
-        name: offer.category.trim(),
-        publicLabel: `${name} ${offer.category.trim()}`,
-        description: variantDescription(offer),
-        priceAmount: moneyFromMinor(offer.price_minor),
-        isDefault: false,
-      })) : [],
+      variants: hasVariants ? withCategory.map((offer) => {
+        const category = offer.category.trim();
+        const internalCategory = SENSES_INTERNAL_CATEGORIES.has(category);
+        return {
+          id: stableUuid(`senses:variant:${name}:${category}`),
+          name: category,
+          publicLabel: internalCategory ? name : `${name} ${category}`,
+          description: offer.description.trim(),
+          commercialConditions: offerConditions(offer),
+          priceAmount: moneyFromMinor(offer.price_minor),
+          visibility: internalCategory ? 'internal' : 'public',
+          isDefault: category === 'Senior',
+        };
+      }) : [],
     };
     return item;
   });
@@ -146,6 +154,8 @@ function adaptAssistant(settings: Map<string, string>) {
     handoffOnPurchaseIntent: false,
     handoffOnUnauthorizedDiscount: false,
     handoffOnUnknownInformation: false,
+    priceObjectionAlternative: true,
+    conversationDebounce: { windowMs: 5000, maxWaitMs: 20000 },
   };
 }
 
@@ -192,6 +202,8 @@ async function main() {
         priceInformation: assistant.allowPriceInformation,
         authorizedDiscount: assistant.allowAuthorizedDiscount,
         knownAvailability: assistant.allowKnownAvailability,
+        priceObjectionAlternative: assistant.priceObjectionAlternative,
+        conversationDebounce: assistant.conversationDebounce,
       },
     },
     connection: {
@@ -239,10 +251,11 @@ async function main() {
          default_offer_ref, custom_instructions, can_query_catalog, can_query_knowledge,
          can_record_preferences, can_recommend, allow_price_information, allow_authorized_discount,
          allow_known_availability, handoff_on_purchase_intent, handoff_on_unauthorized_discount,
-         handoff_on_unknown_information, enabled
+         handoff_on_unknown_information, price_objection_alternative,
+         inbound_debounce_window_ms, inbound_debounce_max_wait_ms, enabled
        ) values (
          $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $24, $13,
-         $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, false
+         $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $25, $26, $27, false
        )
        on conflict (tenant_id) do update set
          name = excluded.name, language = excluded.language,
@@ -262,6 +275,9 @@ async function main() {
          handoff_on_purchase_intent = excluded.handoff_on_purchase_intent,
          handoff_on_unauthorized_discount = excluded.handoff_on_unauthorized_discount,
          handoff_on_unknown_information = excluded.handoff_on_unknown_information,
+         price_objection_alternative = excluded.price_objection_alternative,
+         inbound_debounce_window_ms = excluded.inbound_debounce_window_ms,
+         inbound_debounce_max_wait_ms = excluded.inbound_debounce_max_wait_ms,
          config_revision = app.assistants.config_revision + 1`,
       [
         ASSISTANT_ID, TENANT_ID, assistant.name, assistant.language, assistant.businessName,
@@ -272,6 +288,9 @@ async function main() {
         assistant.allowAuthorizedDiscount, assistant.allowKnownAvailability,
         assistant.handoffOnPurchaseIntent, assistant.handoffOnUnauthorizedDiscount,
         assistant.handoffOnUnknownInformation, assistant.defaultOfferRef,
+        assistant.priceObjectionAlternative,
+        assistant.conversationDebounce.windowMs,
+        assistant.conversationDebounce.maxWaitMs,
       ],
     );
     await admin.query(
@@ -304,14 +323,19 @@ async function main() {
       for (const variant of item.variants) {
         await admin.query(
           `insert into app.catalog_variants (
-             id, tenant_id, item_id, name, public_label, description, price_amount,
-             active, visibility, is_default
-           ) values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7::numeric, true, 'public', false)
+             id, tenant_id, item_id, name, public_label, description, commercial_conditions,
+             price_amount, active, visibility, is_default
+           ) values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8::numeric, true, $9, $10)
            on conflict (tenant_id, item_id, id) do update set
              name = excluded.name, public_label = excluded.public_label,
-             description = excluded.description, price_amount = excluded.price_amount,
-             active = true, visibility = 'public', is_default = false`,
-          [variant.id, TENANT_ID, item.id, variant.name, variant.publicLabel, variant.description, variant.priceAmount],
+             description = excluded.description,
+             commercial_conditions = excluded.commercial_conditions,
+             price_amount = excluded.price_amount,
+             active = true, visibility = excluded.visibility, is_default = excluded.is_default`,
+          [
+            variant.id, TENANT_ID, item.id, variant.name, variant.publicLabel, variant.description,
+            variant.commercialConditions, variant.priceAmount, variant.visibility, variant.isDefault,
+          ],
         );
       }
     }

@@ -3,13 +3,10 @@ import { sanitizeError } from '../../infrastructure/observability/logger.js';
 import type { Logger } from '../../infrastructure/observability/logger.js';
 import { getAssistantForTenant } from '../assistant-config/assistant-repository.js';
 import {
-  allocateConversationMessageSeqRepository,
+  appendInboundWithTurnRepository,
   getOrCreateContactRepository,
   getOrCreateConversationRepository,
-  insertInboundMessageRepository,
-  insertPendingTurnRepository,
 } from '../conversations/conversation-repository.js';
-import { enqueueProcessTurnJobRepository } from '../jobs/job-repository.js';
 import {
   parseZernioWebhookRawBody,
   verifyZernioSignature,
@@ -47,7 +44,13 @@ export function createZernioWebhookService(deps: {
   db: PostgresDatabase;
   webhookSecret: string | null;
   logger?: Logger;
-  afterCommit?: (tenantId: string, accountId: string, contact: string, jobId: string) => Promise<void>;
+  afterCommit?: (
+    tenantId: string,
+    accountId: string,
+    contact: string,
+    jobId: string,
+    scheduledAt: Date,
+  ) => Promise<void>;
   isContactAllowed?: (tenantId: string, accountId: string, contactKey: string, phone?: string | null) => boolean;
 }): ZernioWebhookService {
   const { db, webhookSecret, logger, isContactAllowed } = deps;
@@ -122,29 +125,19 @@ export function createZernioWebhookService(deps: {
             contact.id,
             assistant.id,
           );
-          const seq = await allocateConversationMessageSeqRepository(
-            client,
-            tenantId,
-            conversation.id,
-            true,
-          );
-          const messageId = await insertInboundMessageRepository(client, {
+          const appended = await appendInboundWithTurnRepository(client, {
             tenantId,
             conversationId: conversation.id,
             connectionId: connection.connection_id,
-            seq,
-            body: event.text,
+            text: event.text,
             ...(event.providerMessageId && { providerMessageId: event.providerMessageId }),
-          });
-          const turnId = await insertPendingTurnRepository(client, {
-            tenantId,
-            conversationId: conversation.id,
-            inboundMessageId: messageId,
             configRevision: assistant.configRevision,
             attentionEpoch: conversation.attentionEpoch,
             activationEpoch: assistant.activationEpoch,
+            debounceWindowMs: assistant.conversationDebounce?.windowMs ?? 0,
+            debounceMaxWaitMs: assistant.conversationDebounce?.maxWaitMs ?? 0,
           });
-          const jobId = await enqueueProcessTurnJobRepository(client, tenantId, conversation.id, turnId);
+          const { messageId, turnId, jobId, scheduledAt } = appended;
 
           const eventInsert = await client.query<{ id: string }>(
             `insert into app.channel_events (
@@ -167,7 +160,9 @@ export function createZernioWebhookService(deps: {
           if (!eventInsert.rows[0]) throw new DuplicateChannelEventError();
 
           const publish = deps.afterCommit;
-          if (publish) notify = () => publish(tenantId, event.accountId, event.conversationId, jobId);
+          if (publish) notify = () => publish(
+            tenantId, event.accountId, event.conversationId, jobId, scheduledAt,
+          );
           logger?.info('zernio.webhook_received', {
             tenantId,
             conversationId: conversation.id,

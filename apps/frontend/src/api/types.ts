@@ -29,6 +29,8 @@ export interface AssistantProfile {
   businessName: string | null;
   businessDescription: string | null;
   defaultOfferRef?: string | null;
+  priceObjectionAlternative?: boolean;
+  conversationDebounce?: { windowMs: number; maxWaitMs: number };
   tone: string;
   formality: string;
   responseLength: string;
@@ -70,6 +72,7 @@ export interface ConversationSummary {
   };
   lastActivityAt: string;
   createdAt: string;
+  archivedAt: string | null;
 }
 
 export interface ConversationMessage {

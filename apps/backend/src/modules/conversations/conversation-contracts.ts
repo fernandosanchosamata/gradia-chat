@@ -43,6 +43,7 @@ export interface AuthorizedTurnContext {
   inboundMessageId: string;
   inboundSeq: string;
   inboundText: string;
+  inboundMessages?: ReadonlyArray<{ messageId: string; seq: string; text: string }>;
   processingFence: string;
   attemptCount: number;
   attentionEpoch: string;
@@ -83,6 +84,7 @@ export interface ConversationSummary {
   contact: ConversationContactSummary;
   lastActivityAt: string;
   createdAt: string;
+  archivedAt: string | null;
 }
 
 export interface ConversationMessageSummary {

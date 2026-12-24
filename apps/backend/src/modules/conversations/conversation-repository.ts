@@ -1,6 +1,7 @@
 import { conversationMemoryScope } from './memory-scope.js';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
+import { enqueueProcessTurnJobRepository } from '../jobs/job-repository.js';
 import type {
   AuthorizedTurnContext,
   ConversationDeliveryStatus,
@@ -60,6 +61,7 @@ export interface TurnContextRow {
   inboundMessageId: string;
   inboundSeq: string;
   inboundText: string;
+  inboundMessages?: ReadonlyArray<{ messageId: string; seq: string; text: string }>;
   conversationMode: 'automatic' | 'manual';
   protectedSuspension: boolean;
   attentionEpoch: string;
@@ -223,7 +225,8 @@ export async function getOrCreateConversationRepository(
        from app.conversations
       where tenant_id = $1::uuid
         and connection_id = $2::uuid
-        and contact_id = $3::uuid`,
+        and contact_id = $3::uuid
+        and archived_at is null`,
     [tenantId, connectionId, contactId],
   );
   if (existing.rows[0]) return mapRow(existing.rows[0]);
@@ -372,6 +375,123 @@ export async function insertPendingTurnRepository(
   return row.id;
 }
 
+export async function appendInboundWithTurnRepository(
+  client: pg.PoolClient,
+  input: {
+    tenantId: string;
+    conversationId: string;
+    connectionId: string;
+    text: string;
+    providerMessageId?: string;
+    configRevision: string;
+    attentionEpoch: string;
+    activationEpoch: string;
+    debounceWindowMs: number;
+    debounceMaxWaitMs: number;
+  },
+): Promise<{ messageId: string; turnId: string; jobId: string; scheduledAt: Date }> {
+  const seq = await allocateConversationMessageSeqRepository(
+    client,
+    input.tenantId,
+    input.conversationId,
+    true,
+  );
+  const messageId = await insertInboundMessageRepository(client, {
+    tenantId: input.tenantId,
+    conversationId: input.conversationId,
+    connectionId: input.connectionId,
+    seq,
+    body: input.text,
+    ...(input.providerMessageId !== undefined ? { providerMessageId: input.providerMessageId } : {}),
+  });
+  const windowMs = Math.max(0, Math.floor(input.debounceWindowMs));
+  const maxWaitMs = Math.max(windowMs, Math.floor(input.debounceMaxWaitMs));
+  let turnId: string;
+  let jobId: string;
+  let scheduledAt: Date;
+
+  if (windowMs === 0) {
+    turnId = await insertPendingTurnRepository(client, {
+      tenantId: input.tenantId,
+      conversationId: input.conversationId,
+      inboundMessageId: messageId,
+      configRevision: input.configRevision,
+      attentionEpoch: input.attentionEpoch,
+      activationEpoch: input.activationEpoch,
+    });
+    jobId = await enqueueProcessTurnJobRepository(
+      client, input.tenantId, input.conversationId, turnId,
+    );
+    scheduledAt = new Date();
+  } else {
+    const open = await client.query<{
+      id: string;
+      job_id: string;
+      debounce_opened_at: Date | string;
+    }>(
+      `select t.id, t.debounce_opened_at, j.id as job_id
+         from app.turns t
+         join app.jobs j
+           on j.tenant_id = t.tenant_id and j.turn_id = t.id and j.kind = 'process_turn'
+        where t.tenant_id = $1::uuid and t.conversation_id = $2::uuid
+          and t.status = 'pending' and t.attempt_count = 0
+          and t.debounce_opened_at is not null and t.debounce_closed_at is null
+          and j.status = 'pending' and j.attempt_count = 0
+        order by t.created_at desc
+        limit 1
+        for update of t, j`,
+      [input.tenantId, input.conversationId],
+    );
+    if (open.rows[0]) {
+      turnId = open.rows[0].id;
+      jobId = open.rows[0].job_id;
+      const due = await client.query<{ available_at: Date }>(
+        `update app.jobs
+            set available_at = least(
+              clock_timestamp() + ($3::int * interval '1 millisecond'),
+              $4::timestamptz + ($5::int * interval '1 millisecond')
+            )
+          where tenant_id = $1::uuid and id = $2::uuid
+          returning available_at`,
+        [input.tenantId, jobId, windowMs, open.rows[0].debounce_opened_at, maxWaitMs],
+      );
+      scheduledAt = due.rows[0]!.available_at;
+    } else {
+      turnId = await insertPendingTurnRepository(client, {
+        tenantId: input.tenantId,
+        conversationId: input.conversationId,
+        inboundMessageId: messageId,
+        configRevision: input.configRevision,
+        attentionEpoch: input.attentionEpoch,
+        activationEpoch: input.activationEpoch,
+      });
+      const opened = await client.query<{ debounce_opened_at: Date }>(
+        `update app.turns set debounce_opened_at = clock_timestamp()
+          where tenant_id = $1::uuid and id = $2::uuid
+          returning debounce_opened_at`,
+        [input.tenantId, turnId],
+      );
+      jobId = await enqueueProcessTurnJobRepository(
+        client, input.tenantId, input.conversationId, turnId,
+      );
+      const due = await client.query<{ available_at: Date }>(
+        `update app.jobs
+            set available_at = $3::timestamptz + ($4::int * interval '1 millisecond')
+          where tenant_id = $1::uuid and id = $2::uuid
+          returning available_at`,
+        [input.tenantId, jobId, opened.rows[0]!.debounce_opened_at, windowMs],
+      );
+      scheduledAt = due.rows[0]!.available_at;
+    }
+  }
+  await client.query(
+    `insert into app.turn_inbound_messages (tenant_id, conversation_id, turn_id, message_id, seq)
+     values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::bigint)`,
+    [input.tenantId, input.conversationId, turnId, messageId, seq],
+  );
+  return { messageId, turnId, jobId, scheduledAt };
+}
+
 /**
  * Bloquea la conversación y revalida turno, fence, lease, modo, epochs y
  * revisión de configuración antes de una mutación de dominio o de Working
@@ -422,6 +542,7 @@ export async function validateAuthorizedTurnRepository(
         and c.id = $2::uuid
         and c.contact_id = $4 and c.mastra_thread_id = $5 and c.mastra_resource_id = $6
         and c.assistant_id = $7 and c.connection_id = $8 and t.inbound_message_id = $9
+        and c.archived_at is null
       for update of c`,
     [turn.tenantId, turn.conversationId, turn.turnId, turn.contactId, scope.threadId,
       scope.resourceId, turn.assistantId, turn.connectionId, turn.inboundMessageId],
@@ -466,6 +587,7 @@ export async function claimPendingTurnRepository(
       where c.tenant_id=$1 and t.id=$2 and
         (c.active_turn_id is null or
           (c.active_turn_id=t.id and c.processing_lease_until <= clock_timestamp()))
+        and c.archived_at is null
       for update of c`,
     [tenantId, turnId],
   );
@@ -481,6 +603,7 @@ export async function claimPendingTurnRepository(
             attempt_count = attempt_count + 1,
             fence = greatest(fence, $3::bigint) + 1,
             started_at = now(),
+            debounce_closed_at = coalesce(debounce_closed_at, clock_timestamp()),
             error_code = null
       where tenant_id = $1::uuid and id = $2::uuid and status in ('pending','running')
       returning id, conversation_id, fence, attempt_count`,
@@ -537,6 +660,19 @@ export async function claimPendingTurnRepository(
   );
   const row = context.rows[0];
   if (!row) throw new Error('Contexto de turno no encontrado');
+  const batch = await client.query<{ id: string; seq: string; body: string }>(
+    `select m.id, m.seq::text as seq, m.body
+       from app.turn_inbound_messages tim
+       join app.messages m
+         on m.tenant_id = tim.tenant_id and m.conversation_id = tim.conversation_id
+        and m.id = tim.message_id
+      where tim.tenant_id = $1::uuid and tim.turn_id = $2::uuid
+      order by m.seq asc`,
+    [tenantId, turnId],
+  );
+  const inboundMessages = batch.rows.length > 0
+    ? batch.rows.map((item) => ({ messageId: item.id, seq: item.seq, text: item.body }))
+    : [{ messageId: row.inbound_message_id, seq: String(row.inbound_seq), text: row.inbound_text }];
 
   await client.query(
     `update app.conversations
@@ -560,7 +696,8 @@ export async function claimPendingTurnRepository(
     resourceId: row.resource_id,
     inboundMessageId: row.inbound_message_id,
     inboundSeq: String(row.inbound_seq),
-    inboundText: row.inbound_text,
+    inboundText: inboundMessages.map((item) => item.text).join('\n'),
+    inboundMessages,
     conversationMode: row.mode,
     protectedSuspension: row.protected_suspension,
     attentionEpoch: String(row.attention_epoch),
@@ -722,6 +859,7 @@ export interface ConversationSummaryRecord {
   phoneE164: string | null;
   lastActivityAt: string;
   createdAt: string;
+  archivedAt: string | null;
   cursorLastActivityAt: string;
 }
 
@@ -745,6 +883,7 @@ interface ConversationSummaryQueryRow {
   last_activity_at: Date | string;
   last_activity_cursor: string;
   created_at: Date | string;
+  archived_at: Date | string | null;
 }
 
 interface ConversationMessageQueryRow {
@@ -767,6 +906,7 @@ function mapConversationSummaryRow(row: ConversationSummaryQueryRow): Conversati
     phoneE164: row.phone_e164,
     lastActivityAt: toIsoString(row.last_activity_at) ?? '',
     createdAt: toIsoString(row.created_at) ?? '',
+    archivedAt: toIsoString(row.archived_at),
     cursorLastActivityAt: row.last_activity_cursor,
   };
 }
@@ -786,7 +926,8 @@ export async function listConversationSummariesRepository(
             ct.phone_e164,
             c.last_activity_at,
             c.last_activity_at::text as last_activity_cursor,
-            c.created_at
+            c.created_at,
+            c.archived_at
        from app.conversations c
        join app.contacts ct
          on ct.tenant_id = c.tenant_id
@@ -820,7 +961,8 @@ export async function getConversationSummaryRepository(
             ct.phone_e164,
             c.last_activity_at,
             c.last_activity_at::text as last_activity_cursor,
-            c.created_at
+            c.created_at,
+            c.archived_at
        from app.conversations c
        join app.contacts ct
          on ct.tenant_id = c.tenant_id
@@ -831,6 +973,48 @@ export async function getConversationSummaryRepository(
   );
   const row = result.rows[0];
   return row ? mapConversationSummaryRow(row) : null;
+}
+
+export async function archiveConversationRepository(
+  client: pg.PoolClient,
+  tenantId: string,
+  conversationId: string,
+  actorUserId: string,
+): Promise<ConversationSummaryRecord | null> {
+  const locked = await client.query<{ id: string; archived_at: Date | string | null; active_turn_id: string | null }>(
+    `select id, archived_at, active_turn_id
+       from app.conversations
+      where tenant_id = $1::uuid and id = $2::uuid
+      for update`,
+    [tenantId, conversationId],
+  );
+  const conversation = locked.rows[0];
+  if (!conversation) return null;
+  if (conversation.archived_at === null) {
+    if (conversation.active_turn_id !== null) {
+      throw new Error('conversation_active_turn');
+    }
+    await client.query(
+      `update app.jobs
+          set status = 'cancelled', last_error_code = 'conversation_archived',
+              lease_until = null, claimed_by = null
+        where tenant_id = $1::uuid and conversation_id = $2::uuid and status = 'pending'`,
+      [tenantId, conversationId],
+    );
+    await client.query(
+      `update app.turns
+          set status = 'skipped', error_code = 'conversation_archived', finished_at = clock_timestamp()
+        where tenant_id = $1::uuid and conversation_id = $2::uuid and status = 'pending'`,
+      [tenantId, conversationId],
+    );
+    await client.query(
+      `update app.conversations
+          set archived_at = clock_timestamp(), archived_by = $3::uuid
+        where tenant_id = $1::uuid and id = $2::uuid`,
+      [tenantId, conversationId, actorUserId],
+    );
+  }
+  return getConversationSummaryRepository(client, tenantId, conversationId);
 }
 
 export async function listConversationMessagesRepository(

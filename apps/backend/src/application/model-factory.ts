@@ -84,7 +84,7 @@ export function createRealModels(config: AppConfig, budget?: LlmBudgetService): 
           if (!await budget.reserveEmbedding()) throw new Error('llm_budget_exhausted');
         },
         record: async (usage) => {
-          if (budget) await budget.settleEmbedding(usage.cost);
+          if (budget) await budget.settleEmbedding(usage.cost, usage.prompt_tokens);
         },
       }),
       modelInfo: {

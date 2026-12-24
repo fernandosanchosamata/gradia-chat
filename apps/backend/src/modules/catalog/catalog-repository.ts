@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import {
+  decodeCatalogOfferRef,
   encodeCatalogOfferRef,
   type CatalogItemSummary,
   type CatalogKind,
@@ -26,6 +27,7 @@ interface CatalogVariantRow {
   name: string;
   public_label: string | null;
   description: string;
+  commercial_conditions?: string;
   price_amount: string | null;
   active: boolean;
   visibility: 'public' | 'internal';
@@ -47,6 +49,7 @@ interface VariantOfferRow {
   item_description: string;
   currency: string;
   commercial_conditions: string;
+  variant_commercial_conditions: string;
   item_updated_at: Date | string;
 }
 
@@ -100,6 +103,7 @@ function variantOffer(
     price_amount: string | null;
     visibility: 'public' | 'internal';
     updated_at: Date | string;
+    commercial_conditions?: string;
   },
   versioned = variant.is_default,
 ): CatalogOffer {
@@ -119,7 +123,9 @@ function variantOffer(
     description: variant.visibility === 'internal' ? item.description : variant.description,
     currency: item.currency,
     priceAmount: variant.price_amount,
-    commercialConditions: item.commercial_conditions,
+    commercialConditions: variant.commercial_conditions?.trim()
+      ? variant.commercial_conditions
+      : item.commercial_conditions,
     updatedAt: latestIso(item.updated_at, variant.updated_at),
   };
 }
@@ -190,7 +196,7 @@ export async function searchCatalogRepository(
 
   const itemIds = itemsResult.rows.map((row) => row.id);
   const variantsResult = await client.query<CatalogVariantRow>(
-    `select id, item_id, name, public_label, description, is_default,
+    `select id, item_id, name, public_label, description, commercial_conditions, is_default,
             price_amount::text as price_amount, active, visibility, updated_at
        from app.catalog_variants
       where tenant_id = $1::uuid
@@ -214,7 +220,10 @@ export async function searchCatalogRepository(
     if (variants.length === 0) {
       offers = [itemOffer(item)];
     } else {
-      offers = variants.filter(isVariantEligible).map((variant) => variantOffer(item, variant));
+      offers = variants.filter(isVariantEligible).map((variant) => variantOffer(item, {
+        ...variant,
+        commercial_conditions: variant.commercial_conditions ?? '',
+      }));
     }
 
     // Un ítem con variantes no elegibles no se ofrece; nunca se usa el precio base
@@ -274,7 +283,9 @@ export async function getEligibleSelectionRepository(
     `select v.id as variant_id, v.item_id, v.public_label, v.name, v.description, v.is_default,
             v.price_amount::text as price_amount, v.active, v.visibility, v.updated_at,
             i.kind, i.name as item_name, i.description as item_description,
-            i.currency, i.commercial_conditions, i.updated_at as item_updated_at
+            i.currency, i.commercial_conditions,
+            v.commercial_conditions as variant_commercial_conditions,
+            i.updated_at as item_updated_at
        from app.catalog_variants v
        join app.catalog_items i
          on i.tenant_id = v.tenant_id
@@ -297,8 +308,15 @@ export async function getEligibleSelectionRepository(
     kind: variant.kind, name: variant.item_name, currency: variant.currency,
     description: variant.item_description,
     commercial_conditions: variant.commercial_conditions, updated_at: variant.item_updated_at,
-  }, { ...variant, id: variant.variant_id }, variant.is_default || Boolean(ref.revision));
-  if (offer.offerRef !== encodeCatalogOfferRef(ref)) return null;
+  }, { ...variant, id: variant.variant_id, commercial_conditions: variant.variant_commercial_conditions },
+  variant.is_default || Boolean(ref.revision));
+  const encoded = encodeCatalogOfferRef(ref);
+  const offerRefMatches = offer.offerRef === encoded || (ref.revision === undefined &&
+    (() => {
+      const decoded = decodeCatalogOfferRef(offer.offerRef);
+      return decoded?.type === 'variant' && decoded.id === variant.variant_id;
+    })());
+  if (!offerRefMatches) return null;
   return {
     itemId: variant.item_id,
     variantId: variant.variant_id,
@@ -315,6 +333,7 @@ export async function lowestEligibleRepository(
   const result = await client.query<VariantOfferRow>(
     `select v.id, v.name, v.public_label, v.description, v.price_amount::text,
             v.active, v.visibility, v.updated_at, v.is_default, i.kind,
+            v.commercial_conditions as variant_commercial_conditions,
             i.name as item_name, i.description as item_description, i.currency, i.commercial_conditions, i.updated_at as item_updated_at
        from app.catalog_variants anchor
        join app.catalog_items i on i.tenant_id = anchor.tenant_id and i.id = anchor.item_id
@@ -323,7 +342,9 @@ export async function lowestEligibleRepository(
       order by v.price_amount asc nulls last, v.is_default desc`,
     [tenantId, ref.id],
   );
-  const eligible = result.rows.filter(isVariantEligible);
+  const eligible = result.rows
+    .map(row => ({ ...row, commercial_conditions: row.variant_commercial_conditions }))
+    .filter(isVariantEligible);
   const anchor = eligible.find(row => row.id === ref.id);
   if (!anchor) return null;
   const item = {

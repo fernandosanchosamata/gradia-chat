@@ -58,6 +58,7 @@ import { AGENT_MEMORY_OPTIONS, ensureFencedThread, memoryClaim, updateFencedThre
 import { createCommercialControlTools, createSearchCatalogTool } from './commercial-tools.js';
 import { commercialResponseSchema, validateCommercialResponseBlocks } from './commercial-blocks.js';
 import { composeActionFallback, composeCommercialResponse, type ComposedCommercialResponse } from './response-composer.js';
+import { resolveCommercialLocale } from './commercial-locale.js';
 import { guardComposedResponse, guardResponseProseBlocks, guardServerFallback } from './commercial-guard.js';
 import { guardCandidateResponse, type OutputGuardContext } from './output-guard.js';
 import {
@@ -100,6 +101,26 @@ export interface ConversationEngineDependencies {
 export interface ConversationEngine {
   processClaimedTurn(context: AuthorizedTurnContext, abortSignal?: AbortSignal): Promise<TurnResult>;
   processTurn(tenantId: string, turnId: string): Promise<TurnResult>;
+}
+
+function reportedOpenRouterCost(result: unknown): number | null {
+  const value = result as any;
+  const steps = Array.isArray(value?.steps) ? value.steps : [];
+  let sum = 0;
+  let found = false;
+  for (const step of steps) {
+    const raw = step?.usage?.raw;
+    const cost = raw?.raw?.cost ?? raw?.cost;
+    if (typeof cost === 'number' && Number.isFinite(cost)) {
+      sum += cost;
+      found = true;
+    }
+  }
+  if (found) return sum;
+  const usage = value?.usage ?? value?.totalUsage;
+  const raw = usage?.raw;
+  const cost = raw?.raw?.cost ?? raw?.cost;
+  return typeof cost === 'number' && Number.isFinite(cost) ? cost : null;
 }
 
 function literalPhraseSpan(message: string, query: string): { index: number; length: number } | null {
@@ -512,7 +533,12 @@ export function createConversationEngine(
     async processClaimedTurn(context, abortSignal): Promise<TurnResult> {
       const { tenantId } = context;
       const traceState: TurnTraceData = {
-        inbound: { text: context.inboundText, messageId: context.inboundMessageId, seq: context.inboundSeq },
+        inbound: {
+          text: context.inboundText,
+          messageId: context.inboundMessageId,
+          seq: context.inboundSeq,
+          ...(context.inboundMessages ? { messages: context.inboundMessages } : {}),
+        },
         models: modelInfo ?? null,
         semantic: { status: 'not_reached' },
         catalog: null,
@@ -766,6 +792,17 @@ export function createConversationEngine(
         );
         abortSignal?.throwIfAborted();
         const usage = semanticResult.totalUsage ?? semanticResult.usage;
+        if (llmBudget?.settleChat) {
+          try {
+            await llmBudget.settleChat('semantic', {
+              reportedCostUsd: reportedOpenRouterCost(semanticResult),
+              inputTokens: typeof usage?.inputTokens === 'number' ? usage.inputTokens : null,
+              outputTokens: typeof usage?.outputTokens === 'number' ? usage.outputTokens : null,
+            });
+          } catch {
+            // El registro de costo no invalida la respuesta ya generada.
+          }
+        }
         traceState.semantic = {
           status: 'ok',
           durationMs: Date.now() - semanticStarted,
@@ -1042,12 +1079,60 @@ export function createConversationEngine(
         }
       }
 
+      if (policySnapshot.capabilities.queryCatalog && assistant.defaultOfferRef &&
+          offersForTurn.size === 0 && accepted.references.length === 0 &&
+          accepted.ambiguities.length === 0 && accepted.safetySignal === 'none' &&
+          workingMemory.recentOfferRefs.length === 1 &&
+          accepted.intents.some(intent => [
+            'orientation', 'recommendation', 'price', 'price_objection', 'selection',
+            'purchase_intent', 'payment_question', 'acknowledgement', 'existing_service',
+          ].includes(intent))) {
+        try {
+          const recent = await catalogService.getOffer(tenantId, workingMemory.recentOfferRefs[0]!);
+          if (recent.status === 'found' &&
+              !hidden(recent.offer.name) && !hidden(recent.offer.itemName)) {
+            offersForTurn.set(recent.offer.offerRef, recent.offer);
+            accepted.catalogQuery = recent.offer.name;
+          }
+        } catch {
+          // Sin oferta reciente recuperable se mantiene el resto del flujo.
+        }
+      }
       if (policySnapshot.capabilities.queryCatalog && defaultOffer &&
           offersForTurn.size === 0 && accepted.references.length === 0 &&
           accepted.ambiguities.length === 0 && accepted.safetySignal === 'none' &&
           accepted.intents.some(intent => intent === 'orientation' || intent === 'recommendation' || intent === 'price')) {
         offersForTurn.set(defaultOffer.offerRef, defaultOffer);
         accepted.catalogQuery = defaultOffer.name;
+      }
+      if (assistant.priceObjectionAlternative === true &&
+          policySnapshot.capabilities.queryCatalog && assistant.allowPriceInformation &&
+          accepted.safetySignal === 'none' && accepted.ambiguities.length === 0 &&
+          accepted.intents.includes('price_objection') && !accepted.intents.includes('discount')) {
+        const anchor = [...offersForTurn.values()].find(offer => offer.isDefault)
+          ?? [...offersForTurn.values()][0]
+          ?? defaultOffer;
+        if (anchor) {
+          try {
+            const minimum = await catalogService.lowestEligible(tenantId, anchor.offerRef);
+            if (minimum.status === 'found' && minimum.offer.priceAmount !== null &&
+                anchor.priceAmount !== null &&
+                Number(minimum.offer.priceAmount) < Number(anchor.priceAmount)) {
+              const offer = minimum.offer;
+              offersForTurn.set(offer.offerRef, offer);
+              accepted.catalogQuery = offer.name;
+              const locale = resolveCommercialLocale(assistant.language);
+              const price = locale.formatMoney(Number(offer.priceAmount), offer.currency);
+              const body = locale.lowerPriceAlternative(offer.name, price);
+              return guardAndSave(body, {
+                ...makeGuardContext({ offers: [offer] }),
+                minimumVerified: true,
+              }, [offer.offerRef]);
+            }
+          } catch {
+            return failTurn(tenantId, context, 'catalog_unavailable', true);
+          }
+        }
       }
       traceState.catalog = {
         status: catalogStatus,
@@ -1464,6 +1549,14 @@ export function createConversationEngine(
         );
         abortSignal?.throwIfAborted();
         logGeneration('initial', 'ok', initialResult, Date.now() - initialStarted);
+        if (llmBudget?.settleChat) {
+          const usage = initialResult?.totalUsage ?? initialResult?.usage;
+          await llmBudget.settleChat('commercial', {
+            reportedCostUsd: reportedOpenRouterCost(initialResult),
+            inputTokens: typeof usage?.inputTokens === 'number' ? usage.inputTokens : null,
+            outputTokens: typeof usage?.outputTokens === 'number' ? usage.outputTokens : null,
+          }).catch(() => undefined);
+        }
       } catch (error) {
         logGeneration('initial', 'error', null, Date.now() - initialStarted);
         if (abortSignal?.aborted) return failTurn(tenantId, context, 'turn_timeout', true);
@@ -1683,6 +1776,14 @@ export function createConversationEngine(
             );
             abortSignal?.throwIfAborted();
             logGeneration('reformulation', 'ok', recoveryResult, Date.now() - recoveryStarted);
+            if (llmBudget?.settleChat) {
+              const usage = recoveryResult?.totalUsage ?? recoveryResult?.usage;
+              await llmBudget.settleChat('commercial', {
+                reportedCostUsd: reportedOpenRouterCost(recoveryResult),
+                inputTokens: typeof usage?.inputTokens === 'number' ? usage.inputTokens : null,
+                outputTokens: typeof usage?.outputTokens === 'number' ? usage.outputTokens : null,
+              }).catch(() => undefined);
+            }
             evaluation = evaluateBlocks(recoveryResult.object);
           } catch (error) {
             logGeneration('reformulation', 'error', null, Date.now() - recoveryStarted);

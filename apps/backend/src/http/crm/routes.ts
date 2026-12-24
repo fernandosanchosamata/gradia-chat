@@ -76,6 +76,11 @@ export function createCrmRoutes(crm: CrmService): Hono<AppEnv> {
     return c.json(result);
   });
 
+  routes.post('/conversations/:conversationId/archive', async (c) => {
+    const result = await crm.archiveConversation(c.get('actor'), c.req.param('conversationId'));
+    return c.json(result);
+  });
+
   routes.get('/conversations/:conversationId/traces', async (c) => {
     const result = await crm.listConversationTraces(
       c.get('actor'),
